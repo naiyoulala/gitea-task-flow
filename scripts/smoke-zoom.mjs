@@ -16,7 +16,15 @@ delete env.ELECTRON_RUN_AS_NODE
 const launch = () => electron.launch({ executablePath: electronPath, args: ['.'], env })
 async function openSettings(page) {
   await page.getByRole('button', { name: '连接 Gitea 仓库', exact: true }).click()
+  assert.equal(await page.locator('.display-settings').count(), 0)
+  assert.equal(await page.locator('.about-section').count(), 0)
+  // Simulate an authenticated UI state without connecting to any repository.
+  await page.evaluate(() => {
+    const store = document.querySelector('#app').__vue_app__.config.globalProperties.$pinia._s.get('workspace')
+    store.user = { id: 1, login: 'zoom-test', full_name: '测试用户' }
+  })
   await page.getByRole('combobox', { name: '界面缩放', exact: true }).waitFor()
+  assert.equal(await page.locator('.about-section').count(), 1)
 }
 async function choose(page, value) {
   await page.getByRole('combobox', { name: '界面缩放', exact: true }).click()
@@ -44,6 +52,10 @@ try {
   await page.reload()
   await openSettings(page)
   assert.match(await page.locator('.display-settings').innerText(), /100%/)
+  if (process.argv.includes('--web-only')) {
+    console.log('Web checks passed: login hides zoom/About, authenticated settings shows both, zoom persists.')
+    process.exitCode = 0
+  } else {
   desktop = await launch()
   let window = await desktop.firstWindow()
   await openSettings(window)
@@ -60,6 +72,7 @@ try {
   assert.equal(await desktop.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].webContents.getZoomFactor()), 1.5)
   await choose(window, 100)
   console.log('Zoom checks passed: Web + Electron, immediate scaling, viewport fit, invalid values, persisted restart and reset.')
+  }
 } finally {
   await desktop?.close()
   await browser?.close()
