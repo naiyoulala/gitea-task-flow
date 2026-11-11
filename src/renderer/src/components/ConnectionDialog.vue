@@ -80,14 +80,14 @@ async function run(save: boolean): Promise<boolean> {
       <template v-else><p v-if="isWeb" class="dialog-description">Web 调试模式：密码仅保留在开发进程内存中，停止服务后清除。</p><el-checkbox v-else :model-value="form.remember" @update:model-value="setRemember" :disabled="loading">记住密码（使用系统加密存储）</el-checkbox></template>
     </el-form>
     <el-alert v-if="testResult" :title="testResult" type="success" :closable="false" class="mt" />
-    <section class="display-settings" aria-label="显示设置">
+    <section v-if="locked" class="display-settings" aria-label="显示设置">
       <label for="app-zoom">界面缩放</label>
       <el-select id="app-zoom" :model-value="zoomPercent" :disabled="zoomChanging" aria-label="界面缩放" @update:model-value="changeZoom">
         <el-option v-for="value in zoomOptions" :key="value" :value="value" :label="`${value}%${value === 100 ? '（默认）' : ''}`"/>
       </el-select>
       <p>立即生效，自动保存，下次启动时恢复。</p>
     </section>
-    <section class="about-section" aria-label="关于 Gitea 工作管理">
+    <section v-if="locked" class="about-section" aria-label="关于 Gitea 工作管理">
           <h3>关于</h3>
           <div class="about-brand"><img src="/icon.svg" alt=""/><strong>{{ about.name }}</strong></div>
           <dl class="about-metadata"><dt>版本号</dt><dd>{{ about.version }}</dd><dt>作者</dt><dd>{{ about.author }}</dd></dl>
