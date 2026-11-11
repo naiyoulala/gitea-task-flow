@@ -1,0 +1,48 @@
+name: Build macOS
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: macos-latest
+    timeout-minutes: 45
+    env:
+      CSC_IDENTITY_AUTO_DISCOVERY: 'false'
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+      - name: Install dependencies
+        run: npm ci
+      - name: Unit tests
+        run: npm test
+      - name: Generate macOS icon
+        run: node scripts/generate-mac-icon.mjs
+      - name: Build and package macOS
+        run: npm run build:mac
+      - name: Verify both architectures and formats
+        shell: bash
+        run: |
+          version=$(node -p "require('./package.json').version")
+          for arch in x64 arm64; do
+            for ext in dmg zip; do
+              test -s "release/Gitea-Task-Flow-${version}-mac-${arch}.${ext}"
+            done
+          done
+      - name: Upload artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: macos-packages
+          if-no-files-found: error
+          retention-days: 14
+          path: |
+            release/*.dmg
+            release/*.zip

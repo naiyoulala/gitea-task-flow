@@ -148,3 +148,16 @@ node scripts/smoke.mjs --live
 “复制 Gitea 链接地址”在桌面版通过受限 IPC 调用系统剪贴板，无需浏览器剪贴板权限；仅接受无内嵌账号密码的 HTTP/HTTPS 链接。Web 调试版仍使用浏览器剪贴板接口。
 
 连接设置底部默认显示‘关于’，包含程序名称、版本号、作者和简介。元信息读取 package.json，重新构建后自动同步到 Web 和桌面版。
+
+### macOS 云端打包
+
+将工程提交到 GitHub 后，在仓库的 **Actions → Build macOS → Run workflow** 手动启动。工作流使用 macOS runner、Node.js 22 和 `npm ci`，执行单元测试、类型检查、应用构建，再生成 Intel（x64）和 Apple Silicon（arm64）的 DMG、ZIP，共四个文件。完成后从该次运行的 **Artifacts → macos-packages** 下载；保留 14 天，不自动发布 GitHub Release。
+
+- `npm run build:mac`：在 macOS 上构建代码并打包两个架构；Windows 上请使用上述 Actions。
+- `npm run build:win` / `npm run pack`：保留 Windows x64 安装版和免安装版。
+- 图标沿用现有 Logo；更新 PNG 后执行 `node scripts/generate-mac-icon.mjs`，Actions 也会自动生成 ICNS。
+- 本机 Electron 目录仅用于 Windows 命令；macOS 由 electron-builder 获取对应架构，避免将 runner 自身架构的 Electron 复用到另一架构。
+- 当前为无 Apple 开发者证书的测试分发流程，未正式签名、公证，macOS 可能提示 Gatekeeper 安全限制。正式分发前需要配置 Apple 签名和公证。
+- 无需 Gitea 凭据或访问内网服务；工作流只构建源码并运行模拟数据测试。
+
+参考：[electron-builder macOS 配置](https://www.electron.build/v26/docs/mac/)。本次仅验证配置与类型检查，尚未在 GitHub macOS runner 执行，不能视为已生成或验证 macOS 安装包。

@@ -13,7 +13,9 @@
     "build": "electron-vite build",
     "typecheck": "vue-tsc --noEmit",
     "test": "vitest run",
-    "pack": "npm run typecheck && npm run build && electron-builder --win --x64",
+    "pack": "npm run typecheck && npm run build && electron-builder --win --x64 --config.electronDist=node_modules/electron/dist",
+    "build:win": "npm run pack",
+    "build:mac": "npm run typecheck && npm run build && electron-builder --mac --publish never",
     "smoke": "node scripts/smoke.mjs",
     "smoke:web": "node scripts/smoke-web.mjs"
   },
@@ -49,8 +51,16 @@
       "package.json",
       "!node_modules/**/*"
     ],
-    "electronDist": "node_modules/electron/dist",
     "asar": true,
+    "mac": {
+      "target": [
+        { "target": "dmg", "arch": ["x64", "arm64"] },
+        { "target": "zip", "arch": ["x64", "arm64"] }
+      ],
+      "category": "public.app-category.productivity",
+      "icon": "build/icon.icns",
+      "artifactName": "Gitea-Task-Flow-${version}-mac-${arch}.${ext}"
+    },
     "win": {
       "target": [
         {
