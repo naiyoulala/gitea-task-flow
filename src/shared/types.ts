@@ -42,5 +42,6 @@ export interface TaskFlowApi {
   saveLabel(context: Context, input: LabelInput, original?: Label): Promise<Result<Label>>
   setGroupState(context: Context, kind: 'project' | 'milestone', original: Project | Milestone, closed: boolean): Promise<Result<Project | Milestone>>
   openExternal(url: string): Promise<Result<void>>
+  copyIssueLink(url: string): Promise<Result<void>>
   setDirty(dirty: boolean): void
 }

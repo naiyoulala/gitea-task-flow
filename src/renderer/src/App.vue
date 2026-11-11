@@ -158,9 +158,9 @@ async function openExternal(): Promise<void> { if (store.issue) { try { unwrap(a
 async function copyIssueLink(): Promise<void> {
   if (!store.issue) return
   try {
-    await navigator.clipboard.writeText(store.issue.html_url)
+    unwrap(await window.taskflow.copyIssueLink(store.issue.html_url))
     ElMessage.success('Gitea 链接已复制')
-  } catch { ElMessage.error('复制失败，请检查剪贴板权限后重试。') }
+  } catch (error) { report(error) }
 }
 onMounted(async () => {
   try {
@@ -177,7 +177,7 @@ onMounted(async () => {
 <template>
   <div class="app-shell">
     <header class="app-header" :class="{ 'with-workspace': store.user }">
-      <div class="brand"><img class="brand-icon" src="/icon.svg" alt=""/><div><strong>工作管理</strong><span>GITEA TASK FLOW</span></div></div>
+      <div class="brand"><img class="brand-icon" src="/icon.svg" alt=""/><div><strong>Gitea 工作管理</strong><span>GITEA TASK FLOW</span></div></div>
       <div class="header-separator"></div>
       <div v-if="store.user" class="header-filters" role="search" aria-label="筛选工作内容">
         <el-input v-model="filters.search" :prefix-icon="Search" clearable placeholder="搜索标题、编号、正文" class="search-input" aria-label="搜索工作内容"/>

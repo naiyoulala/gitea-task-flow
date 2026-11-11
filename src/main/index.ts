@@ -1,18 +1,31 @@
-import { app, BrowserWindow, dialog, ipcMain, shell } from 'electron'
+import { app, BrowserWindow, clipboard, dialog, ipcMain, shell } from 'electron'
 import { join } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { ApiError } from './api'
 import { createOperations } from './operations'
 import { ConfigStore } from './config'
+import { installCopyMenu } from './contextMenu'
 import type { Result } from '../shared/types'
 import icon from '../renderer/public/icon.png?asset'
 
-if (process.env.TASKFLOW_USER_DATA) app.setPath('userData', process.env.TASKFLOW_USER_DATA)
+// Resolve the existing profile before changing Electron's display name.
+const profilePath = process.env.TASKFLOW_USER_DATA || app.getPath('userData')
+app.setName('Gitea 工作管理')
+app.setPath('userData', profilePath)
 let window: BrowserWindow | null = null
 let dirty = false
 const config = new ConfigStore()
 const backend = createOperations(config, url => shell.openExternal(url))
-const operations = backend.methods
+const operations = {
+  ...backend.methods,
+  copyIssueLink: async (value: string): Promise<void> => {
+    let url: URL
+    try { url = new URL(value) } catch { throw new ApiError('VALIDATION', '工作内容链接无效。') }
+    if (!['http:', 'https:'].includes(url.protocol) || url.username || url.password) throw new ApiError('VALIDATION', '仅支持复制 HTTP/HTTPS 工作内容链接。')
+    try { await clipboard.writeText(url.toString()) }
+    catch { throw new ApiError('CLIPBOARD', '复制失败，请稍后重试。') }
+  }
+}
 const rendererFile = join(__dirname, '../renderer/index.html')
 const devUrl = process.env.ELECTRON_RENDERER_URL
 function trusted(event: Electron.IpcMainInvokeEvent | Electron.IpcMainEvent): boolean {
@@ -21,10 +34,11 @@ function trusted(event: Electron.IpcMainInvokeEvent | Electron.IpcMainEvent): bo
 }
 function createWindow(): void {
   window = new BrowserWindow({ width: 1460, height: 950, minWidth: 1080, minHeight: 700, show: false,
-    title: 'Gitea 工作管理工具', backgroundColor: '#f4f7fb', icon,
+    title: 'Gitea 工作管理', backgroundColor: '#f4f7fb', icon,
     webPreferences: { preload: join(__dirname, '../preload/index.js'), contextIsolation: true, nodeIntegration: false, sandbox: true }
   })
   window.setMenuBarVisibility(false)
+  installCopyMenu(window)
   window.webContents.setWindowOpenHandler(() => ({ action: 'deny' }))
   window.webContents.on('will-navigate', event => event.preventDefault())
   window.webContents.session.setPermissionRequestHandler((_contents, _permission, callback) => callback(false))

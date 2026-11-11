@@ -31,6 +31,12 @@ const api: TaskFlowApi = {
       window.open(url.toString(), '_blank', 'noopener,noreferrer'); return { ok: true, data: undefined }
     } catch { return { ok: false, error: { code: 'VALIDATION', message: '仅允许打开 HTTP/HTTPS 链接。' } } }
   },
+  copyIssueLink: async value => {
+    try {
+      await navigator.clipboard.writeText(value)
+      return { ok: true, data: undefined }
+    } catch { return { ok: false, error: { code: 'CLIPBOARD', message: '复制失败，请检查剪贴板权限后重试。' } } }
+  },
   setDirty: value => { dirty = value }
 }
 window.taskflow = api
