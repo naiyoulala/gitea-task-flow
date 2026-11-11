@@ -1,6 +1,7 @@
 import { contextBridge, ipcRenderer } from 'electron'
 import type { TaskFlowApi } from '../shared/types'
 const api: TaskFlowApi = {
+  setZoom: percent => ipcRenderer.invoke('taskflow:setZoom', percent),
   config: () => ipcRenderer.invoke('taskflow:config'),
   testConnection: input => ipcRenderer.invoke('taskflow:testConnection', input),
   connect: input => ipcRenderer.invoke('taskflow:connect', input),
@@ -12,6 +13,7 @@ const api: TaskFlowApi = {
   setIssueState: (context, original, state) => ipcRenderer.invoke('taskflow:setIssueState', context, original, state),
   addComment: (context, number, body) => ipcRenderer.invoke('taskflow:addComment', context, number, body),
   uploadIssueImage: (context, number, image) => ipcRenderer.invoke('taskflow:uploadIssueImage', context, number, image),
+  uploadIssueAttachment: (context, number, file) => ipcRenderer.invoke('taskflow:uploadIssueAttachment', context, number, file),
   issueImage: (context, number, uuid) => ipcRenderer.invoke('taskflow:issueImage', context, number, uuid),
   saveGroup: (context, kind, input, original) => ipcRenderer.invoke('taskflow:saveGroup', context, kind, input, original),
   saveLabel: (context, input, original) => ipcRenderer.invoke('taskflow:saveLabel', context, input, original),

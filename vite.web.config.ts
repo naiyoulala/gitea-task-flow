@@ -7,6 +7,6 @@ export default defineConfig({
   root: resolve(__dirname, 'src/renderer'),
   plugins: [vue(), devApi()],
   define: { __WEB_DEV__: 'true' },
-  server: { host: '127.0.0.1', port: 5173, strictPort: true },
+  server: { host: '127.0.0.1', port: 51173, strictPort: true },
   clearScreen: false
 })

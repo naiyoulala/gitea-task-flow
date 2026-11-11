@@ -32,8 +32,8 @@ html.dark {
   --tf-secondary: #bac7d9;
   --tf-muted: #a5b3c7;
   --tf-faint: #92a1b8;
-  --tf-hover: #243248;
-  --tf-selected: #293f61;
+  --tf-hover: #222c3a;
+  --tf-selected: #2b3646;
   --tf-accent-soft: #253956;
   --tf-accent-text: #a5c2ff;
   --tf-link: #91b7ff;
@@ -64,6 +64,27 @@ html.dark {
 }
 
 * { scrollbar-color: var(--tf-scrollbar) transparent; }
+html.dark .el-select-dropdown__item.is-hovering:not(.is-disabled) {
+  background-color: var(--tf-hover);
+}
+html.dark .el-select-dropdown__item.is-selected:not(.is-disabled) {
+  color: var(--tf-text);
+  background-color: var(--tf-selected);
+}
+html.dark .el-button--primary:not(.is-plain):not(.is-text):not(.is-link) {
+  --el-button-text-color: #ffffff;
+  --el-button-bg-color: #2563eb;
+  --el-button-border-color: #2563eb;
+  --el-button-hover-text-color: #ffffff;
+  --el-button-hover-bg-color: #3476f6;
+  --el-button-hover-border-color: #3476f6;
+  --el-button-active-text-color: #ffffff;
+  --el-button-active-bg-color: #1d4ed8;
+  --el-button-active-border-color: #1d4ed8;
+  --el-button-disabled-text-color: #9fb4d4;
+  --el-button-disabled-bg-color: #263b5e;
+  --el-button-disabled-border-color: #344d73;
+}
 .theme-switch { flex-shrink: 0; }
 .theme-menu { min-width: 150px; }
 .theme-menu .theme-selected { color: var(--el-color-primary); background: var(--tf-selected); }

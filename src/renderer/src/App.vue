@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, onMounted, reactive, ref, watch } from 'vue'
-import { ElMessage, ElMessageBox } from 'element-plus'
+import { ElMessage, ElMessageBox, type InputInstance } from 'element-plus'
 import { Plus, Refresh, Search, Setting, Folder, Flag, Document, ArrowRight, Connection, SwitchButton, Link, CopyDocument, Edit, CircleCheck, CircleClose, ChatDotRound, User as UserIcon } from '@element-plus/icons-vue'
 import { buildTree, filterIssues } from '../../shared/tree'
 import type { Issue, IssueFilter, TreeNode } from '../../shared/types'
@@ -16,6 +16,7 @@ import ThemeSwitch from './components/ThemeSwitch.vue'
 import WorkTree from './components/WorkTree.vue'
 import { usePanelResize } from './usePanelResize'
 import { useCommentImages } from './useCommentImages'
+import AttachmentButton from './components/AttachmentButton.vue'
 
 const store = useWorkspace()
 const workTree = ref<InstanceType<typeof WorkTree>>()
@@ -24,6 +25,7 @@ const panelResize = usePanelResize(panels)
 const settings = ref(false), manager = ref(false), editor = ref(false), mutating = ref(false), booting = ref(true)
 const editorDirty = ref(false), managerDirty = ref(false), settingsDirty = ref(false), commentDraft = ref('')
 const commentImages = useCommentImages(commentDraft, mutating)
+const commentInput = ref<InputInstance>()
 const editOriginal = ref<Issue>(), selectedNode = ref<TreeNode>()
 const creationTarget = ref<{ projectId?: number; milestoneId?: number }>({})
 const activeRepository = computed(() => store.context?.repo || store.config?.repository || '')
@@ -221,7 +223,7 @@ onMounted(async () => {
               <div class="comments-heading"><strong>讨论与进展 <span>{{ store.comments.length }}</span></strong><span>更新于 {{ date(store.issue.updated_at) }}</span></div>
               <article v-for="comment in store.comments" :key="comment.id" class="comment"><div class="comment-avatar">{{ comment.user.login.slice(0, 1).toUpperCase() }}</div><div class="comment-content"><div class="comment-meta"><strong>{{ comment.user.full_name || comment.user.login }}</strong><time>{{ date(comment.created_at) }}</time></div><MarkdownBody :text="comment.body" :base-url="store.issue.html_url" :issue-number="store.issue.number"/></div></article>
               <p v-if="!store.comments.length" class="empty-description">还没有讨论，记录第一条工作进展吧。</p>
-              <div class="comment-editor"><el-input @paste="commentImages.paste" v-model="commentDraft" type="textarea" :autosize="{ minRows: 2, maxRows: 6 }" placeholder="记录进展、提出问题或补充说明…（支持 Markdown）" :disabled="pending || !store.canWrite"/><div><span>{{ commentImages.uploading.value ? '正在上传图片…' : '支持 Markdown · 可直接粘贴图片（单张 ≤10 MB）' }}</span><el-button size="small" type="primary" plain :icon="ChatDotRound" :loading="mutating" :disabled="pending || !store.canWrite || !commentDraft.trim()" @click="postComment">评论</el-button></div></div>
+              <div class="comment-editor"><el-input ref="commentInput" @paste="commentImages.paste" @dragover.prevent @drop="commentImages.drop" v-model="commentDraft" type="textarea" :autosize="{ minRows: 2, maxRows: 6 }" placeholder="记录进展、提出问题或补充说明…（可粘贴或拖入附件）" :disabled="pending || !store.canWrite"/><div><div class="attachment-toolbar"><AttachmentButton :disabled="pending || !store.canWrite" :loading="commentImages.uploading.value" @files="commentImages.upload($event, commentInput?.textarea)"/><span>{{ commentImages.uploading.value ? '正在上传附件…' : '支持 Markdown · 附件单个 ≤10 MB' }}</span></div><el-button size="small" type="primary" plain :icon="ChatDotRound" :loading="mutating" :disabled="pending || !store.canWrite || !commentDraft.trim()" @click="postComment">评论</el-button></div></div>
             </div>
           </template>
           <div v-else class="detail-placeholder"><div class="placeholder-icon"><Document/></div><h2>{{ selectedNode ? selectedNode.label : '从左侧选择一项工作' }}</h2><p>{{ selectedNode ? `当前分组包含 ${selectedNode.count} 项工作内容，展开目录查看详情。` : '按项目和里程碑浏览，在这里查看详情、更新进展。' }}</p><el-button v-if="selectedNode" type="primary" plain :disabled="pending || !store.canWrite" :icon="Plus" @click="newIssue">在此分组新建工作内容</el-button><div class="placeholder-path"><span>项目</span><el-icon><ArrowRight/></el-icon><span>里程碑</span><el-icon><ArrowRight/></el-icon><span>工作内容</span></div></div>

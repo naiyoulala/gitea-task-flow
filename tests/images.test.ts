@@ -49,3 +49,32 @@ it('不接受跨域上传链接或伪装的图片下载内容', async () => {
   const invalid = vi.fn<typeof fetch>().mockResolvedValueOnce(json([attachment])).mockResolvedValueOnce(new Response('<html>login</html>'))
   await expect(new GiteaClient(connection, invalid).issueImage('team/repo', 1, uuid)).rejects.toMatchObject({ code: 'FORMAT' })
 })
+
+it('普通附件保留文件名和字节，支持空文件及未知 MIME', async () => {
+  const fetcher = vi.fn<typeof fetch>().mockImplementation(async () => json(attachment, 201))
+  const client = new GiteaClient(connection, fetcher)
+  for (const [name, mimeType, content] of [
+    ['需求说明.pdf', 'application/pdf', '%PDF-1.7'],
+    ['报告.docx', 'application/vnd.openxmlformats-officedocument.wordprocessingml.document', 'PK-docx'],
+    ['数据.zip', 'application/zip', 'PK-zip'],
+    ['空文件.txt', '', '']
+  ]) {
+    await client.uploadIssueAttachment('team/repo', 1, { name, mimeType, base64: Buffer.from(content).toString('base64') })
+    const file = (fetcher.mock.calls.at(-1)![1]?.body as FormData).get('attachment') as File
+    expect(file.name).toBe(name)
+    expect(await file.text()).toBe(content)
+    expect(file.type).toBe(mimeType || 'application/octet-stream')
+  }
+})
+it('附件拒绝超限、无效 base64 和伪造图片，不自动重试服务端拒绝', async () => {
+  const fetcher = vi.fn<typeof fetch>()
+  const client = new GiteaClient(connection, fetcher)
+  const file = { name: '文档.pdf', mimeType: 'application/pdf', base64: 'YQ==' }
+  await expect(client.uploadIssueAttachment('team/repo', 1, { ...file, base64: '!' })).rejects.toMatchObject({ code: 'VALIDATION' })
+  await expect(client.uploadIssueAttachment('team/repo', 1, { ...file, base64: 'A'.repeat(Math.ceil(MAX_IMAGE_BYTES / 3) * 4 + 4) })).rejects.toMatchObject({ code: 'VALIDATION' })
+  await expect(client.uploadIssueAttachment('team/repo', 1, { ...file, mimeType: 'image/png' })).rejects.toMatchObject({ code: 'VALIDATION' })
+  expect(fetcher).not.toHaveBeenCalled()
+  fetcher.mockResolvedValue(json({}, 413))
+  await expect(client.uploadIssueAttachment('team/repo', 1, file)).rejects.toMatchObject({ status: 413 })
+  expect(fetcher).toHaveBeenCalledTimes(1)
+})

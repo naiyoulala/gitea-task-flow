@@ -19,13 +19,15 @@ export interface GroupInput { title: string; description: string; dueDate?: stri
 export type IssueState = 'open' | 'closed' | 'all'
 export interface IssueFilter { state: IssueState; search: string; assignee: string; projectId?: number; labelId?: number; milestoneId?: number }
 export interface TreeNode { key: string; repo?: string; kind: 'repository' | 'project' | 'milestone' | 'issue'; label: string; count: number; projectId: number; milestoneId?: number; dueDate?: string; issueNumber?: number; state?: string; assignees?: User[]; labels?: Label[]; children?: TreeNode[] }
-export interface ImageUpload { name: string; mimeType: string; base64: string }
+export interface AttachmentUpload { name: string; mimeType: string; base64: string }
+export type ImageUpload = AttachmentUpload
 export interface Attachment { id: number; uuid: string; name: string; size: number; browser_download_url: string }
 export interface Fault { code: string; message: string; status?: number }
 export type Result<T> = { ok: true; data: T } | { ok: false; error: Fault }
 export interface Context { generation: number; repo: string }
 export interface Workspace { context: Context; snapshot: Snapshot }
 export interface TaskFlowApi {
+  setZoom(percent: number): Promise<Result<void>>
   config(): Promise<Result<PublicConfig>>
   testConnection(input: ConnectionInput): Promise<Result<{ user: User; repositories: Repository[] }>>
   connect(input?: ConnectionInput): Promise<Result<{ user: User; repositories: Repository[]; config: PublicConfig; warning?: string }>>
@@ -37,6 +39,7 @@ export interface TaskFlowApi {
   setIssueState(context: Context, original: Issue, state: 'open' | 'closed'): Promise<Result<Issue>>
   addComment(context: Context, number: number, body: string): Promise<Result<Comment>>
   uploadIssueImage(context: Context, number: number, image: ImageUpload): Promise<Result<Attachment>>
+  uploadIssueAttachment(context: Context, number: number, file: AttachmentUpload): Promise<Result<Attachment>>
   issueImage(context: Context, number: number, uuid: string): Promise<Result<string>>
   saveGroup(context: Context, kind: 'project' | 'milestone', input: GroupInput, original?: Project | Milestone): Promise<Result<Project | Milestone>>
   saveLabel(context: Context, input: LabelInput, original?: Label): Promise<Result<Label>>

@@ -6,6 +6,7 @@ import { createOperations } from './operations'
 import { ConfigStore } from './config'
 import { installCopyMenu } from './contextMenu'
 import type { Result } from '../shared/types'
+import { isZoomPercent } from '../shared/zoom'
 import icon from '../renderer/public/icon.png?asset'
 
 // Resolve the existing profile before changing Electron's display name.
@@ -18,6 +19,10 @@ const config = new ConfigStore()
 const backend = createOperations(config, url => shell.openExternal(url))
 const operations = {
   ...backend.methods,
+  setZoom: (percent: number): void => {
+    if (!isZoomPercent(percent)) throw new ApiError('VALIDATION', '不支持的界面缩放比例。')
+    window!.webContents.setZoomFactor(percent / 100)
+  },
   copyIssueLink: async (value: string): Promise<void> => {
     let url: URL
     try { url = new URL(value) } catch { throw new ApiError('VALIDATION', '工作内容链接无效。') }

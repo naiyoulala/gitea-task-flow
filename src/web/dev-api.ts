@@ -22,7 +22,7 @@ export function devApi(): Plugin {
           const chunks: Buffer[] = []; let size = 0
           for await (const chunk of request) {
             size += chunk.length
-            if (size > 15 * 1024 * 1024) throw new ApiError('VALIDATION', '提交内容超出限制，单张图片不得超过 10 MB。')
+            if (size > 15 * 1024 * 1024) throw new ApiError('VALIDATION', '提交内容超出限制，单个附件不得超过 10 MB。')
             chunks.push(Buffer.from(chunk))
           }
           const { method, args } = JSON.parse(Buffer.concat(chunks).toString('utf8')) as { method: string; args: unknown[] }

@@ -7,6 +7,8 @@ it('按中文、账号、全拼、部分拼音和首字母查找负责人', () =
   expect(matchesAssignee(keys, 'zhang')).toBe(false)
 })
 it('支持常见多音姓氏和 ü/v 输入', () => {
+  const ni = assigneeSearchKeys({ id: 3, login: 'fixture-person', full_name: '倪加奇' })
+  for (const query of ['njq', 'NIJIAQI', 'jia', '倪加']) expect(matchesAssignee(ni, query)).toBe(true)
   expect(matchesAssignee(assigneeSearchKeys({ id: 1, login: 'a', full_name: '单明' }), 'shanming')).toBe(true)
   const keys = assigneeSearchKeys({ id: 2, login: 'b', full_name: '吕明' })
   expect(matchesAssignee(keys, 'lvming')).toBe(true)

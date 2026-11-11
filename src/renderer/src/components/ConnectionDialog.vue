@@ -3,7 +3,14 @@ import { computed, ref, watch } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { Connection, Folder, Lock, User as UserIcon } from '@element-plus/icons-vue'
 import type { Repository } from '../../../shared/types'
+import { appInfo } from '../../../shared/appInfo'
+import { useZoom } from '../zoom'
 import { useWorkspace, unwrap, plain } from '../store'
+const about = ref(appInfo)
+const { percent: zoomPercent, changing: zoomChanging, zoomOptions, setZoom } = useZoom()
+async function changeZoom(value: number): Promise<void> {
+  try { await setZoom(value) } catch (error) { ElMessage.error((error as Error).message) }
+}
 const props = defineProps<{ modelValue: boolean }>()
 const emit = defineEmits<{ 'update:modelValue': [boolean]; connected: []; dirty: [boolean] }>()
 const store = useWorkspace(), loading = ref(false), testResult = ref('')
@@ -73,7 +80,33 @@ async function run(save: boolean): Promise<boolean> {
       <template v-else><p v-if="isWeb" class="dialog-description">Web 调试模式：密码仅保留在开发进程内存中，停止服务后清除。</p><el-checkbox v-else :model-value="form.remember" @update:model-value="setRemember" :disabled="loading">记住密码（使用系统加密存储）</el-checkbox></template>
     </el-form>
     <el-alert v-if="testResult" :title="testResult" type="success" :closable="false" class="mt" />
+    <section class="display-settings" aria-label="显示设置">
+      <label for="app-zoom">界面缩放</label>
+      <el-select id="app-zoom" :model-value="zoomPercent" :disabled="zoomChanging" aria-label="界面缩放" @update:model-value="changeZoom">
+        <el-option v-for="value in zoomOptions" :key="value" :value="value" :label="`${value}%${value === 100 ? '（默认）' : ''}`"/>
+      </el-select>
+      <p>立即生效，自动保存，下次启动时恢复。</p>
+    </section>
+    <section class="about-section" aria-label="关于 Gitea 工作管理">
+          <h3>关于</h3>
+          <div class="about-brand"><img src="/icon.svg" alt=""/><strong>{{ about.name }}</strong></div>
+          <dl class="about-metadata"><dt>版本号</dt><dd>{{ about.version }}</dd><dt>作者</dt><dd>{{ about.author }}</dd></dl>
+          <p class="about-description">{{ about.description }}。按仓库、项目和里程碑组织工作内容，支持多人协作、评论与附件管理。</p>
+    </section>
     <template #footer><el-button v-if="locked" type="primary" @click="emit('update:modelValue', false)">完成</el-button><template v-else><el-button :loading="loading" @click="run(false)">测试连接</el-button><el-button type="primary" :loading="loading" :disabled="!canSave" @click="run(true)">保存并连接</el-button></template></template>
   </el-dialog>
 </template>
+<style scoped>
+.display-settings{display:grid;grid-template-columns:1fr 160px;align-items:center;gap:8px;margin-top:16px;padding-top:14px;border-top:1px solid var(--tf-divider)}
+.display-settings label{font-size:13px;color:var(--tf-text)}
+.display-settings p{grid-column:1 / -1;margin:0;font-size:12px;color:var(--tf-muted)}
+.about-section{margin-top:16px;padding-top:14px;border-top:1px solid var(--tf-divider)}
+.about-section h3{margin:0 0 12px;font-size:14px;color:var(--tf-text)}
+.about-brand{display:flex;align-items:center;gap:10px;color:var(--tf-text)}
+.about-brand img{width:28px;height:28px}
+.about-metadata{display:grid;grid-template-columns:64px 1fr;gap:6px 12px;margin:12px 0;font-size:12px}
+.about-metadata dt{color:var(--tf-muted)}
+.about-metadata dd{margin:0;color:var(--tf-text);overflow-wrap:anywhere}
+.about-description{margin:0;color:var(--tf-secondary);font-size:12px;line-height:1.8}
+</style>
 

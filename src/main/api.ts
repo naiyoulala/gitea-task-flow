@@ -1,5 +1,6 @@
-import type { Attachment, Comment, ConnectionInput, GroupInput, ImageUpload, Issue, IssueInput, IssueState, Label, LabelInput, Milestone, Project, Repository, Snapshot, User } from '../shared/types'
+import type { Attachment, AttachmentUpload, Comment, ConnectionInput, GroupInput, ImageUpload, Issue, IssueInput, IssueState, Label, LabelInput, Milestone, Project, Repository, Snapshot, User } from '../shared/types'
 import { IMAGE_MIME_TYPES, MAX_IMAGE_BYTES, imageMime } from '../shared/images'
+import { MAX_ATTACHMENT_BYTES } from '../shared/attachments'
 
 export class ApiError extends Error {
   constructor(public code: string, message: string, public status?: number) { super(message) }
@@ -201,13 +202,23 @@ export class GiteaClient {
     if (!bytes.length || bytes.length > MAX_IMAGE_BYTES || imageMime(bytes) !== input.mimeType) throw new ApiError('VALIDATION', '图片内容或格式无效。')
     const extension = { 'image/png': 'png', 'image/jpeg': 'jpg', 'image/gif': 'gif', 'image/webp': 'webp' }[input.mimeType]!
     const name = (input.name.replace(/[^\p{L}\p{N}._-]/gu, '_').slice(0, 100).replace(/\.[^.]*$/, '') || 'clipboard') + '.' + extension
+    return this.uploadIssueAttachment(repo, number, { ...input, name })
+  }
+  async uploadIssueAttachment(repo: string, number: number, input: AttachmentUpload): Promise<Attachment> {
+    if (!input || typeof input.name !== 'string' || !input.name.trim() || typeof input.mimeType !== 'string' || typeof input.base64 !== 'string'
+      || input.base64.length > Math.ceil(MAX_ATTACHMENT_BYTES / 3) * 4 || !/^[A-Za-z0-9+/]*={0,2}$/.test(input.base64)) throw new ApiError('VALIDATION', '请选择不超过 10 MB 的附件。')
+    const bytes = Buffer.from(input.base64, 'base64')
+    if (bytes.length > MAX_ATTACHMENT_BYTES || bytes.toString('base64') !== input.base64) throw new ApiError('VALIDATION', '附件内容无效或超过 10 MB。')
+    const mimeType = /^[a-z\d.+-]+\/[a-z\d.+-]+$/i.test(input.mimeType) ? input.mimeType.toLowerCase() : 'application/octet-stream'
+    if (IMAGE_MIME_TYPES.includes(mimeType) && imageMime(bytes) !== mimeType) throw new ApiError('VALIDATION', '图片内容或格式无效。')
+    const name = input.name.replace(/[<>:"/\\|?*\x00-\x1f]/g, '_').replace(/[. ]+$/, '').slice(-180) || 'attachment'
     const form = new FormData()
-    form.append('attachment', new Blob([new Uint8Array(bytes)], { type: input.mimeType }), name)
+    form.append('attachment', new Blob([new Uint8Array(bytes)], { type: mimeType }), name)
     const attachment = (await this.request<Attachment>(`${this.repoPath(repo)}/issues/${number}/assets`, 'POST', form)).data
-    if (!attachment || !/^[a-f\d]{8}-[a-f\d]{4}-[a-f\d]{4}-[a-f\d]{4}-[a-f\d]{12}$/i.test(attachment.uuid)) throw new ApiError('FORMAT', '图片可能已上传，但服务未返回有效的附件标识，请先在 Gitea 核对。')
+    if (!attachment || !/^[a-f\d]{8}-[a-f\d]{4}-[a-f\d]{4}-[a-f\d]{4}-[a-f\d]{12}$/i.test(attachment.uuid)) throw new ApiError('FORMAT', '附件可能已上传，但服务未返回有效的附件标识，请先在 Gitea 核对。')
     const url = new URL(attachment.browser_download_url, `${this.baseUrl}/`)
     const expected = new URL(`${this.baseUrl}/attachments/${attachment.uuid}`)
-    if (url.href !== expected.href) throw new ApiError('FORMAT', '图片已上传，但服务返回的附件链接不符合当前服务地址，请在 Gitea 核对。')
+    if (url.href !== expected.href) throw new ApiError('FORMAT', '附件已上传，但服务返回的附件链接不符合当前服务地址，请在 Gitea 核对。')
     return { ...attachment, browser_download_url: url.href }
   }
   async issueImage(repo: string, number: number, uuid: string): Promise<string> {

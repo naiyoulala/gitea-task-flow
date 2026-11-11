@@ -6,6 +6,7 @@ import { mkdir, readFile } from 'node:fs/promises'
 import assert from 'node:assert/strict'
 
 const user = { id: 1, login: 'webtester', full_name: 'Web 调试用户' }
+const pinyinUser = { id: 2, login: 'fixture-person', full_name: '倪加奇' }
 const repo = { id: 1, full_name: 'team/web', name: 'web', owner: user, has_issues: true, archived: false }
 const project = { id: 1, title: 'Web 调试项目', description: '', is_closed: false }
 const milestone = { id: 1, title: '调试里程碑', description: '', due_on: '2026-11-13T00:00:00Z', state: 'open' }
@@ -106,7 +107,7 @@ const mock = createHttpServer(async (req, res) => {
   if (path === '/api/v1/user/repos') { res.setHeader('X-Total-Count', '2'); return send([repo, { ...repo, id: 2, full_name: 'team/other', name: 'other' }]) }
   if (path.endsWith('/projects')) { res.setHeader('X-Total-Count', '2'); return send([project, otherProject]) }
   if (path.endsWith('/milestones')) { res.setHeader('X-Total-Count', String(milestones.length)); return send(milestones) }
-  if (path.endsWith('/assignees')) return send([user])
+  if (path.endsWith('/assignees')) { res.setHeader('X-Total-Count', '2'); return send([user, pinyinUser]) }
   if (/\/labels\/\d+$/.test(path)) return send(labels.find(item => item.id === Number(path.split('/').at(-1))))
   if (path.endsWith('/labels')) { res.setHeader('X-Total-Count', String(labels.length)); return send(labels) }
   if (path.endsWith('/issues')) {
@@ -212,6 +213,24 @@ try {
   await page.getByText('复制失败，请检查剪贴板权限后重试。', { exact: true }).waitFor()
   await page.getByRole('button', { name: '编辑', exact: true }).click()
   const edit = page.getByRole('dialog', { name: /编辑工作内容/ })
+  const checkEditorPinyin = async dialog => {
+    const select = dialog.locator('.el-select').nth(2)
+    const originalCount = await select.locator('.el-tag').count()
+    await select.click()
+    for (const query of ['njq', 'NIJIAQI', 'jia', '倪加']) {
+      await select.locator('input').fill(query)
+      await page.getByRole('option', { name: '倪加奇 (fixture-person)', exact: true }).waitFor()
+      assert.equal(await page.getByRole('option', { name: 'Web 调试用户 (webtester)', exact: true }).count(), 0)
+    }
+    await page.getByRole('option', { name: '倪加奇 (fixture-person)', exact: true }).click()
+    assert.equal(await select.locator('input').inputValue(), '')
+    assert.equal(await select.locator('.el-tag').count(), originalCount + 1)
+    await page.getByRole('option', { name: 'Web 调试用户 (webtester)', exact: true }).waitFor()
+    await select.locator('input').press('Escape')
+    await select.locator('.el-tag').filter({ hasText: '倪加奇' }).locator('.el-tag__close').click()
+    assert.equal(await select.locator('.el-tag').count(), originalCount)
+  }
+  await checkEditorPinyin(edit)
   const initialLabels = edit.locator('.el-select').nth(3)
   assert.equal(await initialLabels.locator('.el-tag').first().evaluate(el => getComputedStyle(el).backgroundColor), 'rgb(171, 205, 239)')
   assert.equal(await initialLabels.locator('.el-tag').nth(1).evaluate(el => getComputedStyle(el).color), 'rgb(255, 255, 255)')
@@ -223,7 +242,7 @@ try {
   await coloredOption.click()
   assert.equal(await initialLabels.locator('.el-tag').count(), 3)
   await edit.locator('input').first().fill('Web 模式编辑已验证')
-  await edit.getByRole('button', { name: '保存工作内容' }).click()
+  await edit.getByRole('button', { name: '保存' }).click()
   await page.getByRole('heading', { name: 'Web 模式编辑已验证', exact: true }).waitFor()
   await page.locator('.comment-editor textarea').fill('Web 模式评论已验证')
   await page.getByRole('button', { name: '评论', exact: true }).click()
@@ -256,10 +275,11 @@ try {
   assert.match(await create.locator('.el-select').nth(0).innerText(), /另一个项目/)
   assert.match(await create.locator('.el-select').nth(1).innerText(), /调试里程碑/)
   assert.equal(await create.getByText('截止日期', { exact: true }).count(), 0)
+  await checkEditorPinyin(create)
   await create.locator('.el-select').nth(3).click()
   await page.getByRole('option', { name: '已验证', exact: true }).click()
   await create.locator('input').first().fill('从里程碑新建')
-  await create.getByRole('button', { name: '保存工作内容' }).click()
+  await create.getByRole('button', { name: '保存' }).click()
   await page.getByRole('heading', { name: '从里程碑新建', exact: true }).waitFor()
   assert.equal(issues.at(-1).project_id, 2)
   assert.equal(issues.at(-1).milestone.id, 1)
@@ -295,7 +315,7 @@ try {
   assert.match(await labelSelect.innerText(), /待验收/)
   await labelSelect.hover()
   await labelSelect.locator('.el-select__clear').click()
-  await edit.getByRole('button', { name: '保存工作内容' }).click()
+  await edit.getByRole('button', { name: '保存' }).click()
   await edit.waitFor({ state: 'hidden' })
   await firstIssue.locator('.tree-no-label').waitFor()
   assert.deepEqual(issue.labels, [])
@@ -305,7 +325,7 @@ try {
   await page.getByRole('option', { name: '已验证', exact: true }).click()
   await edit.locator('input').first().click()
   await page.screenshot({ path: resolve('test-results/issue-labels.png') })
-  await edit.getByRole('button', { name: '保存工作内容' }).click()
+  await edit.getByRole('button', { name: '保存' }).click()
   await edit.waitFor({ state: 'hidden' })
   await firstIssue.locator('.tree-label').getByText('已验证', { exact: true }).waitFor()
   assert.deepEqual(issue.labels.map(label => label.id), [4])
@@ -315,9 +335,9 @@ try {
   await page.getByRole('option', { name: '待验收', exact: true }).click()
   failNextLabels = true
   const beforeFailure = writes
-  await edit.getByRole('button', { name: '保存工作内容' }).click()
+  await edit.getByRole('button', { name: '保存' }).click()
   await edit.getByText('其他字段已保存，标签结果待核对。请加载最新版本；当前草稿已保留。').waitFor()
-  assert.equal(await edit.getByRole('button', { name: '保存工作内容' }).isDisabled(), true)
+  assert.equal(await edit.getByRole('button', { name: '保存' }).isDisabled(), true)
   assert.match(await labelSelect.innerText(), /待验收/)
   assert.equal(writes, beforeFailure + 2)
   await edit.getByRole('button', { name: '加载最新版本，保留旧草稿供合并' }).click()
@@ -476,17 +496,17 @@ try {
   await bodyEditor.evaluate(textarea => textarea.setSelectionRange(2, 2))
   const beforeDraftWrites = writes, beforeDraftIssues = issues.length, beforeDraftImages = imageFiles.size
   await pasteImage(bodyEditor)
-  await imageEditor.getByText('1 张图片待上传，保存时上传到 Gitea', { exact: true }).waitFor()
+  await imageEditor.getByText('1 个附件待上传，保存时上传到 Gitea', { exact: true }).waitFor()
   assert.equal(writes, beforeDraftWrites)
   assert.match(await bodyEditor.inputValue(), /^前缀\n!\[clipboard.png\]/)
   failNextImage = true
-  await imageEditor.getByRole('button', { name: '保存工作内容', exact: true }).click()
+  await imageEditor.getByRole('button', { name: '保存', exact: true }).click()
   await page.getByText('没有执行此操作的权限，或登录已失效。', { exact: true }).waitFor()
   assert.equal(issues.length, beforeDraftIssues + 1)
   const bodyIssue = issues.at(-1)
   assert.doesNotMatch(bodyIssue.body, /taskflow-image:|base64/)
   assert.match(await bodyEditor.inputValue(), /taskflow-image:/)
-  await imageEditor.getByRole('button', { name: '保存工作内容', exact: true }).click()
+  await imageEditor.getByRole('button', { name: '保存', exact: true }).click()
   await imageEditor.waitFor({ state: 'hidden' })
   assert.equal(issues.length, beforeDraftIssues + 1)
   assert.equal(imageFiles.size, beforeDraftImages + 1)
@@ -502,8 +522,8 @@ try {
   await page.getByRole('button', { name: '编辑', exact: true }).click()
   const existingImageEditor = page.getByRole('dialog', { name: `编辑工作内容 #${bodyIssue.number}` })
   await pasteImage(existingImageEditor.locator('.issue-body-editor textarea'))
-  await existingImageEditor.getByText('1 张图片待上传，保存时上传到 Gitea', { exact: true }).waitFor()
-  await existingImageEditor.getByRole('button', { name: '保存工作内容', exact: true }).click()
+  await existingImageEditor.getByText('1 个附件待上传，保存时上传到 Gitea', { exact: true }).waitFor()
+  await existingImageEditor.getByRole('button', { name: '保存', exact: true }).click()
   await existingImageEditor.waitFor({ state: 'hidden' })
   assert.equal(issues.length, beforeDraftIssues + 1)
   assert.equal(imageFiles.size, beforeDraftImages + 2)
@@ -518,7 +538,7 @@ try {
   await page.getByRole('option', { name: milestone.title, exact: true }).waitFor()
   assert.equal(await page.getByRole('option').filter({ hasText: '2026-11-06' }).count(), 0)
   await closedMilestoneEditor.locator('input').first().fill('已关闭里程碑关联保留')
-  await closedMilestoneEditor.getByRole('button', { name: '保存工作内容', exact: true }).click()
+  await closedMilestoneEditor.getByRole('button', { name: '保存', exact: true }).click()
   await closedMilestoneEditor.waitFor({ state: 'hidden' })
   assert.equal(issues.find(item => item.number === 3).milestone.id, 2)
   await page.locator('.tree-node.milestone[title="2026-11-06"]').click({ button: 'right' })
@@ -590,6 +610,56 @@ try {
   await page.reload(); await firstIssue.waitFor(); await expectTheme('dark')
   assert.equal(await treeWidth(), savedTreeWidth)
   assert.equal(await page.evaluate(() => localStorage.getItem('gitea-task-flow.theme')), 'dark')
+  // General files: picker, drop and clipboard; only mock attachments are written.
+  const transferFile = async (target, kind, name, type, contents) => {
+    await target.evaluate((textarea, input) => {
+      const data = new DataTransfer()
+      data.items.add(new File([input.contents], input.name, { type: input.type }))
+      textarea.dispatchEvent(input.kind === 'paste'
+        ? new ClipboardEvent('paste', { clipboardData: data, bubbles: true, cancelable: true })
+        : new DragEvent('drop', { dataTransfer: data, bubbles: true, cancelable: true }))
+    }, { kind, name, type, contents })
+  }
+  const fileCount = imageFiles.size
+  await page.getByRole('button', { name: '新建工作内容', exact: true }).click()
+  const fileEditor = page.getByRole('dialog', { name: '新建工作内容', exact: true })
+  await fileEditor.locator('input').first().fill('普通附件测试')
+  await fileEditor.locator('input[type=file]').setInputFiles([
+    { name: '需求.pdf', mimeType: 'application/pdf', buffer: Buffer.from('%PDF-mock') },
+    { name: '报告.docx', mimeType: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document', buffer: Buffer.from('PK-docx') }
+  ])
+  await fileEditor.getByText('2 个附件待上传，保存时上传到 Gitea', { exact: true }).waitFor()
+  await transferFile(fileEditor.locator('textarea').first(), 'drop', '资料.zip', 'application/zip', 'PK-zip')
+  await fileEditor.getByText('3 个附件待上传，保存时上传到 Gitea', { exact: true }).waitFor()
+  assert.equal(imageFiles.size, fileCount)
+  await fileEditor.getByRole('button', { name: '保存', exact: true }).click()
+  await fileEditor.waitFor({ state: 'hidden' })
+  const fileIssue = issues.at(-1)
+  assert.equal(imageFiles.size, fileCount + 3)
+  assert.equal((fileIssue.body.match(/\/attachments\//g) || []).length, 3)
+  assert.equal(fileIssue.body.includes('!['), false)
+  assert.equal(fileIssue.body.includes('taskflow-image:'), false)
+  await page.locator('.detail-scroll > .markdown').getByRole('link', { name: '需求.pdf', exact: true }).waitFor()
+  assert.equal([...imageFiles.values()].find(file => file.attachment.name === '报告.docx').bytes.toString(), 'PK-docx')
+  await page.getByRole('button', { name: '编辑', exact: true }).click()
+  const fileEdit = page.getByRole('dialog', { name: `编辑工作内容 #${fileIssue.number}`, exact: true })
+  await transferFile(fileEdit.locator('textarea').first(), 'paste', '补充.txt', 'text/plain', '补充资料')
+  await fileEdit.getByText('1 个附件待上传，保存时上传到 Gitea', { exact: true }).waitFor()
+  await fileEdit.getByRole('button', { name: '保存', exact: true }).click()
+  await fileEdit.waitFor({ state: 'hidden' })
+  assert.equal(imageFiles.size, fileCount + 4)
+  const commentEditor = page.locator('.comment-editor')
+  await commentEditor.locator('input[type=file]').setInputFiles({ name: '评论.csv', mimeType: 'text/csv', buffer: Buffer.from('a,b\n1,2') })
+  await page.waitForFunction(() => document.querySelector('.comment-editor textarea').value.includes('[评论.csv]'))
+  await transferFile(commentEditor.locator('textarea'), 'paste', '评论.pdf', 'application/pdf', '%PDF-comment')
+  await page.waitForFunction(() => document.querySelector('.comment-editor textarea').value.includes('[评论.pdf]'))
+  await transferFile(commentEditor.locator('textarea'), 'drop', '评论.zip', 'application/zip', 'PK-comment')
+  await page.waitForFunction(() => document.querySelector('.comment-editor textarea').value.includes('[评论.zip]'))
+  assert.equal(imageFiles.size, fileCount + 7)
+  assert.equal((await commentEditor.locator('textarea').inputValue()).includes('!['), false)
+  await commentEditor.getByRole('button', { name: '评论', exact: true }).click()
+  await page.locator('.comment').getByRole('link', { name: '评论.zip', exact: true }).waitFor()
+  await page.screenshot({ path: resolve('test-results/general-attachments.png'), animations: 'disabled' })
   await page.getByRole('button', { name: '退出登录', exact: true }).click()
   await page.getByRole('button', { name: '连接 Gitea 仓库' }).waitFor()
   // Multiple repositories may contain identical project, milestone and issue IDs.
@@ -607,7 +677,7 @@ try {
   await page.getByRole('button', { name: '编辑', exact: true }).click()
   const multiEditor = page.getByRole('dialog', { name: '编辑工作内容 #1', exact: true })
   await multiEditor.locator('input').first().fill('第二仓库修改验证')
-  await multiEditor.getByRole('button', { name: '保存工作内容', exact: true }).click()
+  await multiEditor.getByRole('button', { name: '保存', exact: true }).click()
   await multiEditor.waitFor({ state: 'hidden' })
   await page.getByRole('heading', { name: '第二仓库修改验证', exact: true }).waitFor()
   assert.equal(issue.title, 'Web 模式编辑已验证')

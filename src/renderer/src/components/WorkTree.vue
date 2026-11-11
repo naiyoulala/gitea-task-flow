@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import type { TreeInstance } from 'element-plus'
+import { webZoomFactor } from '../zoom'
 import { Fold, Expand, Folder, Flag, Plus, SetUp, User as UserIcon } from '@element-plus/icons-vue'
 import type { TreeNode } from '../../../shared/types'
 import { milestoneTiming } from '../../../shared/milestones'
@@ -84,7 +85,8 @@ async function openMenu(event: MouseEvent, node: TreeNode): Promise<void> {
   if (node.kind === 'project' || node.kind === 'repository') return
   event.preventDefault()
   menuTrigger = (event.target as HTMLElement).closest<HTMLElement>('[role="treeitem"]')
-  menu.value = { node, x: Math.max(4, Math.min(event.clientX, window.innerWidth - 188)), y: Math.max(4, Math.min(event.clientY, window.innerHeight - 48)) }
+  const scale = webZoomFactor()
+  menu.value = { node, x: Math.max(4, Math.min(event.clientX / scale, window.innerWidth / scale - 188)), y: Math.max(4, Math.min(event.clientY / scale, window.innerHeight / scale - 48)) }
   await nextTick()
   menuRef.value?.focus({ preventScroll: true })
 }
@@ -177,6 +179,7 @@ onBeforeUnmount(() => {
 .tree-node.milestone.overdue, .tree-node.milestone.overdue .milestone-icon { color: var(--tf-milestone-overdue); }
 .tree-project-filter .el-select { width: 100%; }
 .tree-node { font-size: 13px; }
+.tree-node.project, .tree-node.milestone { font-size: 14px; }
 .tree-node.issue { font-size: 13px; }
 .tree-node-text small, .tree-count { font-size: 11px; }
 .tree-issue-content { flex: 1; min-width: 0; }

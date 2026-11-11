@@ -1,4 +1,5 @@
 import { computed, onBeforeUnmount, ref, watch, type Ref } from 'vue'
+import { webZoomFactor } from './zoom'
 
 const storageKey = 'gitea-task-flow.tree-width'
 const dividerWidth = 6
@@ -48,7 +49,7 @@ export function usePanelResize(container: Ref<HTMLElement | undefined>) {
   }
   function pointerMove(event: PointerEvent): void {
     if (!active || event.pointerId !== active.pointerId) return
-    preferred.value = clamp(active.startWidth + event.clientX - active.startX)
+    preferred.value = clamp(active.startWidth + (event.clientX - active.startX) / webZoomFactor())
   }
   function pointerUp(event: PointerEvent): void { if (active?.pointerId === event.pointerId) finish() }
   function pointerCancel(event: PointerEvent): void { if (active?.pointerId === event.pointerId) finish(true) }

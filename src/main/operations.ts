@@ -1,6 +1,6 @@
 import { ApiError, GiteaClient, normalizeBaseUrl } from './api'
 import { SessionGuard } from './session'
-import type { ConnectionInput, Context, GroupInput, ImageUpload, Issue, IssueInput, IssueState, Label, LabelInput, Milestone, Project, PublicConfig, Repository } from '../shared/types'
+import type { AttachmentUpload, ConnectionInput, Context, GroupInput, ImageUpload, Issue, IssueInput, IssueState, Label, LabelInput, Milestone, Project, PublicConfig, Repository } from '../shared/types'
 
 export interface ConfigBackend {
   public(): PublicConfig
@@ -98,6 +98,10 @@ const methods = {
   uploadIssueImage: (context: Context, number: number, image: ImageUpload) => {
     writable(context); positive(number)
     return guard.write(context, () => service().uploadIssueImage(context.repo, number, image))
+  },
+  uploadIssueAttachment: (context: Context, number: number, file: AttachmentUpload) => {
+    writable(context); positive(number)
+    return guard.write(context, () => service().uploadIssueAttachment(context.repo, number, file))
   },
   issueImage: (context: Context, number: number, uuid: string) => {
     positive(number); return scoped(context, client => client.issueImage(context.repo, number, uuid))

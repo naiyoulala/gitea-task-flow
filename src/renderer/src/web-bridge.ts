@@ -1,4 +1,6 @@
 import type { Result, TaskFlowApi } from '../../shared/types'
+import { isZoomPercent } from '../../shared/zoom'
+import { applyWebZoom } from './zoom'
 
 async function call<T>(method: string, ...args: unknown[]): Promise<Result<T>> {
   try {
@@ -9,6 +11,11 @@ async function call<T>(method: string, ...args: unknown[]): Promise<Result<T>> {
 let dirty = false
 window.addEventListener('beforeunload', event => { if (dirty) { event.preventDefault(); event.returnValue = '' } })
 const api: TaskFlowApi = {
+  setZoom: async percent => {
+    if (!isZoomPercent(percent)) return { ok: false, error: { code: 'VALIDATION', message: '不支持的界面缩放比例。' } }
+    applyWebZoom(percent)
+    return { ok: true, data: undefined }
+  },
   config: () => call('config'),
   testConnection: input => call('testConnection', input),
   connect: input => call('connect', input),
@@ -20,6 +27,7 @@ const api: TaskFlowApi = {
   setIssueState: (context, original, state) => call('setIssueState', context, original, state),
   addComment: (context, number, body) => call('addComment', context, number, body),
   uploadIssueImage: (context, number, image) => call('uploadIssueImage', context, number, image),
+  uploadIssueAttachment: (context, number, file) => call('uploadIssueAttachment', context, number, file),
   issueImage: (context, number, uuid) => call('issueImage', context, number, uuid),
   saveGroup: (context, kind, input, original) => call('saveGroup', context, kind, input, original),
   saveLabel: (context, input, original) => call('saveLabel', context, input, original),

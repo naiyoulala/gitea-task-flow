@@ -1,12 +1,12 @@
 import type { Attachment, ImageUpload } from '../../shared/types'
+import { attachmentMarkdown } from '../../shared/attachments'
 
-/** Image bytes stay in memory; only final Gitea attachment URLs reach the body API. */
+/** Attachment bytes stay in memory; only final Gitea URLs reach the body API. */
 export class DraftImages {
   private images = new Map<string, { image: ImageUpload; markdown: string; url?: string }>()
   add(image: ImageUpload): string {
     const token = `taskflow-image:${crypto.randomUUID()}`
-    const name = image.name.replace(/[\[\]\\\r\n]/g, '_')
-    const markdown = `![${name}](<${token}>)`
+    const markdown = attachmentMarkdown(image.name, image.mimeType, token)
     this.images.set(token, { image, markdown })
     return `\n${markdown}\n`
   }
