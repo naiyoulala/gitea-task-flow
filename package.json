@@ -1,0 +1,49 @@
+{
+  "name": "gitea-task-flow",
+  "version": "1.0.0",
+  "description": "基于 Gitea 的工作管理工具",
+  "author": "Gitea Task Flow",
+  "private": true,
+  "main": "out/main/index.js",
+  "scripts": {
+    "postinstall": "node node_modules/electron/install.js",
+    "dev": "electron-vite dev",
+    "dev-web": "vite --config vite.web.config.ts",
+    "build": "electron-vite build",
+    "typecheck": "vue-tsc --noEmit",
+    "test": "vitest run",
+    "pack": "npm run typecheck && npm run build && electron-builder --win --x64",
+    "smoke": "node scripts/smoke.mjs",
+    "smoke:web": "node scripts/smoke-web.mjs"
+  },
+  "dependencies": {
+    "@element-plus/icons-vue": "^2.3.2",
+    "dompurify": "^3.2.7",
+    "element-plus": "^2.11.0",
+    "marked": "^16.4.1",
+    "pinia": "^3.0.3",
+    "vue": "^3.5.22"
+  },
+  "devDependencies": {
+    "@types/node": "^22.18.0",
+    "@vitejs/plugin-vue": "^6.0.1",
+    "electron": "45.3.0",
+    "electron-builder": "^26.0.12",
+    "electron-vite": "6.0.0",
+    "playwright": "^1.56.1",
+    "typescript": "5.9.3",
+    "vite": "8.3.8",
+    "vitest": "^4.0.0",
+    "vue-tsc": "^3.1.1"
+  },
+  "build": {
+    "appId": "local.gitea.taskflow",
+    "productName": "Gitea工作管理工具",
+    "directories": { "output": "release" },
+    "files": ["out/**/*", "package.json", "!node_modules/**/*"],
+    "electronDist": "node_modules/electron/dist",
+    "asar": true,
+    "win": { "target": [{ "target": "nsis", "arch": ["x64"] }], "signAndEditExecutable": false },
+    "nsis": { "oneClick": false, "perMachine": false, "allowToChangeInstallationDirectory": true, "createDesktopShortcut": true, "artifactName": "Gitea-Task-Flow-${version}-${arch}-Setup.${ext}" }
+  }
+}

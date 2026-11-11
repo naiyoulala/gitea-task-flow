@@ -1,0 +1,33 @@
+import type { Result, TaskFlowApi } from '../../shared/types'
+
+async function call<T>(method: string, ...args: unknown[]): Promise<Result<T>> {
+  try {
+    const response = await fetch('/__taskflow', { method: 'POST', headers: { 'Content-Type': 'application/json', 'X-Taskflow-Client': 'web-dev' }, body: JSON.stringify({ method, args }) })
+    return await response.json() as Result<T>
+  } catch { return { ok: false, error: { code: 'NETWORK', message: '开发 API 服务不可用，请确认 npm run dev-web 仍在运行。提交结果未知时请先刷新核对。' } } }
+}
+let dirty = false
+window.addEventListener('beforeunload', event => { if (dirty) { event.preventDefault(); event.returnValue = '' } })
+const api: TaskFlowApi = {
+  config: () => call('config'),
+  testConnection: input => call('testConnection', input),
+  connect: input => call('connect', input),
+  logout: () => call('logout'),
+  selectRepository: repo => call('selectRepository', repo),
+  refresh: context => call('refresh', context),
+  detail: (context, number) => call('detail', context, number),
+  saveIssue: (context, input, original) => call('saveIssue', context, input, original),
+  setIssueState: (context, original, state) => call('setIssueState', context, original, state),
+  addComment: (context, number, body) => call('addComment', context, number, body),
+  saveGroup: (context, kind, input, original) => call('saveGroup', context, kind, input, original),
+  setGroupState: (context, kind, original, closed) => call('setGroupState', context, kind, original, closed),
+  openExternal: async value => {
+    try {
+      const url = new URL(value)
+      if (!['http:', 'https:'].includes(url.protocol) || url.username || url.password) throw new Error('Invalid URL')
+      window.open(url.toString(), '_blank', 'noopener,noreferrer'); return { ok: true, data: undefined }
+    } catch { return { ok: false, error: { code: 'VALIDATION', message: '仅允许打开 HTTP/HTTPS 链接。' } } }
+  },
+  setDirty: value => { dirty = value }
+}
+window.taskflow = api
