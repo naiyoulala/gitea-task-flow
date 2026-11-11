@@ -1,5 +1,5 @@
-export interface ConnectionInput { baseUrl: string; username: string; password: string; remember: boolean; repository?: string }
-export interface PublicConfig { baseUrl: string; username: string; remember: boolean; hasPassword: boolean; repository: string }
+export interface ConnectionInput { baseUrl: string; username: string; password: string; remember: boolean; repository?: string; selectedRepositories?: string[] }
+export interface PublicConfig { baseUrl: string; username: string; remember: boolean; hasPassword: boolean; repository: string; selectedRepositories?: string[] }
 export interface User { id: number; login: string; full_name?: string }
 export interface Repository { id: number; full_name: string; name: string; owner: User; archived: boolean; has_issues: boolean; permissions?: { admin: boolean; push: boolean; pull: boolean } }
 export interface Project { id: number; title: string; description: string; is_closed: boolean }
@@ -18,7 +18,7 @@ export interface IssueInput { title: string; body: string; project: number; mile
 export interface GroupInput { title: string; description: string; dueDate?: string }
 export type IssueState = 'open' | 'closed' | 'all'
 export interface IssueFilter { state: IssueState; search: string; assignee: string; projectId?: number; labelId?: number; milestoneId?: number }
-export interface TreeNode { key: string; kind: 'project' | 'milestone' | 'issue'; label: string; count: number; projectId: number; milestoneId?: number; dueDate?: string; issueNumber?: number; state?: string; assignees?: User[]; labels?: Label[]; children?: TreeNode[] }
+export interface TreeNode { key: string; repo?: string; kind: 'repository' | 'project' | 'milestone' | 'issue'; label: string; count: number; projectId: number; milestoneId?: number; dueDate?: string; issueNumber?: number; state?: string; assignees?: User[]; labels?: Label[]; children?: TreeNode[] }
 export interface ImageUpload { name: string; mimeType: string; base64: string }
 export interface Attachment { id: number; uuid: string; name: string; size: number; browser_download_url: string }
 export interface Fault { code: string; message: string; status?: number }

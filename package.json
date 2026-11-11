@@ -1,6 +1,6 @@
 {
   "name": "gitea-task-flow",
-  "version": "1.0.0",
+  "version": "1.0.1",
   "description": "基于 Gitea 的工作管理工具",
   "author": "Gitea Task Flow",
   "private": true,
@@ -23,6 +23,7 @@
     "element-plus": "^2.11.0",
     "marked": "^16.4.1",
     "pinia": "^3.0.3",
+    "pinyin-pro": "3.29.5",
     "vue": "^3.5.22"
   },
   "devDependencies": {
@@ -40,11 +41,43 @@
   "build": {
     "appId": "local.gitea.taskflow",
     "productName": "Gitea工作管理工具",
-    "directories": { "output": "release" },
-    "files": ["out/**/*", "package.json", "!node_modules/**/*"],
+    "directories": {
+      "output": "release"
+    },
+    "files": [
+      "out/**/*",
+      "package.json",
+      "!node_modules/**/*"
+    ],
     "electronDist": "node_modules/electron/dist",
     "asar": true,
-    "win": { "target": [{ "target": "nsis", "arch": ["x64"] }], "icon": "build/icon.ico", "signExecutable": false },
-    "nsis": { "oneClick": false, "perMachine": false, "allowToChangeInstallationDirectory": true, "createDesktopShortcut": true, "installerIcon": "build/icon.ico", "uninstallerIcon": "build/icon.ico", "artifactName": "Gitea-Task-Flow-${version}-${arch}-Setup.${ext}" }
+    "win": {
+      "target": [
+        {
+          "target": "nsis",
+          "arch": [
+            "x64"
+          ]
+        },
+        {
+          "target": "portable",
+          "arch": ["x64"]
+        }
+      ],
+      "icon": "build/icon.ico",
+      "signExecutable": false
+    },
+    "portable": {
+      "artifactName": "Gitea-Task-Flow-${version}-${arch}-Portable.${ext}"
+    },
+    "nsis": {
+      "oneClick": false,
+      "perMachine": false,
+      "allowToChangeInstallationDirectory": true,
+      "createDesktopShortcut": true,
+      "installerIcon": "build/icon.ico",
+      "uninstallerIcon": "build/icon.ico",
+      "artifactName": "Gitea-Task-Flow-${version}-${arch}-Setup.${ext}"
+    }
   }
 }

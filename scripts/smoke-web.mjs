@@ -18,6 +18,7 @@ issue.due_date = '2026-12-01T00:00:00Z'
 const otherProject = { ...project, id: 2, title: '另一个项目' }
 const otherIssue = { ...issue, id: 2, number: 2, title: '右键操作目标', project_id: 2 }
 const issues = [issue, otherIssue, { ...issue, id: 3, number: 3, title: '未分配工作', project_id: 0, milestone: pastMilestone, assignees: null, labels: [] }]
+const secondIssue = { ...issue, title: '第二仓库同编号工作', html_url: 'https://example.test/team/other/issues/1' }
 const comments = []
 const imageFiles = new Map()
 let failNextImage = false
@@ -29,6 +30,22 @@ const mock = createHttpServer(async (req, res) => {
   const send = (data, status = 200) => { res.statusCode = status; res.end(JSON.stringify(data)) }
   if (req.headers.authorization !== 'Basic ' + Buffer.from('webtester:web-fixture-secret').toString('base64')) return send({}, 401)
   const path = new URL(req.url, 'http://localhost').pathname
+  if (path.startsWith('/api/v1/repos/team/other')) {
+    if (req.method === 'PATCH' && path.endsWith('/issues/1')) {
+      const chunks = []; for await (const chunk of req) chunks.push(chunk)
+      const data = JSON.parse(Buffer.concat(chunks).toString())
+      if (data.content_version !== secondIssue.content_version) return send({}, 409)
+      Object.assign(secondIssue, data); secondIssue.content_version++; return send(secondIssue)
+    }
+    if (req.method !== 'GET') return send({}, 405)
+    if (path.endsWith('/issues/1')) return send(secondIssue)
+    if (path.endsWith('/issues')) return send([secondIssue])
+    if (path.endsWith('/projects')) return send([project])
+    if (path.endsWith('/milestones')) return send([milestone])
+    if (path.endsWith('/assignees')) return send([user])
+    if (path.endsWith('/labels') || path.endsWith('/comments')) return send([])
+    return send({ ...repo, id: 2, full_name: 'team/other', name: 'other' })
+  }
   if (req.method === 'GET' && path.startsWith('/attachments/')) {
     const file = imageFiles.get(path.split('/').at(-1))
     if (!file) return send({}, 404)
@@ -141,6 +158,15 @@ try {
   await firstIssue.click()
   await page.getByRole('heading', { name: '浏览器调试工作内容', exact: true }).waitFor()
   assert.deepEqual(issueQueries, ['open'])
+  const assigneeFilter = page.locator('.header-filters .assignee-select')
+  await assigneeFilter.click()
+  await assigneeFilter.locator('input').fill('tiaoshi')
+  await page.getByRole('option', { name: user.full_name, exact: true }).waitFor()
+  await assigneeFilter.locator('input').fill('TSYH')
+  await page.getByRole('option', { name: user.full_name, exact: true }).click()
+  await page.waitForFunction(() => document.querySelectorAll('.tree-node.issue').length === 2)
+  await assigneeFilter.hover(); await assigneeFilter.locator('.el-select__clear').click()
+  await page.waitForFunction(() => document.querySelectorAll('.tree-node.issue').length === 3)
   assert.equal(await page.locator('.label-row .gitea-label').first().evaluate(el => getComputedStyle(el).backgroundColor), 'rgb(171, 205, 239)')
   assert.equal(await firstIssue.locator('.tree-label').first().evaluate(el => getComputedStyle(el).backgroundColor), 'rgb(171, 205, 239)')
   assert.equal(await page.locator('.metadata-grid').getByText('截止日期', { exact: true }).count(), 0)
@@ -313,6 +339,8 @@ try {
   await firstIssue.waitFor({ state: 'hidden' })
   assert.equal(await page.locator('.tree-node.issue').count(), 1)
   await page.getByText('此工作内容不符合当前筛选条件，已从左侧目录隐藏。').waitFor()
+  await page.mouse.move(10, 300)
+  await page.waitForFunction(() => document.querySelectorAll('.el-message').length === 0)
   await labelFilter.hover()
   await labelFilter.locator('.el-select__clear').click()
   await firstIssue.waitFor()
@@ -436,6 +464,8 @@ try {
   await labelFilter.click()
   await page.getByRole('option', { name: '已验收', exact: true }).click()
   assert.equal(await page.locator('.tree-node.issue').count(), 2)
+  await page.mouse.move(10, 300)
+  await page.waitForFunction(() => document.querySelectorAll('.el-message').length === 0)
   await labelFilter.hover(); await labelFilter.locator('.el-select__clear').click()
   // New issue image drafts must survive a failed upload without creating twice.
   await page.getByRole('button', { name: '新建工作内容', exact: true }).click()
@@ -461,6 +491,13 @@ try {
   assert.equal(issues.length, beforeDraftIssues + 1)
   assert.equal(imageFiles.size, beforeDraftImages + 1)
   assert.match(bodyIssue.body, /^前缀\n!\[clipboard.png\].*attachments.*\n后缀$/)
+  await page.waitForFunction(number => {
+    const row = document.querySelector(`.tree-node.issue[data-issue-number="${number}"]`)
+    const item = row?.closest('[role="treeitem"]')
+    const viewport = document.querySelector('.tree-scroll')?.getBoundingClientRect()
+    const rect = row?.getBoundingClientRect()
+    return item?.classList.contains('is-current') && rect && viewport && rect.height > 0 && rect.top >= viewport.top && rect.bottom <= viewport.bottom
+  }, bodyIssue.number)
   await page.waitForFunction(() => { const img = document.querySelector('.detail-scroll > .markdown img'); return img?.src.startsWith('data:image/png') && img.complete && img.naturalWidth > 0 })
   await page.getByRole('button', { name: '编辑', exact: true }).click()
   const existingImageEditor = page.getByRole('dialog', { name: `编辑工作内容 #${bodyIssue.number}` })
@@ -555,6 +592,49 @@ try {
   assert.equal(await page.evaluate(() => localStorage.getItem('gitea-task-flow.theme')), 'dark')
   await page.getByRole('button', { name: '退出登录', exact: true }).click()
   await page.getByRole('button', { name: '连接 Gitea 仓库' }).waitFor()
+  // Multiple repositories may contain identical project, milestone and issue IDs.
+  await page.getByRole('button', { name: '连接 Gitea 仓库' }).click()
+  await dialog.locator('input[type=password]').fill('web-fixture-secret')
+  await dialog.getByRole('button', { name: '测试连接' }).click()
+  await dialog.getByText(/连接成功/).waitFor()
+  await dialog.locator('.el-select').click()
+  await page.getByRole('option', { name: 'team/other', exact: true }).click()
+  await dialog.getByRole('button', { name: '保存并连接' }).click()
+  await page.waitForFunction(() => document.querySelectorAll('.tree-node.repository').length === 2)
+  const secondRow = page.locator('.tree-node.issue[data-repo="team/other"][data-issue-number="1"]')
+  await secondRow.click()
+  await page.getByRole('heading', { name: '第二仓库同编号工作', exact: true }).waitFor()
+  await page.getByRole('button', { name: '编辑', exact: true }).click()
+  const multiEditor = page.getByRole('dialog', { name: '编辑工作内容 #1', exact: true })
+  await multiEditor.locator('input').first().fill('第二仓库修改验证')
+  await multiEditor.getByRole('button', { name: '保存工作内容', exact: true }).click()
+  await multiEditor.waitFor({ state: 'hidden' })
+  await page.getByRole('heading', { name: '第二仓库修改验证', exact: true }).waitFor()
+  assert.equal(issue.title, 'Web 模式编辑已验证')
+  assert.equal(secondIssue.title, '第二仓库修改验证')
+  await page.locator('.tree-node.issue[data-repo="team/web"][data-issue-number="1"]').click()
+  await page.getByRole('heading', { name: issue.title, exact: true }).waitFor()
+  await page.reload()
+  await page.waitForFunction(() => document.querySelectorAll('.tree-node.repository').length === 2)
+  await page.screenshot({ path: resolve('test-results/multi-repository.png') })
+  const onlyMine = page.getByRole('checkbox', { name: '指派给我的', exact: true })
+  await page.locator('.only-mine-filter').click()
+  const mineCount = [...issues, secondIssue].filter(item => item.state === 'open' && item.assignees?.some(person => person.login === user.login)).length
+  await page.waitForFunction(count => document.querySelectorAll('.tree-node.issue').length === count, mineCount)
+  assert.equal(await page.locator('.assignee-select input').isDisabled(), true)
+  assert.equal(await page.evaluate(() => localStorage.getItem('gitea-task-flow.only-mine')), 'true')
+  await page.reload()
+  await page.waitForFunction(count => document.querySelectorAll('.tree-node.issue').length === count, mineCount)
+  assert.equal(await onlyMine.isChecked(), true)
+  await page.locator('.only-mine-filter').click()
+  assert.equal(await page.evaluate(() => localStorage.getItem('gitea-task-flow.only-mine')), 'false')
+  await page.reload()
+  await page.waitForFunction(() => document.querySelectorAll('.tree-node.repository').length === 2)
+  assert.equal(await onlyMine.isChecked(), false)
+  assert.equal(await page.evaluate(() => document.body.scrollWidth <= window.innerWidth), true)
   assert.deepEqual(errors, [])
   console.log(JSON.stringify({ mode: 'web-dev', login: true, repositorySelectionBeforeLogin: true, repositoryLockedAfterLogin: true, tree: { expandCollapse: true, projectFilter: true, assigneesAndLabels: true, milestoneCreate: true, contextClose: true, otherDetailDraftPreserved: true }, editing: true, comments: true, reload: true, logout: true, crossOriginBlocked: true, credentialsInBrowserStorage: false, themes: { light: true, dark: true, followsSystemChanges: true, manualOverridesSystem: true, restoredAfterReload: true }, rendererErrors: errors }, null, 2))
 } finally { await browser?.close(); await vite?.close(); await new Promise(resolve => mock.close(resolve)) }
+
+
+

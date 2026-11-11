@@ -17,11 +17,12 @@ let snapshotGeneration = 0
 let repositories: Repository[] = []
 let selected: Repository | undefined
 let lockedRepository = ''
+let allowedRepositories: string[] = []
 const guard = new SessionGuard()
 function service(): GiteaClient { if (!client) throw new ApiError('AUTH', '请先配置连接并登录。'); return client }
 function positive(value: number): void { if (!Number.isSafeInteger(value) || value <= 0) throw new ApiError('VALIDATION', '记录编号无效。') }
 function kindCheck(kind: string): asserts kind is 'project' | 'milestone' { if (!['project', 'milestone'].includes(kind)) throw new ApiError('VALIDATION', '分类无效。') }
-function writable(context: Context): void { guard.check(context); if (selected?.archived) throw new ApiError('ARCHIVED', '仓库已归档，无法修改。', 423) }
+function writable(context: Context): void { guard.check(context); if (repositories.find(r => r.full_name === context.repo)?.archived) throw new ApiError('ARCHIVED', '仓库已归档，无法修改。', 423) }
 async function scoped<T>(context: Context, action: (c: GiteaClient) => Promise<T>): Promise<T> {
   guard.check(context); const result = await action(service()); guard.check(context); return result
 }
@@ -57,26 +58,29 @@ const methods = {
     const value = connection(input), next = new GiteaClient(value)
     const user = await next.user(), repos = await next.repos()
     const repository = value.repository || (!input ? config.public().repository : '')
-    if (!repository || !repos.some(repo => repo.full_name === repository)) throw new ApiError('VALIDATION', '请先验证账号并选择一个可访问的仓库。')
+    const chosen = value.selectedRepositories ?? (repository ? [repository] : [])
+    if (!Array.isArray(chosen) || !chosen.length || chosen.some(name => typeof name !== 'string' || !repos.some(repo => repo.full_name === name))) throw new ApiError('VALIDATION', '请先验证账号并选择可访问的仓库。')
+    value.selectedRepositories = [...new Set(chosen)]; value.repository = value.selectedRepositories[0]
     if (client) throw new ApiError('REPO_LOCKED', '另一连接已进入工作区，请先退出登录后再更换仓库。')
     guard.change(); selected = undefined
     const warning = await config.save(value)
-    await config.select(repository)
-    client = next; repositories = repos; lockedRepository = repository
+    await config.select(value.repository)
+    client = next; repositories = repos; lockedRepository = value.repository; allowedRepositories = value.selectedRepositories
+    if (allowedRepositories.length > 1) guard.allow(allowedRepositories)
     return { user, repositories, config: config.public(), warning }
   },
-  logout: async () => { guard.change(); client?.cancel(); snapshotClient?.cancel(); snapshotClient = undefined; snapshotGeneration++; client = undefined; selected = undefined; repositories = []; lockedRepository = ''; await config.logout() },
+  logout: async () => { guard.change(); client?.cancel(); snapshotClient?.cancel(); snapshotClient = undefined; snapshotGeneration++; client = undefined; selected = undefined; repositories = []; lockedRepository = ''; allowedRepositories = []; await config.logout() },
   selectRepository: async (repo: string, state: IssueState = 'open') => {
-    if (repo !== lockedRepository) throw new ApiError('REPO_LOCKED', '当前工作区仓库已固定，请先退出登录后再选择其他仓库。')
+    if (!allowedRepositories.includes(repo)) throw new ApiError('REPO_LOCKED', '当前工作区仓库已固定，请先退出登录后再选择其他仓库。')
     const target = repositories.find(r => r.full_name === repo)
     if (!target) throw new ApiError('VALIDATION', '请选择当前账号有权访问的仓库。')
-    const context = guard.change(repo); service().cancel(); selected = target
+    const context = allowedRepositories.length > 1 ? { generation: guard.generation, repo } : guard.change(repo); service().cancel(); selected = target
     const snapshot = await loadSnapshot(context, state)
-    selected = snapshot.repository; await config.select(repo)
+    selected = snapshot.repository; repositories = repositories.map(r => r.full_name === repo ? snapshot.repository : r); await config.select(repo)
     return { context, snapshot }
   },
   refresh: async (context: Context, state: IssueState = 'open') => {
-    const snapshot = await loadSnapshot(context, state); selected = snapshot.repository; return snapshot
+    const snapshot = await loadSnapshot(context, state); selected = snapshot.repository; repositories = repositories.map(r => r.full_name === context.repo ? snapshot.repository : r); return snapshot
   },
   detail: async (context: Context, number: number) => { positive(number); return scoped(context, c => c.detail(context.repo, number)) },
   saveIssue: (context: Context, input: IssueInput, original?: Issue) => {
@@ -119,3 +123,5 @@ const methods = {
 
 return { methods, dispose: () => { client?.cancel(); snapshotClient?.cancel() } }
 }
+
+

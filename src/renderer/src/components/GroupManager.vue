@@ -83,7 +83,7 @@ async function reload(): Promise<void> {
 }
 </script>
 <template>
-  <el-dialog :model-value="modelValue" title="项目配置" width="850px" :close-on-click-modal="false" :before-close="beforeClose" @update:model-value="emit('update:modelValue', $event)">
+  <el-dialog :model-value="modelValue" :title="Object.keys(store.workspaces).length > 1 ? `项目配置 · ${store.context?.repo}` : '项目配置'" width="850px" :close-on-click-modal="false" :before-close="beforeClose" @update:model-value="emit('update:modelValue', $event)">
     <div class="manager-toolbar"><el-radio-group :model-value="kind" :disabled="busy" @update:model-value="switchKind"><el-radio-button value="project">项目</el-radio-button><el-radio-button value="milestone">里程碑</el-radio-button><el-radio-button value="label">标签</el-radio-button></el-radio-group><el-button v-if="!editing" type="primary" :disabled="!store.canWrite || busy" @click="edit()">新建{{ kindName }}</el-button></div>
     <el-alert v-if="kind === 'milestone'" title="里程碑属于整个仓库，修改后将影响所有引用它的项目分组。" type="info" :closable="false" class="mt"/>
     <el-alert v-if="kind === 'label'" title="标签属于当前仓库，修改后影响所有使用它的工作内容；归档会保留已有标记，恢复后可重新选用。" type="info" :closable="false" class="mt"/>
@@ -120,3 +120,4 @@ async function reload(): Promise<void> {
 .label-preview{display:inline-flex;align-items:center;gap:7px;min-width:0;overflow-wrap:anywhere}
 .label-preview i{width:12px;height:12px;border-radius:3px;flex-shrink:0;border:1px solid var(--tf-border)}
 </style>
+

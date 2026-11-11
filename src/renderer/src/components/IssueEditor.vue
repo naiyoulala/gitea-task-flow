@@ -99,6 +99,7 @@ async function reload(): Promise<void> {
 </script>
 <template>
   <el-dialog :model-value="modelValue" :title="original ? `编辑工作内容 #${original.number}` : '新建工作内容'" width="780px" :before-close="close" :close-on-click-modal="false" @update:model-value="emit('update:modelValue', $event)">
+    <p v-if="Object.keys(store.workspaces).length > 1" class="muted">Git 仓库：{{ store.context?.repo }}</p>
     <el-alert v-if="createdPending" :title="`工作内容 #${baseline?.number} 已创建，继续保存将补全图片和正文，不会重复新建。`" type="warning" :closable="false"/>
     <el-alert v-if="conflict" :title="partialSave ? '其他字段已保存，标签结果待核对。请加载最新版本；当前草稿已保留。' : '服务端内容发生变化，当前草稿已保留。'" type="warning" :closable="false"><el-button link type="primary" @click="reload">加载最新版本，保留旧草稿供合并</el-button></el-alert>
     <el-form label-position="top" :disabled="saving" @submit.prevent="save">

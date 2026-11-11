@@ -6,6 +6,7 @@ import { buildTree, filterIssues } from '../../shared/tree'
 import type { Issue, IssueFilter, TreeNode } from '../../shared/types'
 import { useWorkspace, plain, unwrap } from './store'
 import { labelStyle } from './labelColors'
+import { assigneeSearchKeys, matchesAssignee } from './assigneeSearch'
 import { milestoneDate } from '../../shared/milestones'
 import ConnectionDialog from './components/ConnectionDialog.vue'
 import IssueEditor from './components/IssueEditor.vue'
@@ -17,6 +18,7 @@ import { usePanelResize } from './usePanelResize'
 import { useCommentImages } from './useCommentImages'
 
 const store = useWorkspace()
+const workTree = ref<InstanceType<typeof WorkTree>>()
 const panels = ref<HTMLElement>()
 const panelResize = usePanelResize(panels)
 const settings = ref(false), manager = ref(false), editor = ref(false), mutating = ref(false), booting = ref(true)
@@ -26,6 +28,16 @@ const editOriginal = ref<Issue>(), selectedNode = ref<TreeNode>()
 const creationTarget = ref<{ projectId?: number; milestoneId?: number }>({})
 const activeRepository = computed(() => store.context?.repo || store.config?.repository || '')
 const filters = reactive<IssueFilter>({ state: 'open', search: '', assignee: '' })
+const assigneeQuery = ref('')
+const assigneeIndex = computed(() => (store.snapshot?.assignees || []).map(user => ({ user, keys: assigneeSearchKeys(user) })))
+const filteredAssignees = computed(() => assigneeIndex.value.filter(item => matchesAssignee(item.keys, assigneeQuery.value)).map(item => item.user))
+function filterAssignees(query: string): void { assigneeQuery.value = query }
+const onlyMine = ref(false)
+try { onlyMine.value = localStorage.getItem('gitea-task-flow.only-mine') === 'true' } catch { /* Use the default when storage is unavailable. */ }
+watch(onlyMine, value => {
+  try { localStorage.setItem('gitea-task-flow.only-mine', String(value)) } catch { ElMessage.warning('无法保存筛选偏好，本次筛选仍然有效。') }
+})
+const effectiveFilters = computed<IssueFilter>(() => ({ ...filters, assignee: onlyMine.value ? store.user?.login || '' : filters.assignee }))
 watch(() => store.issueState, state => { filters.state = state }, { flush: 'sync' })
 async function selectState(value: string | number | boolean | undefined): Promise<void> {
   if (mutating.value || booting.value || !['open', 'closed', 'all'].includes(String(value))) return
@@ -46,11 +58,26 @@ const filterMilestones = computed(() => {
   })
 })
 function selectMilestone(value: number | string | undefined): void { filters.milestoneId = typeof value === 'number' ? value : undefined }
-const tree = computed(() => buildTree(store.context?.repo || '', store.snapshot?.issues || [], store.snapshot?.projects || [], store.snapshot?.milestones || [], filters))
+const tree = computed<TreeNode[]>(() => {
+  const entries = Object.entries(store.workspaces)
+  if (entries.length <= 1) return buildTree(store.context?.repo || '', store.snapshot?.issues || [], store.snapshot?.projects || [], store.snapshot?.milestones || [], effectiveFilters.value)
+  return entries.map(([repo, workspace]) => {
+    const scoped = filters.projectId !== undefined || filters.labelId !== undefined || filters.milestoneId !== undefined
+    const children = scoped && repo !== store.context?.repo ? [] : buildTree(repo, workspace.snapshot.issues, workspace.snapshot.projects, workspace.snapshot.milestones, effectiveFilters.value)
+    const mark = (nodes: TreeNode[]) => { for (const node of nodes) { node.repo = repo; if (node.children) mark(node.children) } }
+    mark(children)
+    return { key: `repository:${repo}`, kind: 'repository', repo, label: repo, count: children.reduce((sum, node) => sum + node.count, 0), projectId: 0, children } as TreeNode
+  })
+})
+function activateNode(node?: TreeNode): void {
+  if (node?.repo && node.repo !== store.context?.repo) {
+    store.activate(node.repo); filters.projectId = undefined; filters.labelId = undefined; filters.milestoneId = undefined
+  }
+}
 const pending = computed(() => booting.value || mutating.value || store.busy)
 const dirty = computed(() => editorDirty.value || managerDirty.value || settingsDirty.value || commentImages.uploading.value || !!commentDraft.value.trim())
 watch(dirty, value => window.taskflow.setDirty(value))
-const selectedVisible = computed(() => !store.issue || filterIssues([store.issue], filters).length > 0)
+const selectedVisible = computed(() => !store.issue || filterIssues([store.issue], effectiveFilters.value).length > 0)
 const projectName = computed(() => store.issue?.project_id ? store.snapshot?.projects.find(p => p.id === store.issue!.project_id)?.title || `未知项目 #${store.issue.project_id}` : '未分配项目')
 function report(error: unknown): void { ElMessage.error((error as Error).message || '操作失败，请重试。') }
 function date(value?: string | null): string { return value ? new Date(value).toLocaleString('zh-CN', { hour12: false }) : '—' }
@@ -83,6 +110,7 @@ async function refresh(): Promise<void> {
 }
 async function selectNode(node: TreeNode): Promise<void> {
   if (mutating.value || !await guardComment()) return
+  activateNode(node)
   selectedNode.value = node
   if (node.kind === 'issue') { try { await store.selectIssue(node.issueNumber!) } catch (error) { report(error) } }
   else store.clearDetail()
@@ -94,7 +122,9 @@ async function logout(): Promise<void> {
   catch (error) { report(error) }
 }
 async function createAt(node?: TreeNode): Promise<void> {
-  if (pending.value || !store.canWrite || !await guardComment()) return
+  if (pending.value || !await guardComment()) return
+  activateNode(node)
+  if (!store.canWrite) return
   creationTarget.value = { projectId: node?.projectId ?? filters.projectId, milestoneId: node?.milestoneId }
   editOriginal.value = undefined; editor.value = true
 }
@@ -104,6 +134,7 @@ async function editIssue(): Promise<void> { if (!store.issue || !await guardComm
 async function afterSave(issue: Issue): Promise<void> {
   store.acceptIssue(issue)
   try { await store.refresh(); await store.selectIssue(issue.number) } catch (error) { ElMessage.warning(`已保存，但刷新失败：${(error as Error).message}`) }
+  if (store.issue?.number === issue.number) await workTree.value?.revealIssue(issue.number)
 }
 async function changeState(target = store.issue): Promise<void> {
   if (!store.context || !target || pending.value || !store.canWrite) return
@@ -118,6 +149,8 @@ async function changeState(target = store.issue): Promise<void> {
   finally { mutating.value = false }
 }
 async function treeChangeState(node: TreeNode): Promise<void> {
+  if (pending.value || (node.repo && node.repo !== store.context?.repo && !await guardComment())) return
+  activateNode(node)
   const target = store.issue?.number === node.issueNumber ? store.issue : store.snapshot?.issues.find(issue => issue.number === node.issueNumber)
   if (target) await changeState(target)
 }
@@ -154,7 +187,8 @@ onMounted(async () => {
           <el-option label="无标签" :value="0"/><el-option v-for="label in filterLabels" :key="label.id" :label="label.name" :value="label.id"><span class="gitea-label label-chip" :style="labelStyle(label.color)">{{ label.name }}</span></el-option>
         </el-select>
         <el-select :model-value="filters.milestoneId" class="milestone-select" clearable filterable placeholder="全部里程碑" aria-label="筛选里程碑" @update:model-value="selectMilestone"><el-option label="未分配里程碑" :value="0"/><el-option v-for="m in filterMilestones" :key="m.id" :label="m.title + (m.state === 'closed' ? '（已关闭）' : '')" :value="m.id"/></el-select>
-        <el-select v-model="filters.assignee" class="assignee-select" clearable filterable placeholder="所有负责人" aria-label="负责人"><el-option v-for="u in store.snapshot?.assignees" :key="u.login" :label="u.full_name || u.login" :value="u.login"/></el-select>
+        <el-select :model-value="effectiveFilters.assignee" @update:model-value="filters.assignee = $event || ''" :disabled="onlyMine" class="assignee-select" clearable filterable :filter-method="filterAssignees" @visible-change="assigneeQuery = ''" placeholder="所有负责人" aria-label="负责人"><el-option v-for="u in filteredAssignees" :key="u.login" :label="u.full_name || u.login" :value="u.login"/></el-select>
+        <el-checkbox v-model="onlyMine" class="only-mine-filter">指派给我的</el-checkbox>
         <el-button :icon="Refresh" :loading="store.busy" :disabled="mutating || !activeRepository" @click="refresh">刷新</el-button>
       </div>
       <span v-else class="workspace-label">团队工作空间</span>
@@ -170,13 +204,13 @@ onMounted(async () => {
       <el-alert v-if="store.stale" title="刷新失败，当前显示上次完整数据。请检查网络后重试。" type="warning" :closable="false"/>
       <el-alert v-if="store.snapshot?.repository.archived" title="仓库已归档，当前为只读模式。" type="info" :closable="false"/>
       <section ref="panels" class="workspace-panels resizable" :style="panelResize.panelStyle.value" :class="{ 'is-resizing': panelResize.dragging.value }">
-        <WorkTree :tree="tree" v-model:project-id="filters.projectId" :pending="pending" @select="selectNode" @create="treeCreate" @change-state="treeChangeState" @manage="manager = true"/>
+        <WorkTree ref="workTree" :tree="tree" v-model:project-id="filters.projectId" :pending="pending" @select="selectNode" @create="treeCreate" @change-state="treeChangeState" @manage="manager = true"/>
         <div class="workspace-divider" role="separator" tabindex="0" aria-label="调整工作目录宽度" aria-orientation="vertical"
           :aria-valuemin="Math.round(panelResize.minimum.value)" :aria-valuemax="Math.round(panelResize.maximum.value)" :aria-valuenow="panelResize.width.value" :aria-valuetext="`${panelResize.width.value} 像素`"
           title="拖动调整目录宽度，双击恢复默认" @pointerdown="panelResize.pointerDown" @pointermove="panelResize.pointerMove" @pointerup="panelResize.pointerUp" @pointercancel="panelResize.pointerCancel" @lostpointercapture="panelResize.finish()" @dblclick="panelResize.reset" @keydown="panelResize.keydown"/>
         <section class="detail-panel" v-loading="store.detailLoading">
           <template v-if="store.issue">
-            <div class="detail-breadcrumb">{{ projectName }}<el-icon><ArrowRight/></el-icon>{{ store.issue.milestone?.title || '未分配里程碑' }}<el-icon><ArrowRight/></el-icon>#{{ store.issue.number }}<div class="detail-link-actions"><el-button text :icon="CopyDocument" class="external-button" @click="copyIssueLink">复制 Gitea 链接地址</el-button><el-button text :icon="Link" class="external-button" @click="openExternal">在 Gitea 中打开</el-button></div></div>
+            <div class="detail-breadcrumb"><template v-if="Object.keys(store.workspaces).length > 1">{{ store.context?.repo }}<el-icon><ArrowRight/></el-icon></template>{{ projectName }}<el-icon><ArrowRight/></el-icon>{{ store.issue.milestone?.title || '未分配里程碑' }}<el-icon><ArrowRight/></el-icon>#{{ store.issue.number }}<div class="detail-link-actions"><el-button text :icon="CopyDocument" class="external-button" @click="copyIssueLink">复制 Gitea 链接地址</el-button><el-button text :icon="Link" class="external-button" @click="openExternal">在 Gitea 中打开</el-button></div></div>
             <div class="detail-scroll">
               <el-alert v-if="!selectedVisible" title="此工作内容不符合当前筛选条件，已从左侧目录隐藏。" type="info" :closable="false"/>
               <div class="issue-title-row"><el-tag :type="store.issue.state === 'open' ? 'success' : 'info'" effect="light">{{ store.issue.state === 'open' ? '未关闭' : '已关闭' }}</el-tag><span class="issue-id">工作内容 #{{ store.issue.number }}</span></div>
@@ -199,3 +233,5 @@ onMounted(async () => {
     <GroupManager v-model="manager" @dirty="managerDirty = $event" @busy="mutating = $event"/>
   </div>
 </template>
+
+

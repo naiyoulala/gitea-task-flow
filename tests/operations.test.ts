@@ -18,6 +18,18 @@ describe('登录时选择仓库并锁定会话', () => {
     }))
   })
   afterEach(() => vi.unstubAllGlobals())
+  it('多仓库上下文可共存，未选仓库被拒绝，退出后全部失效', async () => {
+    const { methods } = createOperations(new MemoryConfig(), async () => {})
+    const login = await methods.connect({ ...connection, selectedRepositories: ['team/repo', 'team/other'] })
+    expect(login.config.selectedRepositories).toEqual(['team/repo', 'team/other'])
+    const a = await methods.selectRepository('team/repo'), b = await methods.selectRepository('team/other')
+    await expect(methods.refresh(a.context)).resolves.toHaveProperty('issues')
+    await expect(methods.refresh(b.context)).resolves.toHaveProperty('issues')
+    await expect(methods.selectRepository('team/unknown')).rejects.toMatchObject({ code: 'REPO_LOCKED' })
+    await methods.logout()
+    await expect(methods.refresh(a.context)).rejects.toMatchObject({ code: 'CANCELLED' })
+    await expect(methods.refresh(b.context)).rejects.toMatchObject({ code: 'CANCELLED' })
+  })
   it('验证账号获取仓库列表，不进入工作区；缺少或无效仓库不能登录', async () => {
     const config = new MemoryConfig(), { methods } = createOperations(config, async () => {})
     expect((await methods.testConnection(connection)).repositories).toHaveLength(2)

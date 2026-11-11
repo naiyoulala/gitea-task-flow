@@ -10,16 +10,26 @@ export const useWorkspace = defineStore('workspace', () => {
   const context = ref<Context>(), snapshot = ref<Snapshot>(), issue = ref<Issue>(), comments = ref<Comment[]>([])
   const busy = ref(false), detailLoading = ref(false), stale = ref(false), syncedAt = ref('')
   const issueState = ref<IssueState>('open')
+  const workspaces = ref<Record<string, { context: Context; snapshot: Snapshot }>>({})
+  function activate(repo: string): void {
+    const workspace = workspaces.value[repo]
+    if (!workspace || context.value?.repo === repo) return
+    clearDetail(); context.value = workspace.context; snapshot.value = workspace.snapshot
+  }
   let revision = 0, detailRevision = 0, snapshotRevision = 0, loadedState: IssueState = 'open'
   const canWrite = computed(() => !!snapshot.value && !snapshot.value.repository.archived)
   function clearDetail(): void { detailRevision++; issue.value = undefined; comments.value = []; detailLoading.value = false }
-  function clear(): void { revision++; detailRevision++; snapshotRevision++; issueState.value = loadedState = 'open'; context.value = undefined; snapshot.value = undefined; issue.value = undefined; comments.value = []; stale.value = false; syncedAt.value = ''; detailLoading.value = false; busy.value = false }
+  function clear(): void { workspaces.value = {}; revision++; detailRevision++; snapshotRevision++; issueState.value = loadedState = 'open'; context.value = undefined; snapshot.value = undefined; issue.value = undefined; comments.value = []; stale.value = false; syncedAt.value = ''; detailLoading.value = false; busy.value = false }
   async function select(repo: string): Promise<void> {
-    clear(); const token = revision; busy.value = true
+    clear(); workspaces.value = {}; const token = revision; busy.value = true
     try {
-      const workspace = unwrap(await window.taskflow.selectRepository(repo, issueState.value))
-      if (token !== revision) return
-      context.value = workspace.context; snapshot.value = workspace.snapshot; syncedAt.value = new Date().toLocaleTimeString('zh-CN')
+      const loaded: typeof workspaces.value = {}
+      for (const name of config.value?.selectedRepositories || [repo]) {
+        const workspace = unwrap(await window.taskflow.selectRepository(name, issueState.value))
+        if (token !== revision) return
+        loaded[name] = workspace
+      }
+      workspaces.value = loaded; activate(loaded[repo] ? repo : Object.keys(loaded)[0]); syncedAt.value = new Date().toLocaleTimeString('zh-CN')
     } finally { if (token === revision) busy.value = false }
   }
   async function refresh(state: IssueState = issueState.value): Promise<void> {
@@ -27,9 +37,15 @@ export const useWorkspace = defineStore('workspace', () => {
     const token = ++snapshotRevision, repoToken = revision; busy.value = true; issueState.value = state
     const current = () => token === snapshotRevision && repoToken === revision
     try {
-      const next = unwrap(await window.taskflow.refresh(plain(context.value), state))
+      const nextWorkspaces: typeof workspaces.value = {}
+      const sources = Object.keys(workspaces.value).length ? workspaces.value : { [context.value.repo]: { context: context.value, snapshot: snapshot.value! } }
+      for (const [name, workspace] of Object.entries(sources)) {
+        const next = unwrap(await window.taskflow.refresh(plain(workspace.context), state))
+        if (!current()) return
+        nextWorkspaces[name] = { context: workspace.context, snapshot: next }
+      }
       if (!current()) return
-      snapshot.value = next; loadedState = state; stale.value = false; syncedAt.value = new Date().toLocaleTimeString('zh-CN')
+      workspaces.value = nextWorkspaces; snapshot.value = nextWorkspaces[context.value.repo].snapshot; loadedState = state; stale.value = false; syncedAt.value = new Date().toLocaleTimeString('zh-CN')
     } catch (error) { if (current()) { stale.value = true; issueState.value = loadedState; throw error } }
     finally { if (current()) busy.value = false }
   }
@@ -60,5 +76,6 @@ export const useWorkspace = defineStore('workspace', () => {
     }
     if (issue.value) issue.value.labels = (issue.value.labels || []).map(label => label.id === value.id ? value : label)
   }
-  return { user, repositories, config, context, snapshot, issue, comments, busy, detailLoading, stale, syncedAt, issueState, canWrite, clear, clearDetail, select, refresh, selectIssue, acceptIssue, acceptLabel }
+  return { workspaces, activate, user, repositories, config, context, snapshot, issue, comments, busy, detailLoading, stale, syncedAt, issueState, canWrite, clear, clearDetail, select, refresh, selectIssue, acceptIssue, acceptLabel }
 })
+

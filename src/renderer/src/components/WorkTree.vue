@@ -20,6 +20,26 @@ const today = ref(new Date())
 let dayTimer: ReturnType<typeof setInterval> | undefined
 function updateDay(): void { today.value = new Date() }
 const treeRef = ref<TreeInstance>()
+const treeScroll = ref<HTMLElement>()
+async function revealIssue(number: number): Promise<void> {
+  await nextTick()
+  for (const project of props.tree.flatMap(node => node.kind === 'repository' ? node.repo === store.context?.repo ? node.children || [] : [] : [node])) for (const milestone of project.children || []) {
+    const issue = milestone.children?.find(node => node.issueNumber === number)
+    if (!issue) continue
+    const repository = props.tree.find(node => node.kind === 'repository' && node.repo === store.context?.repo)
+    for (const branch of [...(repository ? [repository] : []), project, milestone]) {
+      expanded.set(branch.key, true)
+      treeRef.value?.getNode(branch.key)?.expand(undefined, false)
+    }
+    treeRef.value?.setCurrentKey(issue.key)
+    await nextTick()
+    const row = treeScroll.value?.querySelector<HTMLElement>(`[data-issue-number="${number}"][data-repo="${store.context?.repo || ''}"]`)
+    row?.scrollIntoView({ block: 'nearest', inline: 'nearest' })
+    row?.closest<HTMLElement>('[role="treeitem"]')?.focus({ preventScroll: true })
+    return
+  }
+}
+defineExpose({ revealIssue })
 const count = computed(() => props.tree.reduce((sum, node) => sum + node.count, 0))
 const projects = computed(() => {
   const titles = new Map(store.snapshot?.projects.map(p => [p.id, p.title]) || [])
@@ -38,7 +58,7 @@ function projectChanged(value: number | string | undefined): void {
 }
 const expanded = new Map<string, boolean>()
 let expandNewNodes = true
-const branches = computed(() => props.tree.flatMap(project => [project, ...(project.children || [])]))
+const branches = computed(() => props.tree.flatMap(node => node.kind === 'repository' ? [node, ...(node.children || []).flatMap(project => [project, ...(project.children || [])])] : [node, ...(node.children || [])]))
 function restoreExpansion(): void {
   for (const branch of branches.value) {
     const node = treeRef.value?.getNode(branch.key)
@@ -61,7 +81,7 @@ let menuTrigger: HTMLElement | null = null
 function closeMenu(): void { menu.value = undefined }
 async function openMenu(event: MouseEvent, node: TreeNode): Promise<void> {
   closeMenu()
-  if (node.kind === 'project') return
+  if (node.kind === 'project' || node.kind === 'repository') return
   event.preventDefault()
   menuTrigger = (event.target as HTMLElement).closest<HTMLElement>('[role="treeitem"]')
   menu.value = { node, x: Math.max(4, Math.min(event.clientX, window.innerWidth - 188)), y: Math.max(4, Math.min(event.clientY, window.innerHeight - 48)) }
@@ -113,16 +133,17 @@ onBeforeUnmount(() => {
       </div>
     </div>
     <div class="tree-project-filter">
+      <div v-if="Object.keys(store.workspaces).length > 1" class="muted" style="font-size:11px;margin-bottom:4px">当前操作仓库：{{ store.context?.repo }}（点击仓库或工作内容切换）</div>
       <el-select :model-value="projectId" size="small" filterable clearable placeholder="全部项目" aria-label="筛选项目" @update:model-value="projectChanged">
         <el-option v-for="project in projects" :key="project.id" :label="project.title" :value="project.id"/>
       </el-select>
     </div>
-    <div class="tree-scroll">
+    <div class="tree-scroll" ref="treeScroll">
       <el-tree v-if="tree.length" ref="treeRef" :data="tree" node-key="key" :expand-on-click-node="false" highlight-current :indent="18"
         @node-click="emit('select', $event)" @node-contextmenu="openMenu" @node-expand="expanded.set($event.key, true)" @node-collapse="expanded.set($event.key, false)">
         <template #default="{ data }">
-          <div class="tree-node" :class="[data.kind, data.kind === 'milestone' ? milestoneTiming(data.dueDate, today) : '', { closed: data.state === 'closed' }]" :title="data.label" :data-issue-number="data.issueNumber">
-            <el-icon v-if="data.kind === 'project'" class="folder-icon"><Folder/></el-icon>
+          <div class="tree-node" :class="[data.kind, data.kind === 'milestone' ? milestoneTiming(data.dueDate, today) : '', { closed: data.state === 'closed' }]" :title="data.label" :data-issue-number="data.issueNumber" :data-repo="data.repo || store.context?.repo">
+            <el-icon v-if="(data.kind === 'project' || data.kind === 'repository')" class="folder-icon"><Folder/></el-icon>
             <el-icon v-else-if="data.kind === 'milestone'" class="milestone-icon"><Flag/></el-icon>
             <span v-else class="task-dot" :class="{ complete: data.state === 'closed' }"></span>
             <div v-if="data.kind === 'issue'" class="tree-issue-content">
@@ -171,3 +192,4 @@ onBeforeUnmount(() => {
 .tree-context-menu button:hover, .tree-context-menu button:focus-visible { background: var(--tf-selected); outline: none; }
 .tree-context-menu button:disabled { color: var(--tf-faint); cursor: not-allowed; }
 </style>
+

@@ -6,6 +6,21 @@ import type { Result, Snapshot } from '../src/shared/types'
 const context = { generation: 1, repo: 'team/repo' }
 beforeEach(() => setActivePinia(createPinia()))
 afterEach(() => vi.unstubAllGlobals())
+it('多仓库同编号工作隔离，刷新中断保留整组快照，退出清空', async () => {
+  const a = structuredClone(snapshot), b = structuredClone(snapshot)
+  b.repository.full_name = 'team/other'; b.issues[0].title = '仓库 B'
+  const refresh = vi.fn().mockResolvedValueOnce({ ok: true, data: { ...a, issues: [] } }).mockResolvedValueOnce({ ok: false, error: { code: 'NETWORK', message: '断线' } })
+  vi.stubGlobal('window', { taskflow: { refresh } })
+  const store = useWorkspace()
+  store.workspaces = { 'team/repo': { context, snapshot: a }, 'team/other': { context: { ...context, repo: 'team/other' }, snapshot: b } }
+  store.activate('team/other'); store.acceptIssue({ ...issue, title: 'B 修改' })
+  expect(store.workspaces['team/repo'].snapshot.issues[0].title).toBe(issue.title)
+  expect(store.workspaces['team/other'].snapshot.issues[0].title).toBe('B 修改')
+  await expect(store.refresh()).rejects.toThrow('断线')
+  expect(store.workspaces['team/repo'].snapshot.issues).toHaveLength(1)
+  expect(store.workspaces['team/other'].snapshot.issues[0].title).toBe('B 修改')
+  store.clear(); expect(store.workspaces).toEqual({})
+})
 it('快速切换状态，迟到的旧响应不会覆盖新结果或提前结束加载', async () => {
   const pending: Array<(value: Result<Snapshot>) => void> = []
   const refresh = vi.fn(() => new Promise<Result<Snapshot>>(resolve => pending.push(resolve)))
