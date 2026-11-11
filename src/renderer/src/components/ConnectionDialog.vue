@@ -71,7 +71,7 @@ async function run(save: boolean): Promise<boolean> {
 <template>
   <el-dialog :model-value="modelValue" title="连接 Gitea" width="510px" :before-close="close" :close-on-click-modal="false" :close-on-press-escape="!loading" :show-close="!loading" @update:model-value="emit('update:modelValue', $event)">
     <p class="dialog-description">验证登录账号，选择本次工作使用的仓库。</p>
-    <el-form label-position="top" @submit.prevent="run(true)">
+    <el-form label-position="top" :class="{ 'locked-connection': locked }" @submit.prevent="run(true)">
       <el-form-item label="服务地址"><el-input :model-value="form.baseUrl" @update:model-value="setBaseUrl" :prefix-icon="Connection" placeholder="http://gitea.example.com" :disabled="loading || locked" /></el-form-item>
       <el-form-item label="登录账号"><el-input :model-value="form.username" @update:model-value="setUsername" :prefix-icon="UserIcon" autocomplete="username" :disabled="loading || locked" /></el-form-item>
       <el-form-item v-if="!locked" label="密码"><el-input :model-value="form.password" @update:model-value="setPassword" :prefix-icon="Lock" type="password" show-password autocomplete="current-password" :placeholder="passwordHint" :disabled="loading" /></el-form-item>
