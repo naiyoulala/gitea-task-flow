@@ -1,0 +1,51 @@
+import { expect, it, vi } from 'vitest'
+import { GiteaClient } from '../src/main/api'
+import { connection } from './fixtures'
+import { MAX_IMAGE_BYTES } from '../src/shared/images'
+
+const base64 = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jRZkAAAAASUVORK5CYII='
+const upload = { name: 'clipboard.png', mimeType: 'image/png', base64 }
+const uuid = '12345678-1234-1234-1234-123456789abc'
+const attachment = { id: 1, uuid, name: 'clipboard.png', size: 68, browser_download_url: `http://gitea.test/attachments/${uuid}` }
+const json = (data: unknown, status = 200) => new Response(JSON.stringify(data), { status })
+
+it('图片上传使用 multipart 和主进程认证，返回附件链接', async () => {
+  const fetcher = vi.fn<typeof fetch>().mockResolvedValue(json(attachment, 201))
+  expect(await new GiteaClient(connection, fetcher).uploadIssueImage('team/repo', 1, upload)).toEqual(attachment)
+  const [url, options] = fetcher.mock.calls[0]
+  expect(url).toBe('http://gitea.test/api/v1/repos/team/repo/issues/1/assets')
+  expect(options?.method).toBe('POST')
+  expect(options?.redirect).toBe('error')
+  expect((options?.headers as Record<string, string>).Authorization).toMatch(/^Basic /)
+  expect(options?.headers).not.toHaveProperty('Content-Type')
+  const file = (options?.body as FormData).get('attachment') as File
+  expect(file.type).toBe('image/png')
+  expect(Buffer.from(await file.arrayBuffer()).toString('base64')).toBe(base64)
+})
+it('拒绝伪造图片和超大输入，上传失败不自动重试', async () => {
+  const fetcher = vi.fn<typeof fetch>()
+  const client = new GiteaClient(connection, fetcher)
+  await expect(client.uploadIssueImage('team/repo', 1, { ...upload, mimeType: 'image/svg+xml' })).rejects.toMatchObject({ code: 'VALIDATION' })
+  await expect(client.uploadIssueImage('team/repo', 1, { ...upload, base64: Buffer.from('<script/>').toString('base64') })).rejects.toMatchObject({ code: 'VALIDATION' })
+  await expect(client.uploadIssueImage('team/repo', 1, { ...upload, base64: 'A'.repeat(Math.ceil(MAX_IMAGE_BYTES / 3) * 4 + 4) })).rejects.toMatchObject({ code: 'VALIDATION' })
+  expect(fetcher).not.toHaveBeenCalled()
+  fetcher.mockResolvedValue(json({}, 413))
+  await expect(client.uploadIssueImage('team/repo', 1, upload)).rejects.toMatchObject({ status: 413 })
+  expect(fetcher).toHaveBeenCalledTimes(1)
+})
+it('下载前校验附件归属，仅向当前 Gitea 地址发送认证', async () => {
+  const fetcher = vi.fn<typeof fetch>().mockResolvedValueOnce(json([attachment])).mockResolvedValueOnce(new Response(Buffer.from(base64, 'base64')))
+  expect(await new GiteaClient(connection, fetcher).issueImage('team/repo', 1, uuid)).toBe(`data:image/png;base64,${base64}`)
+  expect(fetcher.mock.calls[1][0]).toBe(attachment.browser_download_url)
+  const denied = vi.fn<typeof fetch>().mockResolvedValue(json([]))
+  await expect(new GiteaClient(connection, denied).issueImage('team/repo', 1, uuid)).rejects.toMatchObject({ code: 'FORBIDDEN' })
+  expect(denied).toHaveBeenCalledTimes(1)
+  await expect(new GiteaClient(connection, denied).issueImage('team/repo', 1, '../secret')).rejects.toMatchObject({ code: 'VALIDATION' })
+  expect(denied).toHaveBeenCalledTimes(1)
+})
+it('不接受跨域上传链接或伪装的图片下载内容', async () => {
+  const foreign = vi.fn<typeof fetch>().mockResolvedValue(json({ ...attachment, browser_download_url: `https://other.test/attachments/${uuid}` }, 201))
+  await expect(new GiteaClient(connection, foreign).uploadIssueImage('team/repo', 1, upload)).rejects.toMatchObject({ code: 'FORMAT' })
+  const invalid = vi.fn<typeof fetch>().mockResolvedValueOnce(json([attachment])).mockResolvedValueOnce(new Response('<html>login</html>'))
+  await expect(new GiteaClient(connection, invalid).issueImage('team/repo', 1, uuid)).rejects.toMatchObject({ code: 'FORMAT' })
+})

@@ -1,0 +1,70 @@
+:root {
+  --tf-canvas: #f3f6fb;
+  --tf-surface: #ffffff;
+  --tf-surface-soft: #f8faff;
+  --tf-subtle: #f2f5fa;
+  --tf-border: #e2e8f1;
+  --tf-divider: #eaf0f6;
+  --tf-text: #26374b;
+  --tf-secondary: #53647b;
+  --tf-muted: #8393a9;
+  --tf-faint: #95a2b5;
+  --tf-hover: #f3f6fd;
+  --tf-selected: #edf3ff;
+  --tf-accent-soft: #edf3ff;
+  --tf-accent-text: #6381b9;
+  --tf-link: #3868ce;
+  --tf-glow: #e8efff;
+  --tf-scrollbar: #bec7d3;
+  --tf-milestone-week: #218653;
+  --tf-milestone-overdue: #cc4148;
+  color-scheme: light;
+}
+
+html.dark {
+  --tf-canvas: #10151e;
+  --tf-surface: #181f2b;
+  --tf-surface-soft: #1c2533;
+  --tf-subtle: #222d3d;
+  --tf-border: #334156;
+  --tf-divider: #2b3749;
+  --tf-text: #e1e8f2;
+  --tf-secondary: #bac7d9;
+  --tf-muted: #a5b3c7;
+  --tf-faint: #92a1b8;
+  --tf-hover: #243248;
+  --tf-selected: #293f61;
+  --tf-accent-soft: #253956;
+  --tf-accent-text: #a5c2ff;
+  --tf-link: #91b7ff;
+  --tf-glow: #1c2d4b;
+  --tf-scrollbar: #4b5b73;
+  --tf-milestone-week: #6bd59b;
+  --tf-milestone-overdue: #ff9297;
+  --el-color-primary: #7aa4ff;
+  --el-color-primary-light-3: #5e84cd;
+  --el-color-primary-light-5: #49669d;
+  --el-color-primary-light-7: #344969;
+  --el-color-primary-light-8: #2b3c54;
+  --el-color-primary-light-9: #243149;
+  --el-color-primary-dark-2: #9ebdff;
+  --el-bg-color: var(--tf-surface);
+  --el-bg-color-page: var(--tf-canvas);
+  --el-bg-color-overlay: var(--tf-surface);
+  --el-fill-color-blank: var(--tf-surface);
+  --el-text-color-primary: var(--tf-text);
+  --el-text-color-regular: var(--tf-secondary);
+  --el-text-color-secondary: var(--tf-muted);
+  --el-text-color-placeholder: var(--tf-faint);
+  --el-border-color: var(--tf-border);
+  --el-border-color-light: var(--tf-divider);
+  --el-border-color-lighter: var(--tf-divider);
+  --el-mask-color: rgba(16, 21, 30, 0.78);
+  color-scheme: dark;
+}
+
+* { scrollbar-color: var(--tf-scrollbar) transparent; }
+.theme-switch { flex-shrink: 0; }
+.theme-menu { min-width: 150px; }
+.theme-menu .theme-selected { color: var(--el-color-primary); background: var(--tf-selected); }
+.theme-menu .theme-check { margin-left: auto; margin-right: 0; padding-left: 16px; box-sizing: content-box; }

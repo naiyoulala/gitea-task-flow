@@ -38,6 +38,11 @@ if (!live) {
     if (path === '/api/v1/user/repos') return list([repo])
     if (path === '/api/v1/repos/team/demo') return send(repo)
     if (path.endsWith('/assignees')) return send([user])
+    if (path.endsWith('/labels')) {
+      const labels = [{ id: 1, name: '功能迭代', color: '4285F4' }]
+      if (method === 'PUT') { const item = issues.find(i => path.endsWith(`/issues/${i.number}/labels`)); if (!item) return send({}, 404); item.labels = labels.filter(label => data.labels.includes(label.id)); return send(item.labels) }
+      return list(labels)
+    }
     const groupMatch = path.match(/\/(projects|milestones)(?:\/(\d+))?(?:\/(open|close))?$/)
     if (groupMatch) {
       const [, kind, id, action] = groupMatch, items = kind === 'projects' ? projects : milestones
@@ -120,7 +125,7 @@ try {
     console.log('Issue editing verified')
     assert(issues.some(i => i.title === '更新后的示例工作'))
     await page.locator('.comment-editor textarea').fill('记录自动化验证进展')
-    await page.getByRole('button', { name: '发表评论', exact: true }).click()
+    await page.getByRole('button', { name: '评论', exact: true }).click()
     await page.locator('.comment').getByText('记录自动化验证进展').waitFor()
     await page.locator('.comment-editor textarea').fill('应当被保护的草稿')
     await page.locator('.tree-node.issue').nth(1).click()
@@ -137,8 +142,8 @@ try {
     await editDialog.getByText('冲突前的草稿（供复制和合并）').waitFor()
     await editDialog.getByRole('button', { name: '取消', exact: true }).click()
     console.log('Comment draft and edit conflict verified')
-    await page.getByRole('button', { name: '项目与里程碑', exact: true }).click()
-    const manager = page.getByRole('dialog', { name: '项目与里程碑' })
+    await page.getByRole('button', { name: '项目配置', exact: true }).click()
+    const manager = page.getByRole('dialog', { name: '项目配置' })
     await manager.getByRole('button', { name: '新建项目', exact: true }).click()
     await manager.locator('input').last().fill('自动化验证项目')
     await manager.getByRole('button', { name: '保存', exact: true }).click()
@@ -150,10 +155,10 @@ try {
     await create.locator('input').first().fill('自动化创建工作')
     await create.getByRole('button', { name: '保存工作内容', exact: true }).click()
     await page.getByRole('heading', { name: '自动化创建工作', exact: true }).waitFor()
-    await page.getByRole('button', { name: '关闭工作内容', exact: true }).click()
+    await page.getByRole('button', { name: '关闭', exact: true }).click()
     await page.getByRole('button', { name: '重新打开', exact: true }).waitFor()
     await page.getByRole('button', { name: '重新打开', exact: true }).click()
-    await page.getByRole('button', { name: '关闭工作内容', exact: true }).waitFor()
+    await page.getByRole('button', { name: '关闭', exact: true }).waitFor()
     console.log('Issue creation and state changes verified')
     const stored = await readFile(join(userData, 'connection.json'), 'utf8')
     assert(!stored.includes('smoke-secret')); assert(JSON.parse(stored).secret)

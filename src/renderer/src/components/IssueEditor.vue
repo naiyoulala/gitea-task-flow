@@ -1,13 +1,20 @@
 <script setup lang="ts">
-import { computed, reactive, ref, watch } from 'vue'
+import { computed, nextTick, reactive, ref, watch } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { useWorkspace, plain, unwrap, UiError } from '../store'
 import type { Issue, IssueInput } from '../../../shared/types'
+import { IMAGE_MIME_TYPES, MAX_IMAGE_BYTES } from '../../../shared/images'
+import { DraftImages } from '../draftImages'
+import { labelStyle } from '../labelColors'
 const props = defineProps<{ modelValue: boolean; original?: Issue; projectId?: number; milestoneId?: number }>()
 const emit = defineEmits<{ 'update:modelValue': [boolean]; saved: [Issue]; dirty: [boolean]; busy: [boolean] }>()
-const store = useWorkspace(), saving = ref(false), conflict = ref(false), preservedDraft = ref(''), baseline = ref<Issue>()
-const form = reactive<IssueInput>({ title: '', body: '', project: 0, milestone: 0, assignees: [], dueDate: '' })
-const initial = ref(''), dirty = computed(() => JSON.stringify(form) !== initial.value)
+const store = useWorkspace(), saving = ref(false), conflict = ref(false), partialSave = ref(false), preservedDraft = ref(''), baseline = ref<Issue>()
+const form = reactive<IssueInput>({ title: '', body: '', project: 0, milestone: 0, assignees: [], labels: [] })
+const images = new DraftImages(), createdPending = ref(false)
+const pendingImages = computed(() => images.count(form.body))
+const initial = ref(''), dirty = computed(() => createdPending.value || JSON.stringify(form) !== initial.value)
+const openMilestones = computed(() => (store.snapshot?.milestones || []).filter(m => m.state === 'open'))
+const selectedMilestone = computed(() => store.snapshot?.milestones.find(m => m.id === form.milestone) || (baseline.value?.milestone?.id === form.milestone ? baseline.value.milestone : undefined))
 const projects = computed(() => {
   const options = [...(store.snapshot?.projects || [])]
   if (form.project && !options.some(p => p.id === form.project)) options.push({ id: form.project, title: `未知项目 #${form.project}`, description: '', is_closed: false })
@@ -18,51 +25,99 @@ const assignees = computed(() => {
   for (const user of baseline.value?.assignees || []) map.set(user.login, user)
   return [...map.values()]
 })
+const labels = computed(() => {
+  const options = new Map((store.snapshot?.labels || []).map(label => [label.id, label]))
+  for (const label of baseline.value?.labels || []) if (!options.has(label.id)) options.set(label.id, label)
+  return [...options.values()]
+})
 function fill(issue?: Issue): void {
   baseline.value = issue ? plain(issue) : undefined
-  Object.assign(form, { title: issue?.title || '', body: issue?.body || '', project: issue ? issue.project_id || 0 : props.projectId || 0, milestone: issue ? issue.milestone?.id || 0 : props.milestoneId || 0, assignees: issue?.assignees?.map(a => a.login) || [], dueDate: issue?.due_date?.slice(0, 10) || '' })
+  Object.assign(form, { title: issue?.title || '', body: issue?.body || '', project: issue ? issue.project_id || 0 : props.projectId || 0, milestone: issue ? issue.milestone?.id || 0 : openMilestones.value.some(m => m.id === props.milestoneId) ? props.milestoneId : 0, assignees: issue?.assignees?.map(a => a.login) || [], labels: issue?.labels?.map(label => label.id) || [] })
   initial.value = JSON.stringify(form)
 }
-watch(() => props.modelValue, value => { if (value) { fill(props.original); conflict.value = false; preservedDraft.value = '' } else emit('dirty', false) })
+watch(() => props.modelValue, value => { if (value) { images.clear(); createdPending.value = false; fill(props.original); conflict.value = false; partialSave.value = false; preservedDraft.value = '' } else { images.clear(); emit('dirty', false) } })
 watch(dirty, value => emit('dirty', props.modelValue && value))
+async function pasteImage(event: ClipboardEvent): Promise<void> {
+  const files = Array.from(event.clipboardData?.items || []).filter(item => item.kind === 'file' && item.type.startsWith('image/')).map(item => item.getAsFile()).filter((file): file is File => !!file)
+  if (!files.length) return
+  event.preventDefault()
+  if (saving.value || !store.canWrite) return
+  if (files.some(file => !IMAGE_MIME_TYPES.includes(file.type) || !file.size || file.size > MAX_IMAGE_BYTES)) { ElMessage.error('请粘贴不超过 10 MB 的 PNG、JPEG、GIF 或 WebP 图片。'); return }
+  const textarea = event.target as HTMLTextAreaElement
+  let start = textarea.selectionStart, end = textarea.selectionEnd
+  saving.value = true; emit('busy', true); emit('dirty', true)
+  try {
+    for (const file of files) {
+      const base64 = await new Promise<string>((resolve, reject) => {
+        const reader = new FileReader()
+        reader.onload = () => resolve(String(reader.result).split(',')[1])
+        reader.onerror = () => reject(new Error('无法读取剪贴板图片，请重新复制。'))
+        reader.readAsDataURL(file)
+      })
+      const markdown = images.add({ name: file.name || 'clipboard.png', mimeType: file.type, base64 })
+      form.body = form.body.slice(0, start) + markdown + form.body.slice(end)
+      start += markdown.length; end = start
+    }
+    ElMessage.info('图片已加入草稿，保存工作内容时上传。')
+  } catch (error) { ElMessage.error((error as Error).message) }
+  finally { saving.value = false; emit('busy', false); emit('dirty', dirty.value); await nextTick(); if (textarea.isConnected) { textarea.focus(); textarea.setSelectionRange(start, start) } }
+}
 async function save(): Promise<boolean> {
-  if (saving.value || !store.context) return false
+  if (saving.value || conflict.value || !store.context || !form.title.trim() || !store.canWrite) return false
   saving.value = true; emit('busy', true)
   try {
-    const result = unwrap(await window.taskflow.saveIssue(plain(store.context), plain(form), baseline.value ? plain(baseline.value) : undefined))
+    const context = plain(store.context)
+    if (!baseline.value && pendingImages.value) {
+      // An attachment needs an existing issue. Keep its identity on any later failure.
+      baseline.value = unwrap(await window.taskflow.saveIssue(context, { ...plain(form), body: images.withoutPending(form.body) }))
+      createdPending.value = true
+      store.acceptIssue(plain(baseline.value), false)
+    }
+    if (pendingImages.value && baseline.value) await images.upload(() => form.body, body => { form.body = body }, async image => unwrap(await window.taskflow.uploadIssueImage(context, baseline.value!.number, image)))
+    const result = unwrap(await window.taskflow.saveIssue(context, plain(form), baseline.value ? plain(baseline.value) : undefined))
     initial.value = JSON.stringify(form); emit('dirty', false); emit('update:modelValue', false); emit('saved', result); ElMessage.success('工作内容已保存'); return true
-  } catch (error) { conflict.value = error instanceof UiError && error.code === 'CONFLICT'; ElMessage.error((error as Error).message); return false }
+  } catch (error) { partialSave.value = error instanceof UiError && error.code === 'PARTIAL_SAVE'; conflict.value = partialSave.value || error instanceof UiError && error.code === 'CONFLICT'; ElMessage.error((error as Error).message); return false }
   finally { saving.value = false; emit('busy', false) }
 }
 async function close(done: () => void): Promise<void> {
   if (saving.value) return
   if (!dirty.value) { done(); return }
-  try { await ElMessageBox.confirm('有未保存的工作内容，是否先保存？', '未保存的修改', { confirmButtonText: '保存并关闭', cancelButtonText: '放弃修改', distinguishCancelAndClose: true }); if (await save()) done() }
+  try { await ElMessageBox.confirm(createdPending.value ? `工作内容 #${baseline.value?.number} 已创建，图片或正文尚未全部保存。放弃草稿不会删除已创建的工作内容或附件，是否继续保存？` : '有未保存的工作内容，是否先保存？', '未保存的修改', { confirmButtonText: '保存并关闭', cancelButtonText: '放弃修改', distinguishCancelAndClose: true }); if (await save()) done() }
   catch (action) { if (action === 'cancel') { emit('dirty', false); done() } }
 }
 async function reload(): Promise<void> {
-  if (!baseline.value || !store.context) return
+  if (saving.value || !baseline.value || !store.context) return
+  saving.value = true; emit('busy', true)
   try {
     const latest = unwrap(await window.taskflow.detail(plain(store.context), baseline.value.number)).issue
-    preservedDraft.value = JSON.stringify(form, null, 2); fill(latest); conflict.value = false
+    preservedDraft.value = JSON.stringify(form, null, 2); fill(latest); conflict.value = false; partialSave.value = false
+    store.acceptIssue(latest, false)
     ElMessage.info('已载入最新版本，旧草稿保留在下方，可参考合并后保存。')
   } catch (error) { ElMessage.error((error as Error).message) }
+  finally { saving.value = false; emit('busy', false) }
 }
 </script>
 <template>
   <el-dialog :model-value="modelValue" :title="original ? `编辑工作内容 #${original.number}` : '新建工作内容'" width="780px" :before-close="close" :close-on-click-modal="false" @update:model-value="emit('update:modelValue', $event)">
-    <el-alert v-if="conflict" title="服务端内容发生变化，当前草稿已保留。" type="warning" :closable="false"><el-button link type="primary" @click="reload">加载最新版本，保留旧草稿供合并</el-button></el-alert>
+    <el-alert v-if="createdPending" :title="`工作内容 #${baseline?.number} 已创建，继续保存将补全图片和正文，不会重复新建。`" type="warning" :closable="false"/>
+    <el-alert v-if="conflict" :title="partialSave ? '其他字段已保存，标签结果待核对。请加载最新版本；当前草稿已保留。' : '服务端内容发生变化，当前草稿已保留。'" type="warning" :closable="false"><el-button link type="primary" @click="reload">加载最新版本，保留旧草稿供合并</el-button></el-alert>
     <el-form label-position="top" :disabled="saving" @submit.prevent="save">
       <el-form-item label="标题" required><el-input v-model="form.title" maxlength="255" show-word-limit placeholder="描述需要完成的工作" /></el-form-item>
       <div class="form-grid">
         <el-form-item label="项目"><el-select v-model="form.project" filterable><el-option label="未分配项目" :value="0"/><el-option v-for="p in projects" :key="p.id" :label="p.title + (p.is_closed ? '（已关闭）' : '')" :value="p.id"/></el-select></el-form-item>
-        <el-form-item label="里程碑"><el-select v-model="form.milestone" filterable><el-option label="未分配里程碑" :value="0"/><el-option v-for="m in store.snapshot?.milestones" :key="m.id" :label="m.title + (m.state === 'closed' ? '（已关闭）' : '')" :value="m.id"/></el-select></el-form-item>
-        <el-form-item label="负责人"><el-select v-model="form.assignees" multiple filterable placeholder="选择负责人"><el-option v-for="u in assignees" :key="u.login" :label="u.full_name ? `${u.full_name} (${u.login})` : u.login" :value="u.login"/></el-select></el-form-item>
-        <el-form-item label="截止日期"><el-date-picker v-model="form.dueDate" type="date" value-format="YYYY-MM-DD" placeholder="未设置" @clear="form.dueDate = ''"/></el-form-item>
+        <el-form-item label="里程碑"><el-select v-model="form.milestone" filterable aria-label="里程碑"><template #label="{ label }">{{ selectedMilestone?.state === 'closed' ? `${selectedMilestone.title}（已关闭，保留原关联）` : label }}</template><el-option label="未分配里程碑" :value="0"/><el-option v-for="m in openMilestones" :key="m.id" :label="m.title" :value="m.id"/></el-select></el-form-item>
+        <el-form-item label="负责人"><el-select v-model="form.assignees" multiple filterable :reserve-keyword="false" placeholder="选择负责人"><el-option v-for="u in assignees" :key="u.login" :label="u.full_name ? `${u.full_name} (${u.login})` : u.login" :value="u.login"/></el-select></el-form-item>
+        <el-form-item label="标签管理"><el-select v-model="form.labels" multiple clearable filterable placeholder="选择标签" aria-label="标签管理" no-data-text="当前仓库暂无标签">
+          <template #tag="{ data, deleteTag, selectDisabled }"><div v-for="item in data" :key="item.value" class="el-select__selected-item"><el-tag class="gitea-label" :style="labelStyle(labels.find(label => label.id === item.value)?.color)" :closable="!selectDisabled && !item.isDisabled" disable-transitions @close="deleteTag($event, item)"><span class="el-select__tags-text">{{ item.currentLabel }}</span></el-tag></div></template>
+          <el-option v-for="label in labels" :key="label.id" :label="label.name + (label.is_archived ? '（已归档）' : '')" :value="label.id" :disabled="label.is_archived && !form.labels.includes(label.id)"><span class="gitea-label label-chip" :style="labelStyle(label.color)">{{ label.name }}{{ label.is_archived ? '（已归档）' : '' }}</span></el-option>
+        </el-select></el-form-item>
       </div>
-      <el-form-item label="工作说明 · Markdown"><el-input v-model="form.body" type="textarea" :rows="10" placeholder="目标、实施说明、验收标准…" /></el-form-item>
+      <el-form-item label="工作说明 · Markdown"><el-input v-model="form.body" class="issue-body-editor" type="textarea" :rows="10" placeholder="目标、实施说明、验收标准…（可直接粘贴图片）" @paste="pasteImage"/><span class="image-draft-hint">{{ pendingImages ? `${pendingImages} 张图片待上传，保存时上传到 Gitea` : '支持粘贴 PNG、JPEG、GIF、WebP 图片（单张 ≤10 MB），保存时上传' }}</span></el-form-item>
       <el-collapse v-if="preservedDraft"><el-collapse-item title="冲突前的草稿（供复制和合并）" name="draft"><el-input :model-value="preservedDraft" type="textarea" :rows="8" readonly /></el-collapse-item></el-collapse>
     </el-form>
     <template #footer><el-button :disabled="saving" @click="close(() => emit('update:modelValue', false))">取消</el-button><el-button type="primary" :loading="saving" :disabled="!form.title.trim() || conflict" @click="save">保存工作内容</el-button></template>
   </el-dialog>
 </template>
+<style scoped>
+.image-draft-hint{font-size:12px;color:var(--el-text-color-secondary);line-height:1.6;margin-top:5px}
+</style>

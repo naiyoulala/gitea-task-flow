@@ -9,6 +9,7 @@
     "postinstall": "node node_modules/electron/install.js",
     "dev": "electron-vite dev",
     "dev-web": "vite --config vite.web.config.ts",
+    "generate:icons": "node scripts/generate-icons.mjs",
     "build": "electron-vite build",
     "typecheck": "vue-tsc --noEmit",
     "test": "vitest run",
@@ -43,7 +44,7 @@
     "files": ["out/**/*", "package.json", "!node_modules/**/*"],
     "electronDist": "node_modules/electron/dist",
     "asar": true,
-    "win": { "target": [{ "target": "nsis", "arch": ["x64"] }], "signAndEditExecutable": false },
-    "nsis": { "oneClick": false, "perMachine": false, "allowToChangeInstallationDirectory": true, "createDesktopShortcut": true, "artifactName": "Gitea-Task-Flow-${version}-${arch}-Setup.${ext}" }
+    "win": { "target": [{ "target": "nsis", "arch": ["x64"] }], "icon": "build/icon.ico", "signExecutable": false },
+    "nsis": { "oneClick": false, "perMachine": false, "allowToChangeInstallationDirectory": true, "createDesktopShortcut": true, "installerIcon": "build/icon.ico", "uninstallerIcon": "build/icon.ico", "artifactName": "Gitea-Task-Flow-${version}-${arch}-Setup.${ext}" }
   }
 }

@@ -1,8 +1,12 @@
 import type { Issue, IssueFilter, Milestone, Project, TreeNode } from './types'
+import { milestoneDate } from './milestones'
 
 export function filterIssues(issues: Issue[], filter: IssueFilter): Issue[] {
   const q = filter.search.trim().toLocaleLowerCase().replace(/^#/, '')
   return issues.filter(i => !i.pull_request && (filter.state === 'all' || i.state === filter.state)
+    && (filter.projectId === undefined || (i.project_id || 0) === filter.projectId)
+    && (filter.milestoneId === undefined || (i.milestone?.id || 0) === filter.milestoneId)
+    && (filter.labelId === undefined || (filter.labelId === 0 ? !i.labels?.length : i.labels?.some(label => label.id === filter.labelId)))
     && (!filter.assignee || i.assignees?.some(a => a.login === filter.assignee))
     && (!q || `${i.number} ${i.title} ${i.body || ''}`.toLocaleLowerCase().includes(q)))
 }
@@ -17,17 +21,17 @@ export function buildTree(repo: string, issues: Issue[], projects: Project[], mi
     if (!roots.has(p)) roots.set(p, { key: `${repo}:p:${p}`, kind: 'project', projectId: p, label: p ? projectMap.get(p)?.title || `未知项目 #${p}` : '未分配项目', count: 0, children: [] })
     const root = roots.get(p)!, key = `${root.key}:m:${m}`
     if (!groups.has(key)) {
-      const group: TreeNode = { key, kind: 'milestone', projectId: p, milestoneId: m, label: m ? milestoneMap.get(m)?.title || `未知里程碑 #${m}` : '未分配里程碑', count: 0, children: [] }
+      const group: TreeNode = { key, kind: 'milestone', projectId: p, milestoneId: m, label: m ? milestoneMap.get(m)?.title || `未知里程碑 #${m}` : '未分配里程碑', dueDate: milestoneDate(milestoneMap.get(m)?.due_on) || milestoneDate(milestoneMap.get(m)?.title), count: 0, children: [] }
       groups.set(key, group); root.children!.push(group)
     }
     const group = groups.get(key)!
-    group.children!.push({ key: `${key}:i:${issue.number}`, kind: 'issue', projectId: p, milestoneId: m, issueNumber: issue.number, label: issue.title, count: 1, state: issue.state })
+    group.children!.push({ key: `${key}:i:${issue.number}`, kind: 'issue', projectId: p, milestoneId: m, issueNumber: issue.number, label: issue.title, count: 1, state: issue.state, assignees: issue.assignees || [], labels: issue.labels || [] })
     root.count++; group.count++
   }
   const result = [...roots.values()].sort((a, b) => (a.projectId === 0 ? 1 : b.projectId === 0 ? -1 : a.label.localeCompare(b.label, 'zh-CN')))
   for (const root of result) root.children!.sort((a, b) => {
-    const da = milestoneMap.get(a.milestoneId!)?.due_on || '', db = milestoneMap.get(b.milestoneId!)?.due_on || ''
-    return db.localeCompare(da) || b.label.localeCompare(a.label, 'zh-CN')
+    const da = a.dueDate || '', db = b.dueDate || ''
+    return (da && db ? da.localeCompare(db) : da ? -1 : db ? 1 : 0) || a.label.localeCompare(b.label, 'zh-CN')
   })
   return result
 }

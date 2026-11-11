@@ -1,4 +1,5 @@
-import type { Comment, ConnectionInput, GroupInput, Issue, IssueInput, Milestone, Project, Repository, Snapshot, User } from '../shared/types'
+import type { Attachment, Comment, ConnectionInput, GroupInput, ImageUpload, Issue, IssueInput, IssueState, Label, LabelInput, Milestone, Project, Repository, Snapshot, User } from '../shared/types'
+import { IMAGE_MIME_TYPES, MAX_IMAGE_BYTES, imageMime } from '../shared/images'
 
 export class ApiError extends Error {
   constructor(public code: string, message: string, public status?: number) { super(message) }
@@ -17,38 +18,64 @@ export function dateValue(value: string): string | undefined {
   return `${value}T00:00:00Z`
 }
 function issueComparable(i: Issue): string {
-  return JSON.stringify([i.title, i.body || '', i.state, i.project_id || 0, i.milestone?.id || 0, (i.assignees || []).map(a => a.login).sort(), i.due_date?.slice(0, 10) || '', i.content_version])
+  return JSON.stringify([i.title, i.body || '', i.state, i.project_id || 0, i.milestone?.id || 0, (i.assignees || []).map(a => a.login).sort(), i.due_date?.slice(0, 10) || '', labelIds(i.labels)])
 }
+function labelIds(labels: Label[] | null | undefined): number[] { return (labels || []).map(label => label.id).sort((a, b) => a - b) }
 export function issuePayload(input: IssueInput, original?: Issue): Record<string, unknown> {
   assertTitle(input.title)
   if (typeof input.body !== 'string' || !Array.isArray(input.assignees) || input.assignees.some(a => typeof a !== 'string') || !Number.isSafeInteger(input.project) || input.project < 0 || !Number.isSafeInteger(input.milestone) || input.milestone < 0) throw new ApiError('VALIDATION', '工作内容参数无效。')
   const payload: Record<string, unknown> = { title: input.title.trim(), body: input.body, project: input.project, milestone: input.milestone, assignees: input.assignees }
-  const date = dateValue(input.dueDate)
-  if (date) payload.due_date = date
-  else if (original) payload.unset_due_date = true
+  if (!Array.isArray(input.labels) || input.labels.some(id => !Number.isSafeInteger(id) || id <= 0)) throw new ApiError('VALIDATION', '标签参数无效，请重新选择标签。')
+  if (!original) payload.labels = [...new Set(input.labels)]
+  // Omitted dates are preserved; the editor no longer exposes a date field.
+  if (input.dueDate !== undefined) {
+    if (typeof input.dueDate !== 'string') throw new ApiError('VALIDATION', '日期参数无效。')
+    const date = dateValue(input.dueDate)
+    if (date) payload.due_date = date
+    else if (original) payload.unset_due_date = true
+  }
   if (original?.content_version !== undefined) payload.content_version = original.content_version
   return payload
 }
 export class GiteaClient {
   private controllers = new Set<AbortController>()
+  private requestGeneration = 0
   readonly baseUrl: string
   constructor(private connection: ConnectionInput, private fetcher: typeof fetch = fetch, private timeout = 20000) {
     this.baseUrl = normalizeBaseUrl(connection.baseUrl)
   }
-  cancel(): void { for (const c of this.controllers) c.abort(); this.controllers.clear() }
-  async request<T>(path: string, method = 'GET', body?: unknown): Promise<{ data: T; headers: Headers }> {
+  cancel(): void { this.requestGeneration++; for (const c of this.controllers) c.abort(); this.controllers.clear() }
+  async request<T>(path: string, method = 'GET', body?: unknown, image = false): Promise<{ data: T; headers: Headers }> {
     const controller = new AbortController(); this.controllers.add(controller)
     let timedOut = false
     const timer = setTimeout(() => { timedOut = true; controller.abort() }, this.timeout)
     try {
-      const response = await this.fetcher(`${this.baseUrl}/api/v1${path}`, {
+      const multipart = body instanceof FormData
+      const response = await this.fetcher(`${this.baseUrl}${image ? '' : '/api/v1'}${path}`, {
         method, signal: controller.signal, redirect: 'error',
-        headers: { Accept: 'application/json', Authorization: `Basic ${Buffer.from(`${this.connection.username}:${this.connection.password}`).toString('base64')}`, ...(body === undefined ? {} : { 'Content-Type': 'application/json' }) },
-        body: body === undefined ? undefined : JSON.stringify(body)
+        headers: { Accept: image ? 'image/*' : 'application/json', Authorization: `Basic ${Buffer.from(`${this.connection.username}:${this.connection.password}`).toString('base64')}`, ...(body === undefined || multipart ? {} : { 'Content-Type': 'application/json' }) },
+        body: multipart ? body : body === undefined ? undefined : JSON.stringify(body)
       })
       if (!response.ok) {
+        if (response.status === 413) throw new ApiError('HTTP', '图片超过 Gitea 允许的上传大小，请缩小图片后重试。', 413)
         const messages: Record<number, string> = { 401: '账号或密码不正确，请检查连接配置。', 403: '没有执行此操作的权限，或登录已失效。', 404: '目标不存在或当前账号无权访问。', 409: '内容已被其他人修改，请加载最新内容后重新编辑；当前草稿已保留。', 412: '当前数据状态不允许此操作。', 422: '提交的数据未通过 Gitea 校验，请检查字段。', 423: '仓库已归档或内容已锁定，无法修改。', 429: '请求过于频繁，请稍后重试。' }
         throw new ApiError(response.status === 409 ? 'CONFLICT' : 'HTTP', messages[response.status] || `Gitea 请求失败（${response.status}）。`, response.status)
+      }
+      if (image) {
+        if (Number(response.headers.get('content-length')) > MAX_IMAGE_BYTES) throw new ApiError('VALIDATION', '图片超过 10 MB 显示限制。')
+        const reader = response.body?.getReader()
+        if (!reader) throw new ApiError('FORMAT', '图片内容为空。')
+        const chunks: Uint8Array[] = []; let size = 0
+        while (true) {
+          const { done, value } = await reader.read()
+          if (done) break
+          size += value.byteLength
+          if (size > MAX_IMAGE_BYTES) { await reader.cancel(); throw new ApiError('VALIDATION', '图片超过 10 MB 显示限制。') }
+          chunks.push(value)
+        }
+        const bytes = Buffer.concat(chunks), mime = imageMime(bytes)
+        if (!mime) throw new ApiError('FORMAT', '附件不是支持的图片格式。')
+        return { data: `data:${mime};base64,${bytes.toString('base64')}` as T, headers: response.headers }
       }
       return { data: response.status === 204 ? undefined as T : await response.json() as T, headers: response.headers }
     } catch (error) {
@@ -60,15 +87,53 @@ export class GiteaClient {
   }
   async list<T extends { id: number }>(path: string): Promise<T[]> {
     const result: T[] = [], seen = new Set<number>()
-    for (let page = 1; page <= 10000; page++) {
-      const { data, headers } = await this.request<T[]>(`${path}${path.includes('?') ? '&' : '?'}limit=50&page=${page}`)
+    const generation = this.requestGeneration
+    const checkCancelled = () => { if (generation !== this.requestGeneration) throw new ApiError('CANCELLED', '操作已取消。') }
+    const readPage = async (page: number) => {
+      checkCancelled()
+      const response = await this.request<T[]>(`${path}${path.includes('?') ? '&' : '?'}limit=50&page=${page}`)
+      checkCancelled()
+      if (!Array.isArray(response.data)) throw new ApiError('FORMAT', 'Gitea 列表响应格式不正确。')
+      return response
+    }
+    const append = (data: T[]) => {
       if (!Array.isArray(data)) throw new ApiError('FORMAT', 'Gitea 列表响应格式不正确。')
-      if (!data.length) return result
       let added = 0
       for (const item of data) if (!seen.has(item.id)) { seen.add(item.id); result.push(item); added++ }
       if (!added) throw new ApiError('PAGINATION', '服务返回了重复分页，已停止加载以防显示不完整的数据。')
-      const total = headers.get('x-total-count'), link = headers.get('link')
-      if (total !== null && Number(total) <= result.length) return result
+    }
+    const totalCount = (headers: Headers): number | undefined => {
+      const value = headers.get('x-total-count')
+      return value !== null && /^\d+$/.test(value) && Number.isSafeInteger(Number(value)) ? Number(value) : undefined
+    }
+    const first = await readPage(1)
+    if (!first.data.length) return result
+    append(first.data)
+    const total = totalCount(first.headers)
+    if (total !== undefined) {
+      if (result.length >= total) return result
+      // The service can cap page size below the requested 50; use the actual first page.
+      const pages = Math.ceil(total / first.data.length)
+      if (pages > 10000) throw new ApiError('PAGINATION', '数据量超出本次加载限制。')
+      for (let page = 2; page <= pages; page += 4) {
+        const batch = await Promise.all(Array.from({ length: Math.min(4, pages - page + 1) }, (_, index) => readPage(page + index)))
+        for (const response of batch) {
+          const count = totalCount(response.headers)
+          if (!response.data.length || count !== undefined && count !== total) throw new ApiError('PAGINATION', '分页期间数据数量发生变化，请重新刷新；上次完整结果已保留。')
+          append(response.data)
+        }
+      }
+      if (result.length !== total) throw new ApiError('PAGINATION', '分页结果不完整，请重新刷新；上次完整结果已保留。')
+      return result
+    }
+    // Without a trustworthy total count, retain sequential pagination and Link handling.
+    if (first.headers.get('link') && !/rel="?next"?/.test(first.headers.get('link')!)) return result
+    for (let page = 2; page <= 10000; page++) {
+      const { data, headers } = await readPage(page)
+      if (!data.length) return result
+      append(data)
+      const count = totalCount(headers), link = headers.get('link')
+      if (count !== undefined && count <= result.length) return result
       if (link && !/rel="?next"?/.test(link)) return result
     }
     throw new ApiError('PAGINATION', '数据量超出本次加载限制。')
@@ -80,26 +145,45 @@ export class GiteaClient {
   }
   async user(): Promise<User> { return (await this.request<User>('/user')).data }
   async repos(): Promise<Repository[]> { return (await this.list<Repository>('/user/repos')).filter(r => r.has_issues) }
-  async snapshot(repo: string): Promise<Snapshot> {
+  async snapshot(repo: string, state: IssueState = 'open'): Promise<Snapshot> {
+    if (!['open', 'closed', 'all'].includes(state)) throw new ApiError('VALIDATION', '工作状态无效。')
     const path = this.repoPath(repo)
-    const [repository, projects, milestones, issues, assignees] = await Promise.all([
-      this.request<Repository>(path), this.list<Project>(`${path}/projects?state=all`), this.list<Milestone>(`${path}/milestones?state=all`), this.list<Issue>(`${path}/issues?state=all&type=issues`), this.request<User[]>(`${path}/assignees`)
+    const [repository, projects, milestones, issues, assignees, labels] = await Promise.all([
+      this.request<Repository>(path), this.list<Project>(`${path}/projects?state=all`), this.list<Milestone>(`${path}/milestones?state=all`), this.list<Issue>(`${path}/issues?state=${state}&type=issues`), this.request<User[]>(`${path}/assignees`), this.list<Label>(`${path}/labels`)
     ])
-    return { repository: repository.data, projects, milestones, issues: issues.filter(i => !i.pull_request), assignees: assignees.data }
+    return { repository: repository.data, projects, milestones, issues: issues.filter(i => !i.pull_request), assignees: assignees.data, labels }
   }
   async detail(repo: string, number: number): Promise<{ issue: Issue; comments: Comment[] }> {
     const path = `${this.repoPath(repo)}/issues/${number}`
     const [issue, comments] = await Promise.all([this.request<Issue>(path), this.request<Comment[]>(`${path}/comments`)])
     return { issue: issue.data, comments: comments.data.sort((a, b) => a.created_at.localeCompare(b.created_at) || a.id - b.id) }
   }
-  async checkIssue(repo: string, original: Issue): Promise<void> {
+  async checkIssue(repo: string, original: Issue): Promise<Issue> {
     const { data: latest } = await this.request<Issue>(`${this.repoPath(repo)}/issues/${original.number}`)
     if (issueComparable(latest) !== issueComparable(original)) throw new ApiError('CONFLICT', '此工作内容已发生变化。当前草稿已保留，请加载最新内容后重新编辑。', 409)
+    return latest
   }
   async saveIssue(repo: string, input: IssueInput, original?: Issue): Promise<Issue> {
+    // Attachment uploads also advance content_version without changing editable fields.
+    // Rebase only after comparing every editable field; PATCH still checks the read version.
     const payload = issuePayload(input, original)
-    if (original) await this.checkIssue(repo, original)
-    return (await this.request<Issue>(`${this.repoPath(repo)}/issues${original ? `/${original.number}` : ''}`, original ? 'PATCH' : 'POST', payload)).data
+    if (original) {
+      const latest = await this.checkIssue(repo, original)
+      if (latest.content_version !== undefined) payload.content_version = latest.content_version
+    }
+    const path = `${this.repoPath(repo)}/issues${original ? `/${original.number}` : ''}`
+    const saved = (await this.request<Issue>(path, original ? 'PATCH' : 'POST', payload)).data
+    const ids = [...new Set(input.labels)].sort((a, b) => a - b)
+    if (original && JSON.stringify(ids) !== JSON.stringify(labelIds(original.labels))) {
+      // Gitea's edit endpoint does not accept labels; replacement is a separate write.
+      try {
+        if (JSON.stringify(labelIds(saved.labels)) !== JSON.stringify(labelIds(original.labels))) throw new ApiError('CONFLICT', '标签已被其他人修改。')
+        saved.labels = (await this.request<Label[]>(`${path}/labels`, 'PUT', { labels: ids })).data
+      } catch (error) {
+        throw new ApiError('PARTIAL_SAVE', `工作内容的其他字段已保存，标签未确认保存成功。${(error as Error).message} 请加载最新内容核对后重新编辑；当前草稿已保留。`)
+      }
+    }
+    return saved
   }
   async setIssueState(repo: string, original: Issue, state: 'open' | 'closed'): Promise<Issue> {
     if (!['open', 'closed'].includes(state)) throw new ApiError('VALIDATION', '状态无效。')
@@ -110,10 +194,43 @@ export class GiteaClient {
     if (typeof body !== 'string' || !body.trim()) throw new ApiError('VALIDATION', '评论不能为空。')
     return (await this.request<Comment>(`${this.repoPath(repo)}/issues/${number}/comments`, 'POST', { body })).data
   }
+  async uploadIssueImage(repo: string, number: number, input: ImageUpload): Promise<Attachment> {
+    if (!input || typeof input.name !== 'string' || typeof input.base64 !== 'string' || !IMAGE_MIME_TYPES.includes(input.mimeType)
+      || input.base64.length > Math.ceil(MAX_IMAGE_BYTES / 3) * 4 || !/^[A-Za-z0-9+/]+={0,2}$/.test(input.base64)) throw new ApiError('VALIDATION', '请选择不超过 10 MB 的 PNG、JPEG、GIF 或 WebP 图片。')
+    const bytes = Buffer.from(input.base64, 'base64')
+    if (!bytes.length || bytes.length > MAX_IMAGE_BYTES || imageMime(bytes) !== input.mimeType) throw new ApiError('VALIDATION', '图片内容或格式无效。')
+    const extension = { 'image/png': 'png', 'image/jpeg': 'jpg', 'image/gif': 'gif', 'image/webp': 'webp' }[input.mimeType]!
+    const name = (input.name.replace(/[^\p{L}\p{N}._-]/gu, '_').slice(0, 100).replace(/\.[^.]*$/, '') || 'clipboard') + '.' + extension
+    const form = new FormData()
+    form.append('attachment', new Blob([new Uint8Array(bytes)], { type: input.mimeType }), name)
+    const attachment = (await this.request<Attachment>(`${this.repoPath(repo)}/issues/${number}/assets`, 'POST', form)).data
+    if (!attachment || !/^[a-f\d]{8}-[a-f\d]{4}-[a-f\d]{4}-[a-f\d]{4}-[a-f\d]{12}$/i.test(attachment.uuid)) throw new ApiError('FORMAT', '图片可能已上传，但服务未返回有效的附件标识，请先在 Gitea 核对。')
+    const url = new URL(attachment.browser_download_url, `${this.baseUrl}/`)
+    const expected = new URL(`${this.baseUrl}/attachments/${attachment.uuid}`)
+    if (url.href !== expected.href) throw new ApiError('FORMAT', '图片已上传，但服务返回的附件链接不符合当前服务地址，请在 Gitea 核对。')
+    return { ...attachment, browser_download_url: url.href }
+  }
+  async issueImage(repo: string, number: number, uuid: string): Promise<string> {
+    if (typeof uuid !== 'string' || !/^[a-f\d]{8}-[a-f\d]{4}-[a-f\d]{4}-[a-f\d]{4}-[a-f\d]{12}$/i.test(uuid)) throw new ApiError('VALIDATION', '图片标识无效。')
+    const attachments = (await this.request<Attachment[]>(`${this.repoPath(repo)}/issues/${number}/assets`)).data
+    if (!attachments.some(attachment => attachment.uuid === uuid)) throw new ApiError('FORBIDDEN', '图片不属于当前工作内容的附件。')
+    return (await this.request<string>(`/attachments/${uuid}`, 'GET', undefined, true)).data
+  }
   async checkGroup(repo: string, kind: 'project' | 'milestone', original: Project | Milestone): Promise<void> {
     const { data: latest } = await this.request<Project | Milestone>(`${this.repoPath(repo)}/${kind}s/${original.id}`)
     const comparable = (g: Project | Milestone) => JSON.stringify([g.title, g.description || '', 'is_closed' in g ? g.is_closed : g.state, 'due_on' in g ? g.due_on : null])
     if (comparable(latest) !== comparable(original)) throw new ApiError('CONFLICT', '该项目或里程碑已发生变化，请刷新后重新编辑；当前草稿已保留。', 409)
+  }
+  async saveLabel(repo: string, input: LabelInput, original?: Label): Promise<Label> {
+    assertTitle(input.name)
+    if (typeof input.description !== 'string' || typeof input.isArchived !== 'boolean' || typeof input.color !== 'string' || !/^#?[a-f\d]{6}$/i.test(input.color)) throw new ApiError('VALIDATION', '请填写有效的标签名称、描述和六位十六进制颜色（如 #409eff）。')
+    const path = `${this.repoPath(repo)}/labels${original ? `/${original.id}` : ''}`
+    if (original) {
+      const latest = (await this.request<Label>(path)).data
+      const comparable = (label: Label) => JSON.stringify([label.name, label.color.replace(/^#/, '').toLowerCase(), label.description || '', !!label.is_archived])
+      if (comparable(latest) !== comparable(original)) throw new ApiError('CONFLICT', '标签已被其他人修改，请加载最新版本后重新编辑；当前草稿已保留。', 409)
+    }
+    return (await this.request<Label>(path, original ? 'PATCH' : 'POST', { name: input.name.trim(), color: `#${input.color.replace(/^#/, '').toLowerCase()}`, description: input.description, is_archived: input.isArchived })).data
   }
   async saveGroup(repo: string, kind: 'project' | 'milestone', input: GroupInput, original?: Project | Milestone): Promise<Project | Milestone> {
     assertTitle(input.title)

@@ -5,6 +5,7 @@ import { ApiError } from './api'
 import { createOperations } from './operations'
 import { ConfigStore } from './config'
 import type { Result } from '../shared/types'
+import icon from '../renderer/public/icon.png?asset'
 
 if (process.env.TASKFLOW_USER_DATA) app.setPath('userData', process.env.TASKFLOW_USER_DATA)
 let window: BrowserWindow | null = null
@@ -20,7 +21,7 @@ function trusted(event: Electron.IpcMainInvokeEvent | Electron.IpcMainEvent): bo
 }
 function createWindow(): void {
   window = new BrowserWindow({ width: 1460, height: 950, minWidth: 1080, minHeight: 700, show: false,
-    title: 'Gitea 工作管理工具', backgroundColor: '#f4f7fb',
+    title: 'Gitea 工作管理工具', backgroundColor: '#f4f7fb', icon,
     webPreferences: { preload: join(__dirname, '../preload/index.js'), contextIsolation: true, nodeIntegration: false, sandbox: true }
   })
   window.setMenuBarVisibility(false)

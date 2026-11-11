@@ -1,0 +1,173 @@
+<script setup lang="ts">
+import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
+import type { TreeInstance } from 'element-plus'
+import { Fold, Expand, Folder, Flag, Plus, SetUp, User as UserIcon } from '@element-plus/icons-vue'
+import type { TreeNode } from '../../../shared/types'
+import { milestoneTiming } from '../../../shared/milestones'
+import { useWorkspace } from '../store'
+import { labelStyle } from '../labelColors'
+
+const props = defineProps<{ tree: TreeNode[]; projectId?: number; pending: boolean }>()
+const emit = defineEmits<{
+  'update:projectId': [value: number | undefined]
+  select: [node: TreeNode]
+  create: [node?: TreeNode]
+  changeState: [node: TreeNode]
+  manage: []
+}>()
+const store = useWorkspace()
+const today = ref(new Date())
+let dayTimer: ReturnType<typeof setInterval> | undefined
+function updateDay(): void { today.value = new Date() }
+const treeRef = ref<TreeInstance>()
+const count = computed(() => props.tree.reduce((sum, node) => sum + node.count, 0))
+const projects = computed(() => {
+  const titles = new Map(store.snapshot?.projects.map(p => [p.id, p.title]) || [])
+  const names = new Map<number, string>()
+  for (const issue of store.snapshot?.issues || []) {
+    const id = issue.project_id || 0
+    names.set(id, id ? titles.get(id) || `未知项目 #${id}` : '未分配项目')
+  }
+  return [...names].map(([id, title]) => ({ id, title })).sort((a, b) => a.id === 0 ? -1 : b.id === 0 ? 1 : a.title.localeCompare(b.title, 'zh-CN'))
+})
+watch(projects, options => {
+  if (props.projectId !== undefined && !options.some(p => p.id === props.projectId)) emit('update:projectId', undefined)
+})
+function projectChanged(value: number | string | undefined): void {
+  emit('update:projectId', typeof value === 'number' ? value : undefined)
+}
+const expanded = new Map<string, boolean>()
+let expandNewNodes = true
+const branches = computed(() => props.tree.flatMap(project => [project, ...(project.children || [])]))
+function restoreExpansion(): void {
+  for (const branch of branches.value) {
+    const node = treeRef.value?.getNode(branch.key)
+    if (expanded.get(branch.key) ?? expandNewNodes) node?.expand(undefined, false)
+    else node?.collapse()
+  }
+}
+function expandAll(value: boolean): void {
+  expandNewNodes = value
+  expanded.clear()
+  restoreExpansion()
+}
+watch(() => props.tree, async () => { await nextTick(); restoreExpansion() }, { flush: 'post', immediate: true })
+watch(() => store.context, () => { expanded.clear(); expandNewNodes = true; closeMenu() })
+function assignees(node: TreeNode): string { return node.assignees?.map(u => u.full_name || u.login).join('、') || '未指派' }
+
+const menu = ref<{ node: TreeNode; x: number; y: number }>()
+const menuRef = ref<HTMLElement>()
+let menuTrigger: HTMLElement | null = null
+function closeMenu(): void { menu.value = undefined }
+async function openMenu(event: MouseEvent, node: TreeNode): Promise<void> {
+  closeMenu()
+  if (node.kind === 'project') return
+  event.preventDefault()
+  menuTrigger = (event.target as HTMLElement).closest<HTMLElement>('[role="treeitem"]')
+  menu.value = { node, x: Math.max(4, Math.min(event.clientX, window.innerWidth - 188)), y: Math.max(4, Math.min(event.clientY, window.innerHeight - 48)) }
+  await nextTick()
+  menuRef.value?.focus({ preventScroll: true })
+}
+function runMenu(): void {
+  const node = menu.value?.node
+  closeMenu()
+  if (!node || props.pending || !store.canWrite) return
+  if (node.kind === 'milestone') emit('create', node)
+  else emit('changeState', node)
+}
+function outside(event: Event): void { if (!menuRef.value?.contains(event.target as Node)) closeMenu() }
+function scroll(event: Event): void {
+  if (event.target === document || event.target === window || (event.target instanceof Element && event.target.classList.contains('tree-scroll'))) closeMenu()
+}
+function keydown(event: KeyboardEvent): void {
+  if (event.key === 'Escape' && menu.value) { event.preventDefault(); closeMenu(); menuTrigger?.focus() }
+}
+watch(() => props.tree, closeMenu)
+onMounted(() => {
+  dayTimer = setInterval(updateDay, 60000)
+  window.addEventListener('focus', updateDay)
+  document.addEventListener('pointerdown', outside)
+  document.addEventListener('keydown', keydown)
+  window.addEventListener('resize', closeMenu)
+  window.addEventListener('scroll', scroll, true)
+})
+onBeforeUnmount(() => {
+  clearInterval(dayTimer)
+  window.removeEventListener('focus', updateDay)
+  document.removeEventListener('pointerdown', outside)
+  document.removeEventListener('keydown', keydown)
+  window.removeEventListener('resize', closeMenu)
+  window.removeEventListener('scroll', scroll, true)
+})
+</script>
+
+<template>
+  <aside class="tree-panel" v-loading="store.busy">
+    <div class="panel-heading">
+      <div><strong>工作目录</strong><span>{{ count }} 项工作内容</span></div>
+      <div class="tree-actions">
+        <el-tooltip content="一键折叠"><el-button :icon="Fold" circle size="small" aria-label="一键折叠" :disabled="!tree.length" @click="expandAll(false)"/></el-tooltip>
+        <el-tooltip content="一键展开"><el-button :icon="Expand" circle size="small" aria-label="一键展开" :disabled="!tree.length" @click="expandAll(true)"/></el-tooltip>
+        <el-tooltip content="项目配置"><el-button :icon="SetUp" circle size="small" aria-label="项目配置" :disabled="pending || !store.snapshot" @click="emit('manage')"/></el-tooltip>
+        <el-tooltip content="新建工作内容"><el-button type="primary" :icon="Plus" circle size="small" aria-label="新建工作内容" :disabled="pending || !store.canWrite" @click="emit('create')"/></el-tooltip>
+      </div>
+    </div>
+    <div class="tree-project-filter">
+      <el-select :model-value="projectId" size="small" filterable clearable placeholder="全部项目" aria-label="筛选项目" @update:model-value="projectChanged">
+        <el-option v-for="project in projects" :key="project.id" :label="project.title" :value="project.id"/>
+      </el-select>
+    </div>
+    <div class="tree-scroll">
+      <el-tree v-if="tree.length" ref="treeRef" :data="tree" node-key="key" :expand-on-click-node="false" highlight-current :indent="18"
+        @node-click="emit('select', $event)" @node-contextmenu="openMenu" @node-expand="expanded.set($event.key, true)" @node-collapse="expanded.set($event.key, false)">
+        <template #default="{ data }">
+          <div class="tree-node" :class="[data.kind, data.kind === 'milestone' ? milestoneTiming(data.dueDate, today) : '', { closed: data.state === 'closed' }]" :title="data.label" :data-issue-number="data.issueNumber">
+            <el-icon v-if="data.kind === 'project'" class="folder-icon"><Folder/></el-icon>
+            <el-icon v-else-if="data.kind === 'milestone'" class="milestone-icon"><Flag/></el-icon>
+            <span v-else class="task-dot" :class="{ complete: data.state === 'closed' }"></span>
+            <div v-if="data.kind === 'issue'" class="tree-issue-content">
+              <div class="tree-node-text"><small>#{{ data.issueNumber }}</small>{{ data.label }}</div>
+              <div class="tree-issue-meta">
+                <span class="tree-assignees" :title="`负责人：${assignees(data)}`"><el-icon><UserIcon/></el-icon>{{ assignees(data) }}</span>
+                <span v-for="label in data.labels?.slice(0, 2)" :key="label.id" class="tree-label gitea-label" :style="labelStyle(label.color)" :title="label.name">{{ label.name }}</span>
+                <span v-if="data.labels?.length > 2" class="tree-label-more" :title="data.labels.slice(2).map((label: { name: string }) => label.name).join('、')">+{{ data.labels.length - 2 }}</span>
+                <span v-if="!data.labels?.length" class="tree-no-label">无标签</span>
+              </div>
+            </div>
+            <span v-else class="tree-node-text">{{ data.label }}</span>
+            <span v-if="data.kind !== 'issue'" class="tree-count">{{ data.count }}</span>
+          </div>
+        </template>
+      </el-tree>
+      <el-empty v-else :image-size="72" :description="store.snapshot ? '没有符合筛选的工作内容' : '选择仓库或刷新以加载数据'"/>
+    </div>
+    <div class="tree-footer"><span class="sync-dot" :class="{ stale: store.stale }"></span>{{ store.syncedAt ? `更新于 ${store.syncedAt}` : '等待同步' }}<span>Gitea API</span></div>
+  </aside>
+  <Teleport to="body">
+    <div v-if="menu" ref="menuRef" class="tree-context-menu" role="menu" aria-label="目录操作" tabindex="-1" :style="{ left: `${menu.x}px`, top: `${menu.y}px` }" @keydown.down.prevent="menuRef?.querySelector('button')?.focus()" @keydown.up.prevent="menuRef?.querySelector('button')?.focus()">
+      <button role="menuitem" :disabled="pending || !store.canWrite" @click="runMenu">{{ menu.node.kind === 'milestone' ? '新建工作内容' : menu.node.state === 'open' ? '关闭工作内容' : '重新打开工作内容' }}</button>
+    </div>
+  </Teleport>
+</template>
+
+<style scoped>
+.tree-project-filter { padding: 0 10px 5px; }
+.tree-node.milestone.this-week, .tree-node.milestone.this-week .milestone-icon { color: var(--tf-milestone-week); }
+.tree-node.milestone.overdue, .tree-node.milestone.overdue .milestone-icon { color: var(--tf-milestone-overdue); }
+.tree-project-filter .el-select { width: 100%; }
+.tree-node { font-size: 13px; }
+.tree-node.issue { font-size: 13px; }
+.tree-node-text small, .tree-count { font-size: 11px; }
+.tree-issue-content { flex: 1; min-width: 0; }
+:deep(.el-tree-node__content:has(.tree-node.issue)) { height: 42px; }
+.tree-issue-meta { display: flex; align-items: center; gap: 4px; height: 18px; color: var(--tf-secondary); font-size: 11px; font-weight: normal; }
+.tree-assignees { display: inline-flex; align-items: center; gap: 3px; max-width: 42%; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.tree-assignees .el-icon { flex-shrink: 0; }
+.tree-label { min-width: 0; max-width: 28%; padding: 0 4px; border-radius: 3px; background: var(--tf-accent-soft); color: var(--tf-accent-text); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; line-height: 15px; }
+.tree-label-more { flex-shrink: 0; }
+.tree-no-label { color: var(--tf-faint); }
+.tree-context-menu { position: fixed; z-index: 3000; width: 180px; padding: 4px; border: 1px solid var(--tf-border); border-radius: 6px; background: var(--tf-surface); box-shadow: 0 4px 16px #0002; }
+.tree-context-menu button { display: block; width: 100%; border: 0; border-radius: 3px; padding: 7px 10px; background: transparent; color: var(--tf-text); text-align: left; font: inherit; font-size: 13px; cursor: pointer; }
+.tree-context-menu button:hover, .tree-context-menu button:focus-visible { background: var(--tf-selected); outline: none; }
+.tree-context-menu button:disabled { color: var(--tf-faint); cursor: not-allowed; }
+</style>

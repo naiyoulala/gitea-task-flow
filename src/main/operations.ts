@@ -1,6 +1,6 @@
 import { ApiError, GiteaClient, normalizeBaseUrl } from './api'
 import { SessionGuard } from './session'
-import type { ConnectionInput, Context, GroupInput, Issue, IssueInput, Milestone, Project, PublicConfig, Repository } from '../shared/types'
+import type { ConnectionInput, Context, GroupInput, ImageUpload, Issue, IssueInput, IssueState, Label, LabelInput, Milestone, Project, PublicConfig, Repository } from '../shared/types'
 
 export interface ConfigBackend {
   public(): PublicConfig
@@ -12,8 +12,11 @@ export interface ConfigBackend {
 
 export function createOperations(config: ConfigBackend, openExternal: (url: string) => Promise<void>) {
 let client: GiteaClient | undefined
+let snapshotClient: GiteaClient | undefined
+let snapshotGeneration = 0
 let repositories: Repository[] = []
 let selected: Repository | undefined
+let lockedRepository = ''
 const guard = new SessionGuard()
 function service(): GiteaClient { if (!client) throw new ApiError('AUTH', '请先配置连接并登录。'); return client }
 function positive(value: number): void { if (!Number.isSafeInteger(value) || value <= 0) throw new ApiError('VALIDATION', '记录编号无效。') }
@@ -28,28 +31,52 @@ function connection(input?: ConnectionInput): ConnectionInput {
   if (!value.username.trim() || !value.password || value.username.includes(':')) throw new ApiError('VALIDATION', '请填写有效账号和密码。')
   return value
 }
+async function loadSnapshot(context: Context, state: IssueState) {
+  guard.check(context)
+  snapshotClient?.cancel()
+  const generation = ++snapshotGeneration, next = new GiteaClient(connection())
+  snapshotClient = next
+  try {
+    const result = await scoped(context, () => next.snapshot(context.repo, state))
+    if (generation !== snapshotGeneration) throw new ApiError('CANCELLED', '状态筛选已切换，此次加载已取消。')
+    return result
+  } finally { if (snapshotClient === next) snapshotClient = undefined }
+}
 const methods = {
   config: () => config.public(),
-  testConnection: async (input: ConnectionInput) => new GiteaClient(connection(input)).user(),
+  testConnection: async (input: ConnectionInput) => {
+    const candidate = new GiteaClient(connection(input))
+    const user = await candidate.user(), repositories = await candidate.repos()
+    return { user, repositories }
+  },
   connect: async (input?: ConnectionInput) => {
+    if (client) {
+      if (input) throw new ApiError('REPO_LOCKED', '当前工作区仓库已固定，请先退出登录后再更换连接或仓库。')
+      return { user: await client.user(), repositories, config: config.public() }
+    }
     const value = connection(input), next = new GiteaClient(value)
     const user = await next.user(), repos = await next.repos()
-    guard.change(); client?.cancel(); selected = undefined
+    const repository = value.repository || (!input ? config.public().repository : '')
+    if (!repository || !repos.some(repo => repo.full_name === repository)) throw new ApiError('VALIDATION', '请先验证账号并选择一个可访问的仓库。')
+    if (client) throw new ApiError('REPO_LOCKED', '另一连接已进入工作区，请先退出登录后再更换仓库。')
+    guard.change(); selected = undefined
     const warning = await config.save(value)
-    client = next; repositories = repos
+    await config.select(repository)
+    client = next; repositories = repos; lockedRepository = repository
     return { user, repositories, config: config.public(), warning }
   },
-  logout: async () => { guard.change(); client?.cancel(); client = undefined; selected = undefined; repositories = []; await config.logout() },
-  selectRepository: async (repo: string) => {
+  logout: async () => { guard.change(); client?.cancel(); snapshotClient?.cancel(); snapshotClient = undefined; snapshotGeneration++; client = undefined; selected = undefined; repositories = []; lockedRepository = ''; await config.logout() },
+  selectRepository: async (repo: string, state: IssueState = 'open') => {
+    if (repo !== lockedRepository) throw new ApiError('REPO_LOCKED', '当前工作区仓库已固定，请先退出登录后再选择其他仓库。')
     const target = repositories.find(r => r.full_name === repo)
     if (!target) throw new ApiError('VALIDATION', '请选择当前账号有权访问的仓库。')
     const context = guard.change(repo); service().cancel(); selected = target
-    const snapshot = await scoped(context, c => c.snapshot(repo))
+    const snapshot = await loadSnapshot(context, state)
     selected = snapshot.repository; await config.select(repo)
     return { context, snapshot }
   },
-  refresh: async (context: Context) => {
-    const snapshot = await scoped(context, c => c.snapshot(context.repo)); selected = snapshot.repository; return snapshot
+  refresh: async (context: Context, state: IssueState = 'open') => {
+    const snapshot = await loadSnapshot(context, state); selected = snapshot.repository; return snapshot
   },
   detail: async (context: Context, number: number) => { positive(number); return scoped(context, c => c.detail(context.repo, number)) },
   saveIssue: (context: Context, input: IssueInput, original?: Issue) => {
@@ -64,9 +91,20 @@ const methods = {
     writable(context); positive(number)
     return guard.write(context, () => service().addComment(context.repo, number, body))
   },
+  uploadIssueImage: (context: Context, number: number, image: ImageUpload) => {
+    writable(context); positive(number)
+    return guard.write(context, () => service().uploadIssueImage(context.repo, number, image))
+  },
+  issueImage: (context: Context, number: number, uuid: string) => {
+    positive(number); return scoped(context, client => client.issueImage(context.repo, number, uuid))
+  },
   saveGroup: (context: Context, kind: 'project' | 'milestone', input: GroupInput, original?: Project | Milestone) => {
     writable(context); kindCheck(kind); if (original) positive(original.id)
     return guard.write(context, () => service().saveGroup(context.repo, kind, input, original))
+  },
+  saveLabel: (context: Context, input: LabelInput, original?: Label) => {
+    writable(context); if (original) positive(original.id)
+    return guard.write(context, () => service().saveLabel(context.repo, input, original))
   },
   setGroupState: (context: Context, kind: 'project' | 'milestone', original: Project | Milestone, closed: boolean) => {
     writable(context); kindCheck(kind); positive(original.id)
@@ -79,5 +117,5 @@ const methods = {
   }
 }
 
-return { methods, dispose: () => client?.cancel() }
+return { methods, dispose: () => { client?.cancel(); snapshotClient?.cancel() } }
 }

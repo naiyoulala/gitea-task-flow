@@ -4,6 +4,36 @@ import { connection, input, issue, milestone, project, repository } from './fixt
 function response(data: unknown, status = 200, headers?: Record<string, string>): Response { return new Response(JSON.stringify(data), { status, headers }) }
 function clientWith(responses: Response[]) { const fetcher = vi.fn<typeof fetch>().mockImplementation(async () => { const next = responses.shift(); if (!next) throw new Error('unexpected request'); return next }); return { client: new GiteaClient(connection, fetcher), fetcher } }
 describe('Gitea API', () => {
+  const label = { id: 4, name: '待验收', color: 'ABCDEF', description: '说明', is_archived: false, exclusive: true }
+  const labelInput = { name: ' 新标签 ', color: 'aBcDeF', description: '', isArchived: false }
+  it('标签定义创建与编辑使用 POST/PATCH，规范颜色并保留未编辑属性', async () => {
+    const { client, fetcher } = clientWith([response(label, 201), response({ ...label, color: '#abcdef' }), response({ ...label, name: '新标签' })])
+    await client.saveLabel('team/repo', labelInput)
+    expect((await client.saveLabel('team/repo', labelInput, label)).name).toBe('新标签')
+    expect(fetcher.mock.calls.map(call => call[1]?.method)).toEqual(['POST', 'GET', 'PATCH'])
+    expect(fetcher.mock.calls[2][0]).toMatch(/\/labels\/4$/)
+    expect(JSON.parse(fetcher.mock.calls[2][1]!.body as string)).toEqual({ name: '新标签', color: '#abcdef', description: '', is_archived: false })
+  })
+  it('标签归档及恢复只更新标签定义', async () => {
+    const archived = { ...label, is_archived: true }
+    const { client, fetcher } = clientWith([response(label), response(archived), response(archived), response(label)])
+    expect((await client.saveLabel('team/repo', { ...labelInput, isArchived: true }, label)).is_archived).toBe(true)
+    expect((await client.saveLabel('team/repo', labelInput, archived)).is_archived).toBe(false)
+    expect(fetcher.mock.calls.every(([url]) => String(url).endsWith('/labels/4'))).toBe(true)
+  })
+  it('标签并发冲突阻止写入，权限失败不重试', async () => {
+    const changed = clientWith([response({ ...label, description: '他人修改' })])
+    await expect(changed.client.saveLabel('team/repo', labelInput, label)).rejects.toMatchObject({ code: 'CONFLICT' })
+    expect(changed.fetcher).toHaveBeenCalledTimes(1)
+    const denied = clientWith([response({}, 403)])
+    await expect(denied.client.saveLabel('team/repo', labelInput)).rejects.toMatchObject({ status: 403 })
+    expect(denied.fetcher).toHaveBeenCalledTimes(1)
+  })
+  it('非法标签名称或颜色不发送请求', async () => {
+    const { client, fetcher } = clientWith([])
+    for (const bad of [{ ...labelInput, name: ' ' }, { ...labelInput, color: 'red' }, { ...labelInput, color: '#123' }]) await expect(client.saveLabel('team/repo', bad)).rejects.toMatchObject({ code: 'VALIDATION' })
+    expect(fetcher).not.toHaveBeenCalled()
+  })
   it('使用认证、固定 API 前缀并禁止重定向转发密码', async () => {
     const { client, fetcher } = clientWith([response({ id: 1, login: 'tester' })]); await client.user()
     const [url, options] = fetcher.mock.calls[0]
@@ -56,6 +86,22 @@ describe('Gitea API', () => {
     await expect(client.saveIssue('team/repo', input, issue)).rejects.toMatchObject({ code: 'CONFLICT' })
     expect(fetcher).toHaveBeenCalledTimes(2)
   })
+  it('附件上传仅增加版本号时使用最新版本保存正文', async () => {
+    const latest = { ...issue, content_version: issue.content_version! + 2 }
+    const { client, fetcher } = clientWith([response(latest), response({ ...latest, body: '图片正文' })])
+    await client.saveIssue('team/repo', { ...input, body: '图片正文' }, issue)
+    expect(JSON.parse(fetcher.mock.calls[1][1]!.body as string).content_version).toBe(latest.content_version)
+  })
+  it('版本更新伴随正文改变仍阻止覆盖；版本同步后发生竞争仍返回冲突', async () => {
+    const latest = { ...issue, content_version: issue.content_version! + 1 }
+    const changed = clientWith([response({ ...latest, body: '其他人修改的正文' })])
+    await expect(changed.client.saveIssue('team/repo', input, issue)).rejects.toMatchObject({ code: 'CONFLICT' })
+    expect(changed.fetcher).toHaveBeenCalledTimes(1)
+    const raced = clientWith([response(latest), response({}, 409)])
+    await expect(raced.client.saveIssue('team/repo', input, issue)).rejects.toMatchObject({ code: 'CONFLICT' })
+    expect(raced.fetcher).toHaveBeenCalledTimes(2)
+    expect(JSON.parse(raced.fetcher.mock.calls[1][1]!.body as string).content_version).toBe(latest.content_version)
+  })
   it('关闭和重新打开工作内容', async () => {
     const closed = { ...issue, state: 'closed' as const }
     const { client, fetcher } = clientWith([response(issue), response(closed), response(closed), response(issue)])
@@ -95,10 +141,22 @@ describe('Gitea API', () => {
       if (path.includes('/milestones?')) return response([milestone], 200, { 'x-total-count': '1' })
       if (path.includes('/issues?')) return response([issue, { ...issue, id: 2, pull_request: {} }], 200, { 'x-total-count': '2' })
       if (path.endsWith('/assignees')) return response([issue.user])
+      if (path.includes('/labels?')) return response([], 200, { 'x-total-count': '0' })
       return response(repository)
     })
-    expect((await new GiteaClient(connection, fetcher).snapshot('team/repo')).issues).toHaveLength(1)
+    expect((await new GiteaClient(connection, fetcher).snapshot('team/repo', 'all')).issues).toHaveLength(1)
     expect(fetcher.mock.calls.some(([url]) => String(url).includes('state=all&type=issues'))).toBe(true)
+  })
+  it.each(['open', 'closed', 'all'] as const)('快照把状态 %s 传给工作内容接口，分组仍包含历史记录', async state => {
+    const fetcher = vi.fn<typeof fetch>().mockImplementation(async url => {
+      const path = String(url)
+      return response(path.includes('?') || path.endsWith('/assignees') ? [] : repository, 200, { 'x-total-count': '0' })
+    })
+    await new GiteaClient(connection, fetcher).snapshot('team/repo', state)
+    const urls = fetcher.mock.calls.map(([url]) => String(url))
+    expect(urls.some(url => url.includes(`/issues?state=${state}&type=issues`))).toBe(true)
+    expect(urls.some(url => url.includes('/milestones?state=all'))).toBe(true)
+    expect(urls.some(url => url.includes('/projects?state=all'))).toBe(true)
   })
   it('拒绝非法 URL、空标题和空评论', async () => {
     expect(() => normalizeBaseUrl('file:///secret')).toThrow()
@@ -106,5 +164,47 @@ describe('Gitea API', () => {
     expect(() => issuePayload({ ...input, title: ' ' })).toThrow()
     const { client, fetcher } = clientWith([])
     await expect(client.addComment('team/repo', 1, ' ')).rejects.toThrow(); expect(fetcher).not.toHaveBeenCalled()
+  })
+  it('新建提交标签 ID，省略截止日期时不修改已有日期', () => {
+    const newInput = { ...input, dueDate: undefined, labels: [2, 1, 2] }
+    expect(issuePayload(newInput).labels).toEqual([2, 1])
+    const edit = issuePayload(newInput, issue)
+    expect(edit).not.toHaveProperty('labels')
+    expect(edit).not.toHaveProperty('due_date')
+    expect(edit).not.toHaveProperty('unset_due_date')
+    expect(() => issuePayload({ ...input, labels: [0] })).toThrow()
+    expect(() => issuePayload({ ...input, labels: [1.5] })).toThrow()
+  })
+  it('编辑通过单独的 PUT 替换和清空标签，使用服务端返回值', async () => {
+    const labels = [{ id: 2, name: '待验收', color: 'abcdef' }]
+    const { client, fetcher } = clientWith([response(issue), response(issue), response(labels), response({ ...issue, labels }), response({ ...issue, labels }), response([])])
+    const saved = await client.saveIssue('team/repo', { ...input, labels: [2] }, issue)
+    expect(saved.labels).toEqual(labels)
+    expect(fetcher.mock.calls[2][0]).toMatch(/\/issues\/1\/labels$/)
+    expect(fetcher.mock.calls[2][1]?.method).toBe('PUT')
+    expect(JSON.parse(fetcher.mock.calls[2][1]!.body as string)).toEqual({ labels: [2] })
+    expect((await client.saveIssue('team/repo', { ...input, labels: [] }, saved)).labels).toEqual([])
+    expect(JSON.parse(fetcher.mock.calls[5][1]!.body as string)).toEqual({ labels: [] })
+  })
+  it('标签没有变化时不额外写入，标签顺序不造成冲突', async () => {
+    const labels = [{ id: 1, name: 'A', color: '000000' }, { id: 2, name: 'B', color: 'ffffff' }]
+    const original = { ...issue, labels }
+    const { client, fetcher } = clientWith([response({ ...original, labels: [...labels].reverse() }), response(original)])
+    await client.saveIssue('team/repo', { ...input, labels: [2, 1] }, original)
+    expect(fetcher.mock.calls.map(call => call[1]?.method)).toEqual(['GET', 'PATCH'])
+  })
+  it('他人修改标签时阻止覆盖；第二步失败明确提示部分保存且不重试', async () => {
+    const changed = { ...issue, labels: [{ id: 2, name: '别人添加', color: 'abcdef' }] }
+    const conflict = clientWith([response(changed)])
+    await expect(conflict.client.saveIssue('team/repo', input, issue)).rejects.toMatchObject({ code: 'CONFLICT' })
+    expect(conflict.fetcher).toHaveBeenCalledTimes(1)
+    const failed = clientWith([response(issue), response(issue), response({}, 403)])
+    await expect(failed.client.saveIssue('team/repo', { ...input, labels: [2] }, issue)).rejects.toMatchObject({ code: 'PARTIAL_SAVE', message: expect.stringContaining('其他字段已保存') })
+    expect(failed.fetcher).toHaveBeenCalledTimes(3)
+  })
+  it('PATCH 期间标签变化时不执行覆盖标签的第二步', async () => {
+    const { client, fetcher } = clientWith([response(issue), response({ ...issue, labels: [{ id: 3, name: '并发新增', color: 'ffffff' }] })])
+    await expect(client.saveIssue('team/repo', { ...input, labels: [2] }, issue)).rejects.toMatchObject({ code: 'PARTIAL_SAVE' })
+    expect(fetcher).toHaveBeenCalledTimes(2)
   })
 })

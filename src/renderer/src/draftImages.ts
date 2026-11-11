@@ -1,0 +1,28 @@
+import type { Attachment, ImageUpload } from '../../shared/types'
+
+/** Image bytes stay in memory; only final Gitea attachment URLs reach the body API. */
+export class DraftImages {
+  private images = new Map<string, { image: ImageUpload; markdown: string; url?: string }>()
+  add(image: ImageUpload): string {
+    const token = `taskflow-image:${crypto.randomUUID()}`
+    const name = image.name.replace(/[\[\]\\\r\n]/g, '_')
+    const markdown = `![${name}](<${token}>)`
+    this.images.set(token, { image, markdown })
+    return `\n${markdown}\n`
+  }
+  count(body: string): number { return [...this.images.keys()].filter(token => body.includes(token)).length }
+  withoutPending(body: string): string {
+    for (const entry of this.images.values()) body = body.replaceAll(entry.markdown, '')
+    // Also remove tokens if the surrounding Markdown was edited.
+    for (const token of this.images.keys()) body = body.replaceAll(token, '')
+    return body
+  }
+  async upload(getBody: () => string, setBody: (body: string) => void, send: (image: ImageUpload) => Promise<Attachment>): Promise<void> {
+    for (const [token, entry] of this.images) {
+      if (!getBody().includes(token)) continue
+      entry.url ||= (await send(entry.image)).browser_download_url
+      setBody(getBody().replaceAll(token, entry.url))
+    }
+  }
+  clear(): void { this.images.clear() }
+}
