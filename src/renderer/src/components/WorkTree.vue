@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
-import type { TreeInstance } from 'element-plus'
+import { ElTree, ElTreeV2, type TreeInstance, type TreeV2Instance } from 'element-plus'
 import { webZoomFactor } from '../zoom'
 import { Fold, Expand, Folder, Flag, Plus, SetUp, User as UserIcon } from '@element-plus/icons-vue'
 import type { TreeNode } from '../../../shared/types'
@@ -21,7 +21,13 @@ const store = useWorkspace()
 const today = ref(new Date())
 let dayTimer: ReturnType<typeof setInterval> | undefined
 function updateDay(): void { today.value = new Date() }
-const treeRef = ref<TreeInstance>()
+const treeRef = ref<TreeInstance | TreeV2Instance>()
+const virtualized = computed(() => Object.values(store.workspaces).reduce((sum, workspace) => sum + workspace.snapshot.issues.length, 0) > 300)
+const virtualTree = () => treeRef.value as TreeV2Instance | undefined
+const regularTree = () => treeRef.value as TreeInstance | undefined
+const treeHeight = ref(600)
+const currentKey = ref<string>()
+let resizeObserver: ResizeObserver | undefined
 const treeScroll = ref<HTMLElement>()
 async function revealIssue(number: number): Promise<void> {
   await nextTick()
@@ -31,10 +37,13 @@ async function revealIssue(number: number): Promise<void> {
     const repository = props.tree.find(node => node.kind === 'repository' && node.repo === store.context?.repo)
     for (const branch of [...(repository ? [repository] : []), project, milestone]) {
       expanded.set(branch.key, true)
-      treeRef.value?.getNode(branch.key)?.expand(undefined, false)
+      if (!virtualized.value) regularTree()?.getNode(branch.key)?.expand(undefined, false)
     }
+    if (virtualized.value) restoreExpansion()
+    currentKey.value = issue.key
     treeRef.value?.setCurrentKey(issue.key)
     await nextTick()
+    if (virtualized.value) { virtualTree()?.scrollToNode(issue.key); await nextTick() }
     const row = treeScroll.value?.querySelector<HTMLElement>(`[data-issue-number="${number}"][data-repo="${store.context?.repo || ''}"]`)
     row?.scrollIntoView({ block: 'nearest', inline: 'nearest' })
     row?.closest<HTMLElement>('[role="treeitem"]')?.focus({ preventScroll: true })
@@ -65,11 +74,17 @@ function projectChanged(value: number | string | undefined): void {
 const expanded = new Map<string, boolean>()
 let expandNewNodes = true
 const branches = computed(() => props.tree.flatMap(node => node.kind === 'repository' ? [node, ...(node.children || []).flatMap(project => [project, ...(project.children || [])])] : [node, ...(node.children || [])]))
+const expandedKeys = computed(() => branches.value.filter(branch => expanded.get(branch.key) ?? expandNewNodes).map(branch => branch.key))
 function restoreExpansion(): void {
+  if (virtualized.value) {
+    virtualTree()?.setExpandedKeys(branches.value.filter(branch => expanded.get(branch.key) ?? expandNewNodes).map(branch => branch.key))
+    return
+  }
   for (const branch of branches.value) {
-    const node = treeRef.value?.getNode(branch.key)
-    if (expanded.get(branch.key) ?? expandNewNodes) node?.expand(undefined, false)
-    else node?.collapse()
+    const node = regularTree()?.getNode(branch.key)
+    const shouldExpand = expanded.get(branch.key) ?? expandNewNodes
+    if (shouldExpand && !node?.expanded) node?.expand(undefined, false)
+    else if (!shouldExpand && node?.expanded) node.collapse()
   }
 }
 function expandAll(value: boolean): void {
@@ -77,7 +92,41 @@ function expandAll(value: boolean): void {
   expanded.clear()
   restoreExpansion()
 }
-watch(() => props.tree, async () => { await nextTick(); restoreExpansion() }, { flush: 'post', immediate: true })
+watch(() => props.tree, async () => { await nextTick(); if (!virtualized.value) restoreExpansion() }, { flush: 'post' })
+async function focusTree(event: FocusEvent): Promise<void> {
+  if (!virtualized.value || event.target !== treeScroll.value) return
+  const key = currentKey.value && virtualTree()?.getNode(currentKey.value) ? currentKey.value : props.tree[0]?.key
+  if (!key) return
+  virtualTree()?.scrollToNode(key)
+  await nextTick()
+  treeScroll.value?.querySelector<HTMLElement>(`[data-key="${CSS.escape(key)}"]`)?.focus({ preventScroll: true })
+}
+function selectNode(node: TreeNode): void { currentKey.value = node.key; emit('select', node) }
+async function treeKeydown(event: KeyboardEvent): Promise<void> {
+  if (!virtualized.value || !['ArrowDown', 'ArrowUp', 'ArrowLeft', 'ArrowRight', 'Home', 'End', 'Enter', ' '].includes(event.key)) return
+  const element = (event.target as HTMLElement).closest<HTMLElement>('[role="treeitem"]')
+  const node = element?.dataset.key ? virtualTree()?.getNode(element.dataset.key) : undefined
+  if (!node) return
+  event.preventDefault()
+  if (event.key === 'Enter' || event.key === ' ') { selectNode(node.data as TreeNode); return }
+  let key = node.key
+  if (event.key === 'ArrowRight' && !node.isLeaf) {
+    if (!node.expanded) virtualTree()?.expandNode(node)
+    else key = node.children?.[0]?.key || key
+  } else if (event.key === 'ArrowLeft') {
+    if (node.expanded) virtualTree()?.collapseNode(node)
+    else key = node.parent?.key || key
+  } else if (['ArrowDown', 'ArrowUp', 'Home', 'End'].includes(event.key)) {
+    const visible: string[] = []
+    const visit = (nodes: TreeNode[]) => { for (const item of nodes) { visible.push(item.key); if (virtualTree()?.getNode(item.key)?.expanded) visit(item.children || []) } }
+    visit(props.tree)
+    const index = visible.indexOf(String(key))
+    key = visible[event.key === 'Home' ? 0 : event.key === 'End' ? visible.length - 1 : Math.max(0, Math.min(visible.length - 1, index + (event.key === 'ArrowDown' ? 1 : -1)))]
+  }
+  virtualTree()?.scrollToNode(key)
+  await nextTick()
+  treeScroll.value?.querySelector<HTMLElement>(`[data-key="${CSS.escape(String(key))}"]`)?.focus({ preventScroll: true })
+}
 watch(() => store.context, () => { expanded.clear(); expandNewNodes = true; closeMenu() })
 function assignees(node: TreeNode): string { return node.assignees?.map(u => u.full_name || u.login).join('、') || '未指派' }
 
@@ -104,13 +153,15 @@ function runMenu(): void {
 }
 function outside(event: Event): void { if (!menuRef.value?.contains(event.target as Node)) closeMenu() }
 function scroll(event: Event): void {
-  if (event.target === document || event.target === window || (event.target instanceof Element && event.target.classList.contains('tree-scroll'))) closeMenu()
+  if (event.target === document || event.target === window || (event.target instanceof Element && treeScroll.value?.contains(event.target))) closeMenu()
 }
 function keydown(event: KeyboardEvent): void {
   if (event.key === 'Escape' && menu.value) { event.preventDefault(); closeMenu(); menuTrigger?.focus() }
 }
 watch(() => props.tree, closeMenu)
 onMounted(() => {
+  resizeObserver = new ResizeObserver(entries => { treeHeight.value = Math.max(42, Math.floor(entries[0].contentRect.height)) })
+  if (treeScroll.value) resizeObserver.observe(treeScroll.value)
   dayTimer = setInterval(updateDay, 60000)
   window.addEventListener('focus', updateDay)
   document.addEventListener('pointerdown', outside)
@@ -119,6 +170,7 @@ onMounted(() => {
   window.addEventListener('scroll', scroll, true)
 })
 onBeforeUnmount(() => {
+  resizeObserver?.disconnect()
   clearInterval(dayTimer)
   window.removeEventListener('focus', updateDay)
   document.removeEventListener('pointerdown', outside)
@@ -145,9 +197,9 @@ onBeforeUnmount(() => {
         <el-option v-for="{ project, keys } in projectIndex" v-show="matchesText(keys, projectQuery)" :key="project.id" :label="project.title" :value="project.id"/>
       </el-select>
     </div>
-    <div class="tree-scroll" ref="treeScroll">
-      <el-tree v-if="tree.length" ref="treeRef" :data="tree" node-key="key" :expand-on-click-node="false" highlight-current :indent="18"
-        @node-click="emit('select', $event)" @node-contextmenu="openMenu" @node-expand="expanded.set($event.key, true)" @node-collapse="expanded.set($event.key, false)">
+    <div class="tree-scroll" :class="{ virtualized }" ref="treeScroll" :tabindex="virtualized ? 0 : undefined" aria-label="工作目录列表" @focus="focusTree" @keydown="treeKeydown">
+      <component :is="virtualized ? ElTreeV2 : ElTree" v-if="tree.length" ref="treeRef" :data="tree" node-key="key" :props="{ value: 'key' }" :height="treeHeight" :item-size="42" :default-expanded-keys="expandedKeys" :current-node-key="currentKey" :expand-on-click-node="false" highlight-current :indent="18"
+        @node-click="selectNode" @node-contextmenu="openMenu" @node-expand="expanded.set($event.key, true)" @node-collapse="expanded.set($event.key, false)">
         <template #default="{ data }">
           <div class="tree-node" :class="[data.kind, data.kind === 'milestone' ? milestoneTiming(data.dueDate, today) : '', { closed: data.state === 'closed' }]" :title="data.label" :data-issue-number="data.issueNumber" :data-repo="data.repo || store.context?.repo">
             <el-icon v-if="(data.kind === 'project' || data.kind === 'repository')" class="folder-icon"><Folder/></el-icon>
@@ -166,7 +218,7 @@ onBeforeUnmount(() => {
             <span v-if="data.kind !== 'issue'" class="tree-count">{{ data.count }}</span>
           </div>
         </template>
-      </el-tree>
+      </component>
       <el-empty v-else :image-size="72" :description="store.snapshot ? '没有符合筛选的工作内容' : '选择仓库或刷新以加载数据'"/>
     </div>
     <div class="tree-footer"><span class="sync-dot" :class="{ stale: store.stale }"></span>{{ store.syncedAt ? `更新于 ${store.syncedAt}` : '等待同步' }}<span>Gitea API</span></div>
@@ -179,6 +231,7 @@ onBeforeUnmount(() => {
 </template>
 
 <style scoped>
+.tree-scroll.virtualized { overflow: hidden; }
 .tree-project-filter { padding: 0 10px 5px; }
 .tree-node.milestone.this-week, .tree-node.milestone.this-week .milestone-icon { color: var(--tf-milestone-week); }
 .tree-node.milestone.overdue, .tree-node.milestone.overdue .milestone-icon { color: var(--tf-milestone-overdue); }

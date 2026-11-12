@@ -51,7 +51,7 @@ it('写入后刷新沿用已选状态，关闭后移除列表但保留详情', a
   store.acceptIssue({ ...issue, state: 'closed' })
   expect(store.snapshot?.issues).toHaveLength(0); expect(store.issue?.state).toBe('closed')
   await store.refresh('closed'); await store.refresh()
-  expect(refresh).toHaveBeenLastCalledWith(context, 'closed', store.issueRange)
+  expect(refresh).toHaveBeenLastCalledWith(context, 'closed', store.issueRange, false)
 })
 
 it('日期切换按整组提交，失败回退范围，忽略迟到响应', async () => {
@@ -72,7 +72,7 @@ it('日期切换按整组提交，失败回退范围，忽略迟到响应', asyn
   await expect(failure).rejects.toThrow('断线')
   expect(store.issueState).toBe('all'); expect(store.issueRange).toEqual(a)
   const open = store.refresh('open')
-  expect(refresh).toHaveBeenLastCalledWith(context, 'open', undefined)
+  expect(refresh).toHaveBeenLastCalledWith(context, 'open', undefined, true)
   pending[4]({ ok: true, data: snapshot }); await open
 })
 it('多仓库刷新使用相同日期范围，历史范围外的写入不混入列表', async () => {

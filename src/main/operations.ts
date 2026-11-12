@@ -1,6 +1,6 @@
 import { ApiError, GiteaClient, normalizeBaseUrl } from './api'
 import { SessionGuard } from './session'
-import type { AttachmentUpload, ConnectionInput, Context, GroupInput, ImageUpload, Issue, IssueInput, IssueDateRange, IssueState, Label, LabelInput, Milestone, Project, PublicConfig, Repository } from '../shared/types'
+import type { AttachmentUpload, ConnectionInput, Context, GroupInput, ImageUpload, Issue, IssueInput, IssueDateRange, IssueState, Label, LabelInput, Milestone, Project, PublicConfig, Repository, Snapshot } from '../shared/types'
 
 export interface ConfigBackend {
   public(): PublicConfig
@@ -14,6 +14,7 @@ export function createOperations(config: ConfigBackend, openExternal: (url: stri
 let client: GiteaClient | undefined
 let snapshotClient: GiteaClient | undefined
 let snapshotGeneration = 0
+const metadataCache = new Map<string, { value: Omit<Snapshot, 'issues'>; expires: number }>()
 let repositories: Repository[] = []
 let selected: Repository | undefined
 let lockedRepository = ''
@@ -32,14 +33,20 @@ function connection(input?: ConnectionInput): ConnectionInput {
   if (!value.username.trim() || !value.password || value.username.includes(':')) throw new ApiError('VALIDATION', '请填写有效账号和密码。')
   return value
 }
-async function loadSnapshot(context: Context, state: IssueState, range?: IssueDateRange) {
+async function loadSnapshot(context: Context, state: IssueState, range?: IssueDateRange, issuesOnly = false) {
   guard.check(context)
   snapshotClient?.cancel()
   const generation = ++snapshotGeneration, next = new GiteaClient(connection())
   snapshotClient = next
   try {
-    const result = await scoped(context, () => next.snapshot(context.repo, state, range))
+    const cached = issuesOnly ? metadataCache.get(context.repo) : undefined
+    const metadata = cached && cached.expires > Date.now() ? cached.value : undefined
+    const result = await scoped(context, () => next.snapshot(context.repo, state, range, metadata))
     if (generation !== snapshotGeneration) throw new ApiError('CANCELLED', '状态筛选已切换，此次加载已取消。')
+    if (!metadata) {
+      const { issues: _, ...value } = result
+      metadataCache.set(context.repo, { value, expires: Date.now() + 30000 })
+    }
     return result
   } finally { if (snapshotClient === next) snapshotClient = undefined }
 }
@@ -69,7 +76,7 @@ const methods = {
     if (allowedRepositories.length > 1) guard.allow(allowedRepositories)
     return { user, repositories, config: config.public(), warning }
   },
-  logout: async () => { guard.change(); client?.cancel(); snapshotClient?.cancel(); snapshotClient = undefined; snapshotGeneration++; client = undefined; selected = undefined; repositories = []; lockedRepository = ''; allowedRepositories = []; await config.logout() },
+  logout: async () => { metadataCache.clear(); guard.change(); client?.cancel(); snapshotClient?.cancel(); snapshotClient = undefined; snapshotGeneration++; client = undefined; selected = undefined; repositories = []; lockedRepository = ''; allowedRepositories = []; await config.logout() },
   selectRepository: async (repo: string, state: IssueState = 'open', range?: IssueDateRange) => {
     if (!allowedRepositories.includes(repo)) throw new ApiError('REPO_LOCKED', '当前工作区仓库已固定，请先退出登录后再选择其他仓库。')
     const target = repositories.find(r => r.full_name === repo)
@@ -79,8 +86,8 @@ const methods = {
     selected = snapshot.repository; repositories = repositories.map(r => r.full_name === repo ? snapshot.repository : r); await config.select(repo)
     return { context, snapshot }
   },
-  refresh: async (context: Context, state: IssueState = 'open', range?: IssueDateRange) => {
-    const snapshot = await loadSnapshot(context, state, range); selected = snapshot.repository; repositories = repositories.map(r => r.full_name === context.repo ? snapshot.repository : r); return snapshot
+  refresh: async (context: Context, state: IssueState = 'open', range?: IssueDateRange, issuesOnly = false) => {
+    const snapshot = await loadSnapshot(context, state, range, issuesOnly === true); selected = snapshot.repository; repositories = repositories.map(r => r.full_name === context.repo ? snapshot.repository : r); return snapshot
   },
   detail: async (context: Context, number: number) => { positive(number); return scoped(context, c => c.detail(context.repo, number)) },
   saveIssue: (context: Context, input: IssueInput, original?: Issue) => {
@@ -108,14 +115,17 @@ const methods = {
   },
   saveGroup: (context: Context, kind: 'project' | 'milestone', input: GroupInput, original?: Project | Milestone) => {
     writable(context); kindCheck(kind); if (original) positive(original.id)
+    metadataCache.delete(context.repo)
     return guard.write(context, () => service().saveGroup(context.repo, kind, input, original))
   },
   saveLabel: (context: Context, input: LabelInput, original?: Label) => {
     writable(context); if (original) positive(original.id)
+    metadataCache.delete(context.repo)
     return guard.write(context, () => service().saveLabel(context.repo, input, original))
   },
   setGroupState: (context: Context, kind: 'project' | 'milestone', original: Project | Milestone, closed: boolean) => {
     writable(context); kindCheck(kind); positive(original.id)
+    metadataCache.delete(context.repo)
     return guard.write(context, () => service().setGroupState(context.repo, kind, original, closed))
   },
   openExternal: async (value: string) => {
@@ -125,7 +135,7 @@ const methods = {
   }
 }
 
-return { methods, dispose: () => { client?.cancel(); snapshotClient?.cancel() } }
+return { methods, dispose: () => { metadataCache.clear(); client?.cancel(); snapshotClient?.cancel() } }
 }
 
 

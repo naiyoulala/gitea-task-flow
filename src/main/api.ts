@@ -93,7 +93,7 @@ export class GiteaClient {
     const checkCancelled = () => { if (generation !== this.requestGeneration) throw new ApiError('CANCELLED', '操作已取消。') }
     const readPage = async (page: number) => {
       checkCancelled()
-      const response = await this.request<T[]>(`${path}${path.includes('?') ? '&' : '?'}limit=50&page=${page}`)
+      const response = await this.request<T[]>(`${path}${path.includes('?') ? '&' : '?'}limit=100&page=${page}`)
       checkCancelled()
       if (!Array.isArray(response.data)) throw new ApiError('FORMAT', 'Gitea 列表响应格式不正确。')
       return response
@@ -114,7 +114,7 @@ export class GiteaClient {
     const total = totalCount(first.headers)
     if (total !== undefined) {
       if (result.length >= total) return result
-      // The service can cap page size below the requested 50; use the actual first page.
+      // The service can cap page size below the requested 100; use the actual first page.
       const pages = Math.ceil(total / first.data.length)
       if (pages > 10000) throw new ApiError('PAGINATION', '数据量超出本次加载限制。')
       for (let page = 2; page <= pages; page += 4) {
@@ -147,7 +147,7 @@ export class GiteaClient {
   }
   async user(): Promise<User> { return (await this.request<User>('/user')).data }
   async repos(): Promise<Repository[]> { return (await this.list<Repository>('/user/repos')).filter(r => r.has_issues) }
-  async snapshot(repo: string, state: IssueState = 'open', range?: IssueDateRange): Promise<Snapshot> {
+  async snapshot(repo: string, state: IssueState = 'open', range?: IssueDateRange, metadata?: Omit<Snapshot, 'issues'>): Promise<Snapshot> {
     if (!['open', 'closed', 'all'].includes(state)) throw new ApiError('VALIDATION', '工作状态无效。')
     let timeQuery = ''
     if (state !== 'open') {
@@ -157,6 +157,10 @@ export class GiteaClient {
       timeQuery = `&since=${encodeURIComponent(selected.since)}&before=${encodeURIComponent(selected.before)}`
     }
     const path = this.repoPath(repo)
+    if (metadata) {
+      const issues = await this.list<Issue>(`${path}/issues?state=${state}&type=issues${timeQuery}`)
+      return { ...metadata, issues: issues.filter(issue => !issue.pull_request) }
+    }
     const [repository, projects, milestones, issues, assignees, labels] = await Promise.all([
       this.request<Repository>(path), this.list<Project>(`${path}/projects?state=all`), this.list<Milestone>(`${path}/milestones?state=all`), this.list<Issue>(`${path}/issues?state=${state}&type=issues${timeQuery}`), this.request<User[]>(`${path}/assignees`), this.list<Label>(`${path}/labels`)
     ])

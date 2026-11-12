@@ -39,12 +39,13 @@ export const useWorkspace = defineStore('workspace', () => {
     if (!context.value) return
     const token = ++snapshotRevision, repoToken = revision; busy.value = true; issueState.value = state
     const requestedRange = plain(range); issueRange.value = requestedRange
+    const issuesOnly = state !== loadedState || (state !== 'open' && (requestedRange.since !== loadedRange.since || requestedRange.before !== loadedRange.before))
     const current = () => token === snapshotRevision && repoToken === revision
     try {
       const nextWorkspaces: typeof workspaces.value = {}
       const sources = Object.keys(workspaces.value).length ? workspaces.value : { [context.value.repo]: { context: context.value, snapshot: snapshot.value! } }
       for (const [name, workspace] of Object.entries(sources)) {
-        const next = unwrap(await window.taskflow.refresh(plain(workspace.context), state, state === 'open' ? undefined : requestedRange))
+        const next = unwrap(await window.taskflow.refresh(plain(workspace.context), state, state === 'open' ? undefined : requestedRange, issuesOnly))
         if (!current()) return
         nextWorkspaces[name] = { context: workspace.context, snapshot: next }
       }

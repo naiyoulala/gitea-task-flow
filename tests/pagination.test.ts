@@ -3,6 +3,14 @@ import { GiteaClient } from '../src/main/api'
 import { connection } from './fixtures'
 const pageData = (page: number) => [{ id: page * 2 - 1 }, { id: page * 2 }]
 const response = (page: number, total = 12) => new Response(JSON.stringify(pageData(page)), { headers: { 'x-total-count': String(total) } })
+it('服务端支持较大页长时，74 条记录只需一次列表请求', async () => {
+  const fetcher = vi.fn<typeof fetch>().mockImplementation(async url => {
+    expect(new URL(String(url)).searchParams.get('limit')).toBe('100')
+    return new Response(JSON.stringify(Array.from({ length: 74 }, (_, id) => ({ id }))), { headers: { 'x-total-count': '74' } })
+  })
+  expect(await new GiteaClient(connection, fetcher).list('/items')).toHaveLength(74)
+  expect(fetcher).toHaveBeenCalledTimes(1)
+})
 it('按服务端实际页长最多并行四页，乱序响应仍按页码合并', async () => {
   const pending = new Map<number, (value: Response) => void>(), requested: number[] = []
   const fetcher = vi.fn<typeof fetch>().mockImplementation(async url => {

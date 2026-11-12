@@ -34,7 +34,7 @@ export interface TaskFlowApi {
   connect(input?: ConnectionInput): Promise<Result<{ user: User; repositories: Repository[]; config: PublicConfig; warning?: string }>>
   logout(): Promise<Result<void>>
   selectRepository(repo: string, state?: IssueState, range?: IssueDateRange): Promise<Result<Workspace>>
-  refresh(context: Context, state?: IssueState, range?: IssueDateRange): Promise<Result<Snapshot>>
+  refresh(context: Context, state?: IssueState, range?: IssueDateRange, issuesOnly?: boolean): Promise<Result<Snapshot>>
   detail(context: Context, number: number): Promise<Result<{ issue: Issue; comments: Comment[] }>>
   saveIssue(context: Context, input: IssueInput, original?: Issue): Promise<Result<Issue>>
   setIssueState(context: Context, original: Issue, state: 'open' | 'closed'): Promise<Result<Issue>>
