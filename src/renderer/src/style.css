@@ -40,3 +40,10 @@ body.is-resizing-workspace,body.is-resizing-workspace *{cursor:col-resize!import
 .app-shell{height:var(--app-viewport-height,100vh)}
 .el-dialog{max-width:calc(100% - 24px)}
 
+
+.header-filters .issue-date-range{width:235px;flex:0 0 235px;min-width:0}
+.header-filters .issue-date-range .el-range-input{min-width:0;font-size:12px}
+.with-workspace .connected-user{max-width:160px;font-size:12px;padding:6px 9px;flex-shrink:0}
+.connected-user .sync-dot{flex-shrink:0}
+.connected-user>span{overflow:hidden;text-overflow:ellipsis}
+@media(max-width:1450px){.app-header.with-workspace:has(.issue-date-range){height:auto;min-height:56px;flex-wrap:wrap;padding-top:6px;padding-bottom:6px}.header-filters:has(.issue-date-range){order:3;flex-basis:100%;flex-wrap:wrap}.with-workspace:has(.issue-date-range) .header-right{margin-left:auto}}

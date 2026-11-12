@@ -51,5 +51,39 @@ it('写入后刷新沿用已选状态，关闭后移除列表但保留详情', a
   store.acceptIssue({ ...issue, state: 'closed' })
   expect(store.snapshot?.issues).toHaveLength(0); expect(store.issue?.state).toBe('closed')
   await store.refresh('closed'); await store.refresh()
-  expect(refresh).toHaveBeenLastCalledWith(context, 'closed')
+  expect(refresh).toHaveBeenLastCalledWith(context, 'closed', store.issueRange)
+})
+
+it('日期切换按整组提交，失败回退范围，忽略迟到响应', async () => {
+  const pending: Array<(value: Result<Snapshot>) => void> = []
+  const refresh = vi.fn(() => new Promise<Result<Snapshot>>(resolve => pending.push(resolve)))
+  vi.stubGlobal('window', { taskflow: { refresh } })
+  const store = useWorkspace(); store.context = context; store.snapshot = structuredClone(snapshot)
+  const a = { since: '2026-10-01T00:00:00.000Z', before: '2026-11-12T23:59:59.999Z' }
+  const b = { ...a, since: '2026-09-01T00:00:00.000Z' }
+  const first = store.refresh('all', a)
+  pending[0]({ ok: true, data: snapshot }); await first
+  const slow = store.refresh('closed', b), fast = store.refresh('all', a)
+  pending[2]({ ok: true, data: snapshot }); await fast
+  pending[1]({ ok: true, data: { ...snapshot, issues: [] } }); await slow
+  expect(store.issueRange).toEqual(a); expect(store.snapshot?.issues).toHaveLength(1)
+  const failure = store.refresh('closed', b)
+  pending[3]({ ok: false, error: { code: 'NETWORK', message: '断线' } })
+  await expect(failure).rejects.toThrow('断线')
+  expect(store.issueState).toBe('all'); expect(store.issueRange).toEqual(a)
+  const open = store.refresh('open')
+  expect(refresh).toHaveBeenLastCalledWith(context, 'open', undefined)
+  pending[4]({ ok: true, data: snapshot }); await open
+})
+it('多仓库刷新使用相同日期范围，历史范围外的写入不混入列表', async () => {
+  const refresh = vi.fn().mockResolvedValue({ ok: true, data: { ...snapshot, issues: [] } })
+  vi.stubGlobal('window', { taskflow: { refresh } })
+  const store = useWorkspace()
+  store.workspaces = { 'team/repo': { context, snapshot: structuredClone(snapshot) }, 'team/other': { context: { ...context, repo: 'team/other' }, snapshot: structuredClone(snapshot) } }
+  store.activate('team/repo')
+  const range = { since: '2026-01-01T00:00:00.000Z', before: '2026-02-01T23:59:59.999Z' }
+  await store.refresh('all', range)
+  expect(refresh.mock.calls.map(call => call[2])).toEqual([range, range])
+  store.acceptIssue({ ...issue, updated_at: '2026-11-12T00:00:00Z' })
+  expect(store.snapshot?.issues).toHaveLength(0); expect(store.issue).toBeDefined()
 })

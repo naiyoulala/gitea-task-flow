@@ -17,6 +17,7 @@ export interface Snapshot { projects: Project[]; milestones: Milestone[]; issues
 export interface IssueInput { title: string; body: string; project: number; milestone: number; assignees: string[]; labels: number[]; dueDate?: string }
 export interface GroupInput { title: string; description: string; dueDate?: string }
 export type IssueState = 'open' | 'closed' | 'all'
+export interface IssueDateRange { since: string; before: string }
 export interface IssueFilter { state: IssueState; search: string; assignee: string; projectId?: number; labelId?: number; milestoneId?: number }
 export interface TreeNode { key: string; repo?: string; kind: 'repository' | 'project' | 'milestone' | 'issue'; label: string; count: number; projectId: number; milestoneId?: number; dueDate?: string; issueNumber?: number; state?: string; assignees?: User[]; labels?: Label[]; children?: TreeNode[] }
 export interface AttachmentUpload { name: string; mimeType: string; base64: string }
@@ -32,8 +33,8 @@ export interface TaskFlowApi {
   testConnection(input: ConnectionInput): Promise<Result<{ user: User; repositories: Repository[] }>>
   connect(input?: ConnectionInput): Promise<Result<{ user: User; repositories: Repository[]; config: PublicConfig; warning?: string }>>
   logout(): Promise<Result<void>>
-  selectRepository(repo: string, state?: IssueState): Promise<Result<Workspace>>
-  refresh(context: Context, state?: IssueState): Promise<Result<Snapshot>>
+  selectRepository(repo: string, state?: IssueState, range?: IssueDateRange): Promise<Result<Workspace>>
+  refresh(context: Context, state?: IssueState, range?: IssueDateRange): Promise<Result<Snapshot>>
   detail(context: Context, number: number): Promise<Result<{ issue: Issue; comments: Comment[] }>>
   saveIssue(context: Context, input: IssueInput, original?: Issue): Promise<Result<Issue>>
   setIssueState(context: Context, original: Issue, state: 'open' | 'closed'): Promise<Result<Issue>>

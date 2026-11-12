@@ -26,6 +26,7 @@ let failNextImage = false
 let writes = 0
 let failNextLabels = false
 const issueQueries = []
+const issueRangeQueries = []
 const mock = createHttpServer(async (req, res) => {
   res.setHeader('Content-Type', 'application/json'); res.setHeader('X-Total-Count', '1')
   const send = (data, status = 200) => { res.statusCode = status; res.end(JSON.stringify(data)) }
@@ -116,8 +117,10 @@ const mock = createHttpServer(async (req, res) => {
   if (/\/labels\/\d+$/.test(path)) return send(labels.find(item => item.id === Number(path.split('/').at(-1))))
   if (path.endsWith('/labels')) { res.setHeader('X-Total-Count', String(labels.length)); return send(labels) }
   if (path.endsWith('/issues')) {
-    const state = new URL(req.url, 'http://localhost').searchParams.get('state'); issueQueries.push(state)
-    const filtered = state === 'all' ? issues : issues.filter(item => item.state === state)
+    const params = new URL(req.url, 'http://localhost').searchParams
+    const state = params.get('state'); issueQueries.push(state)
+    const since = params.get('since'), before = params.get('before'); issueRangeQueries.push({ since, before })
+    const filtered = issues.filter(item => (state === 'all' || item.state === state) && (!since || Date.parse(item.updated_at) >= Date.parse(since)) && (!before || Date.parse(item.updated_at) <= Date.parse(before)))
     res.setHeader('X-Total-Count', String(filtered.length)); return send(filtered)
   }
   if (path.endsWith('/comments')) return send(comments)
@@ -125,7 +128,7 @@ const mock = createHttpServer(async (req, res) => {
   if (target) return send(target)
   return send(repo)
 })
-let vite, browser
+let vite, browser, page
 try {
   await new Promise(resolve => mock.listen(0, '127.0.0.1', resolve))
   vite = await createViteServer({ configFile: resolve('vite.web.config.ts'), server: { port: 0, open: false }, logLevel: 'error' })
@@ -134,7 +137,7 @@ try {
   const forbidden = await fetch(url + '/__taskflow', { method: 'POST', headers: { 'Content-Type': 'application/json', Origin: 'https://other.example', 'X-Taskflow-Client': 'web-dev' }, body: JSON.stringify({ method: 'config', args: [] }) })
   assert.equal(forbidden.status, 403)
   browser = await chromium.launch({ channel: 'msedge', headless: true })
-  const page = await browser.newPage({ viewport: { width: 1460, height: 950 } }); page.setDefaultTimeout(20000)
+  page = await browser.newPage({ viewport: { width: 1460, height: 950 } }); page.setDefaultTimeout(20000)
   await page.clock.setFixedTime(new Date('2026-11-11T12:00:00+08:00'))
   const errors = []; page.on('pageerror', e => errors.push(e.message))
   await page.emulateMedia({ colorScheme: 'light' })
@@ -277,7 +280,7 @@ try {
   await page.getByRole('button', { name: '一键折叠', exact: true }).click()
   await firstIssue.waitFor({ state: 'hidden' })
   await page.getByRole('button', { name: '刷新', exact: true }).click()
-  await page.locator('.tree-panel .el-loading-mask').waitFor({ state: 'hidden' })
+  await page.waitForFunction(() => document.querySelectorAll('.tree-panel .el-loading-mask').length === 0)
   await firstIssue.waitFor({ state: 'hidden' })
   await page.getByRole('button', { name: '一键展开', exact: true }).click()
   await firstIssue.waitFor()
@@ -632,13 +635,52 @@ try {
   assert.equal(await page.locator('.comment-editor textarea').inputValue(), '切换状态保留的评论')
   await stateFilter.click(); await page.getByRole('option', { name: '全部状态', exact: true }).click()
   await firstIssue.waitFor()
-  await page.locator('.tree-panel .el-loading-mask').waitFor({ state: 'hidden' })
+  await page.waitForFunction(() => document.querySelectorAll('.tree-panel .el-loading-mask').length === 0)
   assert.equal(issueQueries.at(-1), 'all')
   assert.equal(await page.locator('.tree-node.issue').count(), issues.length)
+  const rangePicker = page.locator('.issue-date-range')
+  assert.equal(await rangePicker.count(), 1)
+  assert.deepEqual(await rangePicker.locator('input').evaluateAll(inputs => inputs.map(input => input.value)), ['2026-10-11', '2026-11-11'])
+  assert.ok(issueRangeQueries.at(-1).since && issueRangeQueries.at(-1).before)
+  const historical = { ...issue, id: 999, number: 999, state: 'closed', title: '历史范围验证', updated_at: '2026-06-01T00:00:00Z' }
+  issues.push(historical)
+  await page.locator('.comment-editor textarea').fill('')
+  await page.getByRole('button', { name: '刷新', exact: true }).click()
+  await page.waitForFunction(() => document.querySelectorAll('.tree-panel .el-loading-mask').length === 0)
+  assert.equal(await page.locator('.tree-node.issue[data-issue-number="999"]').count(), 0)
+  await rangePicker.locator('input').first().click()
+  for (const text of ['最近1个月', '最近2个月', '最近3个月', '最近6个月', '最近1年']) await page.getByRole('button', { name: text, exact: true }).waitFor()
+  await page.getByRole('button', { name: '最近6个月', exact: true }).click()
+  await page.locator('.tree-node.issue[data-issue-number="999"]').waitFor()
+  assert.equal(await rangePicker.locator('input').first().inputValue(), '2026-05-11')
+  assert.equal(new Date(issueRangeQueries.at(-1).since).getMonth(), 4)
+  const headerChildren = await page.locator('.header-filters').evaluate(el => [...el.children].map(child => child.className))
+  assert.ok(headerChildren.findIndex(name => name.includes('milestone-select')) < headerChildren.findIndex(name => name.includes('label-select')))
+  assert.equal(await page.getByRole('button', { name: '刷新', exact: true }).innerText(), '')
+  assert.equal(await page.locator('.connected-user').innerText(), user.full_name)
+  await page.screenshot({ path: resolve('test-results/header-date-range-dark.png'), animations: 'disabled' })
+  await chooseTheme('亮色'); await expectTheme('light')
+  await page.setViewportSize({ width: 1651, height: 871 })
+  assert.equal(await page.evaluate(() => document.querySelector('.header-right').getBoundingClientRect().right <= window.innerWidth), true)
+  await page.screenshot({ path: resolve('test-results/header-date-range-light.png'), animations: 'disabled' })
+  await chooseTheme('暗色'); await expectTheme('dark')
+  await page.setViewportSize({ width: 1460, height: 950 })
+  await rangePicker.locator('input').first().fill('2026-05-01')
+  await rangePicker.locator('input').last().fill('2026-07-01')
+  await rangePicker.locator('input').last().press('Enter')
+  await page.locator('.tree-node.issue[data-issue-number="1"]').waitFor({ state: 'hidden' })
+  await page.waitForFunction(() => document.querySelectorAll('.tree-panel .el-loading-mask').length === 0)
+  assert.equal(await page.locator('.tree-node.issue').count(), 1)
+  assert.equal(new Date(issueRangeQueries.at(-1).before).getMonth(), 6)
+  await rangePicker.locator('input').first().click(); await page.getByRole('button', { name: '最近1个月', exact: true }).click()
+  await page.locator('.tree-node.issue[data-issue-number="999"]').waitFor({ state: 'hidden' })
+  issues.splice(issues.indexOf(historical), 1)
   await stateFilter.click(); await page.getByRole('option', { name: '未关闭', exact: true }).click()
   await page.locator('.tree-node.issue[data-issue-number="2"]').waitFor({ state: 'hidden' })
-  await page.locator('.tree-panel .el-loading-mask').waitFor({ state: 'hidden' })
+  await page.waitForFunction(() => document.querySelectorAll('.tree-panel .el-loading-mask').length === 0)
   assert.equal(issueQueries.at(-1), 'open')
+  assert.equal(await page.locator('.issue-date-range').count(), 0)
+  assert.deepEqual(issueRangeQueries.at(-1), { since: null, before: null })
   assert.equal(await page.locator('.tree-node.issue').count(), issues.filter(item => item.state === 'open').length)
   await page.locator('.comment-editor textarea').fill('')
   await page.locator('.el-message').last().waitFor({ state: 'hidden' })
@@ -731,7 +773,7 @@ try {
   await page.reload()
   await page.waitForFunction(() => document.querySelectorAll('.tree-node.repository').length === 2)
   await page.screenshot({ path: resolve('test-results/multi-repository.png') })
-  const onlyMine = page.getByRole('checkbox', { name: '指派给我的', exact: true })
+  const onlyMine = page.getByRole('checkbox', { name: '指派给我', exact: true })
   await page.locator('.only-mine-filter').click()
   const mineCount = [...issues, secondIssue].filter(item => item.state === 'open' && item.assignees?.some(person => person.login === user.login)).length
   await page.waitForFunction(count => document.querySelectorAll('.tree-node.issue').length === count, mineCount)
@@ -742,13 +784,15 @@ try {
   assert.equal(await onlyMine.isChecked(), true)
   await page.locator('.only-mine-filter').click()
   assert.equal(await page.evaluate(() => localStorage.getItem('gitea-task-flow.only-mine')), 'false')
+  user.full_name = ''
   await page.reload()
   await page.waitForFunction(() => document.querySelectorAll('.tree-node.repository').length === 2)
+  assert.equal(await page.locator('.connected-user').innerText(), user.login)
   assert.equal(await onlyMine.isChecked(), false)
   assert.equal(await page.evaluate(() => document.body.scrollWidth <= window.innerWidth), true)
   assert.deepEqual(errors, [])
   console.log(JSON.stringify({ mode: 'web-dev', login: true, repositorySelectionBeforeLogin: true, repositoryLockedAfterLogin: true, tree: { expandCollapse: true, projectFilter: true, assigneesAndLabels: true, milestoneCreate: true, contextClose: true, otherDetailDraftPreserved: true }, editing: true, comments: true, reload: true, logout: true, crossOriginBlocked: true, credentialsInBrowserStorage: false, themes: { light: true, dark: true, followsSystemChanges: true, manualOverridesSystem: true, restoredAfterReload: true }, rendererErrors: errors }, null, 2))
-} finally { await browser?.close(); await vite?.close(); await new Promise(resolve => mock.close(resolve)) }
+} catch (error) { await page?.screenshot({ path: resolve('test-results/smoke-web-failure.png') }).catch(() => {}); throw error } finally { await browser?.close(); await vite?.close(); await new Promise(resolve => mock.close(resolve)) }
 
 
 

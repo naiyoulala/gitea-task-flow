@@ -1,4 +1,5 @@
-import type { Attachment, AttachmentUpload, Comment, ConnectionInput, GroupInput, ImageUpload, Issue, IssueInput, IssueState, Label, LabelInput, Milestone, Project, Repository, Snapshot, User } from '../shared/types'
+import type { Attachment, AttachmentUpload, Comment, ConnectionInput, GroupInput, ImageUpload, Issue, IssueInput, IssueDateRange, IssueState, Label, LabelInput, Milestone, Project, Repository, Snapshot, User } from '../shared/types'
+import { recentIssueRange } from '../shared/issueRange'
 import { IMAGE_MIME_TYPES, MAX_IMAGE_BYTES, imageMime } from '../shared/images'
 import { MAX_ATTACHMENT_BYTES } from '../shared/attachments'
 
@@ -146,11 +147,18 @@ export class GiteaClient {
   }
   async user(): Promise<User> { return (await this.request<User>('/user')).data }
   async repos(): Promise<Repository[]> { return (await this.list<Repository>('/user/repos')).filter(r => r.has_issues) }
-  async snapshot(repo: string, state: IssueState = 'open'): Promise<Snapshot> {
+  async snapshot(repo: string, state: IssueState = 'open', range?: IssueDateRange): Promise<Snapshot> {
     if (!['open', 'closed', 'all'].includes(state)) throw new ApiError('VALIDATION', '工作状态无效。')
+    let timeQuery = ''
+    if (state !== 'open') {
+      const selected = range === undefined ? recentIssueRange() : range
+      const valid = (value: unknown): value is string => typeof value === 'string' && /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{3})?Z$/.test(value) && Number.isFinite(Date.parse(value))
+      if (!selected || !valid(selected.since) || !valid(selected.before) || Date.parse(selected.since) > Date.parse(selected.before)) throw new ApiError('VALIDATION', '请选择有效的更新时间范围。')
+      timeQuery = `&since=${encodeURIComponent(selected.since)}&before=${encodeURIComponent(selected.before)}`
+    }
     const path = this.repoPath(repo)
     const [repository, projects, milestones, issues, assignees, labels] = await Promise.all([
-      this.request<Repository>(path), this.list<Project>(`${path}/projects?state=all`), this.list<Milestone>(`${path}/milestones?state=all`), this.list<Issue>(`${path}/issues?state=${state}&type=issues`), this.request<User[]>(`${path}/assignees`), this.list<Label>(`${path}/labels`)
+      this.request<Repository>(path), this.list<Project>(`${path}/projects?state=all`), this.list<Milestone>(`${path}/milestones?state=all`), this.list<Issue>(`${path}/issues?state=${state}&type=issues${timeQuery}`), this.request<User[]>(`${path}/assignees`), this.list<Label>(`${path}/labels`)
     ])
     return { repository: repository.data, projects, milestones, issues: issues.filter(i => !i.pull_request), assignees: assignees.data, labels }
   }
