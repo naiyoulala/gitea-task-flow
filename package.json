@@ -68,17 +68,10 @@
           "arch": [
             "x64"
           ]
-        },
-        {
-          "target": "portable",
-          "arch": ["x64"]
         }
       ],
       "icon": "build/icon.ico",
       "signExecutable": false
-    },
-    "portable": {
-      "artifactName": "Gitea-Task-Flow-${version}-${arch}-Portable.${ext}"
     },
     "nsis": {
       "oneClick": false,
