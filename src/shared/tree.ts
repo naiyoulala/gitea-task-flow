@@ -1,6 +1,13 @@
 import type { Issue, IssueFilter, Milestone, Project, TreeNode } from './types'
 import { milestoneDate } from './milestones'
 
+// Match the project picker: unassigned first, then API project order, then unknown projects.
+export function projectOrder(projects: Project[], issues: Issue[]): (a: number, b: number) => number {
+  const ids = [...new Set([0, ...projects.map(project => project.id), ...issues.map(issue => issue.project_id || 0)])]
+  const order = new Map(ids.map((id, index) => [id, index]))
+  return (a, b) => (order.get(a) ?? ids.length) - (order.get(b) ?? ids.length)
+}
+
 export function filterIssues(issues: Issue[], filter: IssueFilter): Issue[] {
   const q = filter.search.trim().toLocaleLowerCase().replace(/^#/, '')
   return issues.filter(i => !i.pull_request && (filter.state === 'all' || i.state === filter.state)
@@ -28,7 +35,8 @@ export function buildTree(repo: string, issues: Issue[], projects: Project[], mi
     group.children!.push({ key: `${key}:i:${issue.number}`, kind: 'issue', projectId: p, milestoneId: m, issueNumber: issue.number, label: issue.title, count: 1, state: issue.state, assignees: issue.assignees || [], labels: issue.labels || [] })
     root.count++; group.count++
   }
-  const result = [...roots.values()].sort((a, b) => (a.projectId === 0 ? 1 : b.projectId === 0 ? -1 : a.label.localeCompare(b.label, 'zh-CN')))
+  const compareProjects = projectOrder(projects, issues)
+  const result = [...roots.values()].sort((a, b) => compareProjects(a.projectId!, b.projectId!))
   for (const root of result) root.children!.sort((a, b) => {
     const da = a.dueDate || '', db = b.dueDate || ''
     return (da && db ? da.localeCompare(db) : da ? -1 : db ? 1 : 0) || a.label.localeCompare(b.label, 'zh-CN')

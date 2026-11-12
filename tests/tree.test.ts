@@ -21,8 +21,8 @@ describe('三级工作树', () => {
   })
   it('保留未分配和未知项目，隐藏空项目，排除合并请求', () => {
     const tree = buildTree('team/repo', [{ ...issue, project_id: 0, milestone: null }, { ...issue, id: 2, number: 2, project_id: 999 }, { ...issue, id: 3, number: 3, pull_request: {} }], [project], [], all)
-    expect(tree.map(p => p.label)).toEqual(['未知项目 #999', '未分配项目'])
-    expect(tree[1].children![0].label).toBe('未分配里程碑')
+    expect(tree.map(p => p.label)).toEqual(['未分配项目', '未知项目 #999'])
+    expect(tree[0].children![0].label).toBe('未分配里程碑')
     expect(tree.flatMap(p => p.children!.flatMap(m => m.children!))).toHaveLength(2)
   })
   it('按状态、负责人、编号和正文筛选并计算数量', () => {
@@ -78,4 +78,17 @@ describe('三级工作树', () => {
     expect(tree[0].count).toBe(1)
     expect(tree[0].children![0].count).toBe(1)
   })
+})
+
+it('目录遵循项目筛选顺序，工作内容更新和筛选不改变项目相对顺序', () => {
+  const projects = [{ ...project, id: 2, title: 'Z' }, { ...project, id: 1, title: 'A' }]
+  const issues = [
+    { ...issue, project_id: 99, number: 1 },
+    { ...issue, project_id: 1, number: 2 },
+    { ...issue, project_id: 88, number: 3, updated_at: '2030-01-01T00:00:00Z' },
+    { ...issue, project_id: 2, number: 4 },
+    { ...issue, project_id: 0, number: 5 }
+  ]
+  expect(buildTree('team/repo', issues, projects, [], all).map(node => node.projectId)).toEqual([0, 2, 1, 99, 88])
+  expect(buildTree('team/repo', issues, projects, [], { ...all, search: '#4' }).map(node => node.projectId)).toEqual([2])
 })

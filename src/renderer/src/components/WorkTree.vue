@@ -4,6 +4,7 @@ import { ElTree, ElTreeV2, type TreeInstance, type TreeV2Instance } from 'elemen
 import { webZoomFactor } from '../zoom'
 import { Fold, Expand, Folder, Flag, Plus, SetUp, User as UserIcon } from '@element-plus/icons-vue'
 import type { TreeNode } from '../../../shared/types'
+import { projectOrder } from '../../../shared/tree'
 import { milestoneTiming } from '../../../shared/milestones'
 import { useWorkspace } from '../store'
 import { labelStyle } from '../labelColors'
@@ -59,8 +60,8 @@ const projects = computed(() => {
     const id = issue.project_id || 0
     names.set(id, id ? titles.get(id) || `未知项目 #${id}` : '未分配项目')
   }
-  const order = new Map((store.snapshot?.projects || []).map((project, index) => [project.id, index]))
-  return [...names].map(([id, title]) => ({ id, title })).sort((a, b) => a.id === 0 ? -1 : b.id === 0 ? 1 : (order.get(a.id) ?? Infinity) - (order.get(b.id) ?? Infinity))
+  const compareProjects = projectOrder(store.snapshot?.projects || [], store.snapshot?.issues || [])
+  return [...names].map(([id, title]) => ({ id, title })).sort((a, b) => compareProjects(a.id, b.id))
 })
 const projectQuery = ref('')
 const projectIndex = computed(() => projects.value.map(project => ({ project, keys: textSearchKeys(project.title) })))
