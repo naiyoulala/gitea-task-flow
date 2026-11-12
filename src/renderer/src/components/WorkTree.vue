@@ -7,6 +7,7 @@ import type { TreeNode } from '../../../shared/types'
 import { milestoneTiming } from '../../../shared/milestones'
 import { useWorkspace } from '../store'
 import { labelStyle } from '../labelColors'
+import { textSearchKeys, matchesText } from '../textSearch'
 
 const props = defineProps<{ tree: TreeNode[]; projectId?: number; pending: boolean }>()
 const emit = defineEmits<{
@@ -49,8 +50,12 @@ const projects = computed(() => {
     const id = issue.project_id || 0
     names.set(id, id ? titles.get(id) || `未知项目 #${id}` : '未分配项目')
   }
-  return [...names].map(([id, title]) => ({ id, title })).sort((a, b) => a.id === 0 ? -1 : b.id === 0 ? 1 : a.title.localeCompare(b.title, 'zh-CN'))
+  const order = new Map((store.snapshot?.projects || []).map((project, index) => [project.id, index]))
+  return [...names].map(([id, title]) => ({ id, title })).sort((a, b) => a.id === 0 ? -1 : b.id === 0 ? 1 : (order.get(a.id) ?? Infinity) - (order.get(b.id) ?? Infinity))
 })
+const projectQuery = ref('')
+const projectIndex = computed(() => projects.value.map(project => ({ project, keys: textSearchKeys(project.title) })))
+function filterProjectOptions(query: string): void { projectQuery.value = query }
 watch(projects, options => {
   if (props.projectId !== undefined && !options.some(p => p.id === props.projectId)) emit('update:projectId', undefined)
 })
@@ -136,8 +141,8 @@ onBeforeUnmount(() => {
     </div>
     <div class="tree-project-filter">
       <div v-if="Object.keys(store.workspaces).length > 1" class="muted" style="font-size:11px;margin-bottom:4px">当前操作仓库：{{ store.context?.repo }}（点击仓库或工作内容切换）</div>
-      <el-select :model-value="projectId" size="small" filterable clearable placeholder="全部项目" aria-label="筛选项目" @update:model-value="projectChanged">
-        <el-option v-for="project in projects" :key="project.id" :label="project.title" :value="project.id"/>
+      <el-select :model-value="projectId" size="small" filterable clearable :filter-method="filterProjectOptions" @visible-change="projectQuery = ''" placeholder="全部项目" aria-label="筛选项目" @update:model-value="projectChanged">
+        <el-option v-for="{ project, keys } in projectIndex" v-show="matchesText(keys, projectQuery)" :key="project.id" :label="project.title" :value="project.id"/>
       </el-select>
     </div>
     <div class="tree-scroll" ref="treeScroll">

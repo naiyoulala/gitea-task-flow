@@ -7,6 +7,7 @@ import { readAttachment, validateFiles } from '../attachmentFiles'
 import AttachmentButton from './AttachmentButton.vue'
 import { DraftImages } from '../draftImages'
 import { labelStyle } from '../labelColors'
+import { textSearchKeys, matchesText } from '../textSearch'
 import { assigneeSearchKeys, matchesAssignee } from '../assigneeSearch'
 const props = defineProps<{ modelValue: boolean; original?: Issue; projectId?: number; milestoneId?: number }>()
 const emit = defineEmits<{ 'update:modelValue': [boolean]; saved: [Issue]; dirty: [boolean]; busy: [boolean] }>()
@@ -19,10 +20,12 @@ const initial = ref(''), dirty = computed(() => createdPending.value || JSON.str
 const openMilestones = computed(() => (store.snapshot?.milestones || []).filter(m => m.state === 'open'))
 const selectedMilestone = computed(() => store.snapshot?.milestones.find(m => m.id === form.milestone) || (baseline.value?.milestone?.id === form.milestone ? baseline.value.milestone : undefined))
 const projects = computed(() => {
-  const options = [...(store.snapshot?.projects || [])]
-  if (form.project && !options.some(p => p.id === form.project)) options.push({ id: form.project, title: `未知项目 #${form.project}`, description: '', is_closed: false })
+  const all = store.snapshot?.projects || []
+  const options = all.filter(p => !p.is_closed)
+  if (form.project && !all.some(p => p.id === form.project)) options.push({ id: form.project, title: `未知项目 #${form.project}`, description: '', is_closed: false })
   return options
 })
+const selectedProject = computed(() => store.snapshot?.projects.find(p => p.id === form.project))
 const assignees = computed(() => {
   const map = new Map((store.snapshot?.assignees || []).map(u => [u.login, u]))
   for (const user of baseline.value?.assignees || []) map.set(user.login, user)
@@ -37,10 +40,19 @@ const labels = computed(() => {
   for (const label of baseline.value?.labels || []) if (!options.has(label.id)) options.set(label.id, label)
   return [...options.values()]
 })
+const projectQuery = ref(''), milestoneQuery = ref(''), labelQuery = ref('')
+const projectIndex = computed(() => projects.value.map(project => ({ project, keys: textSearchKeys(project.title) })))
+const milestoneIndex = computed(() => openMilestones.value.map(milestone => ({ milestone, keys: textSearchKeys(milestone.title) })))
+const labelIndex = computed(() => labels.value.map(label => ({ label, keys: textSearchKeys(label.name) })))
+const noProjectKeys = textSearchKeys('未分配项目'), noMilestoneKeys = textSearchKeys('未分配里程碑')
+function filterProjects(query: string): void { projectQuery.value = query }
+function filterMilestones(query: string): void { milestoneQuery.value = query }
+function filterLabels(query: string): void { labelQuery.value = query }
 function fill(issue?: Issue): void {
   assigneeQuery.value = ''
+  projectQuery.value = milestoneQuery.value = labelQuery.value = ''
   baseline.value = issue ? plain(issue) : undefined
-  Object.assign(form, { title: issue?.title || '', body: issue?.body || '', project: issue ? issue.project_id || 0 : props.projectId || 0, milestone: issue ? issue.milestone?.id || 0 : openMilestones.value.some(m => m.id === props.milestoneId) ? props.milestoneId : 0, assignees: issue?.assignees?.map(a => a.login) || [], labels: issue?.labels?.map(label => label.id) || [] })
+  Object.assign(form, { title: issue?.title || '', body: issue?.body || '', project: issue ? issue.project_id || 0 : store.snapshot?.projects.some(p => p.id === props.projectId && !p.is_closed) ? props.projectId! : 0, milestone: issue ? issue.milestone?.id || 0 : openMilestones.value.some(m => m.id === props.milestoneId) ? props.milestoneId : 0, assignees: issue?.assignees?.map(a => a.login) || [], labels: issue?.labels?.map(label => label.id) || [] })
   initial.value = JSON.stringify(form)
 }
 watch(() => props.modelValue, value => { if (value) { images.clear(); createdPending.value = false; fill(props.original); conflict.value = false; partialSave.value = false; preservedDraft.value = '' } else { images.clear(); emit('dirty', false) } })
@@ -116,12 +128,12 @@ async function reload(): Promise<void> {
     <el-form label-position="top" :disabled="saving" @submit.prevent="save">
       <el-form-item label="标题" required><el-input v-model="form.title" maxlength="255" show-word-limit placeholder="描述需要完成的工作" /></el-form-item>
       <div class="form-grid">
-        <el-form-item label="项目"><el-select v-model="form.project" filterable><el-option label="未分配项目" :value="0"/><el-option v-for="p in projects" :key="p.id" :label="p.title + (p.is_closed ? '（已关闭）' : '')" :value="p.id"/></el-select></el-form-item>
-        <el-form-item label="里程碑"><el-select v-model="form.milestone" filterable aria-label="里程碑"><template #label="{ label }">{{ selectedMilestone?.state === 'closed' ? `${selectedMilestone.title}（已关闭，保留原关联）` : label }}</template><el-option label="未分配里程碑" :value="0"/><el-option v-for="m in openMilestones" :key="m.id" :label="m.title" :value="m.id"/></el-select></el-form-item>
+        <el-form-item label="项目"><el-select v-model="form.project" filterable :filter-method="filterProjects" @visible-change="projectQuery = ''" aria-label="项目"><template #label="{ label }">{{ selectedProject?.is_closed ? `${selectedProject.title}（已关闭，保留原关联）` : label }}</template><el-option v-show="matchesText(noProjectKeys, projectQuery)" label="未分配项目" :value="0"/><el-option v-for="{ project: p, keys } in projectIndex" v-show="matchesText(keys, projectQuery)" :key="p.id" :label="p.title + (p.is_closed ? '（已关闭）' : '')" :value="p.id"/></el-select></el-form-item>
+        <el-form-item label="里程碑"><el-select v-model="form.milestone" filterable :filter-method="filterMilestones" @visible-change="milestoneQuery = ''" aria-label="里程碑"><template #label="{ label }">{{ selectedMilestone?.state === 'closed' ? `${selectedMilestone.title}（已关闭，保留原关联）` : label }}</template><el-option v-show="matchesText(noMilestoneKeys, milestoneQuery)" label="未分配里程碑" :value="0"/><el-option v-for="{ milestone: m, keys } in milestoneIndex" v-show="matchesText(keys, milestoneQuery)" :key="m.id" :label="m.title" :value="m.id"/></el-select></el-form-item>
         <el-form-item label="负责人"><el-select class="assignee-picker" v-model="form.assignees" multiple filterable :reserve-keyword="false" :filter-method="filterAssignees" placeholder="选择负责人" aria-label="负责人" @change="assigneeQuery = ''" @visible-change="assigneeQuery = ''"><el-option v-for="u in filteredAssignees" :key="u.login" :label="u.full_name ? `${u.full_name} (${u.login})` : u.login" :value="u.login"/></el-select></el-form-item>
-        <el-form-item label="标签管理"><el-select v-model="form.labels" multiple clearable filterable placeholder="选择标签" aria-label="标签管理" no-data-text="当前仓库暂无标签">
+        <el-form-item label="标签管理"><el-select v-model="form.labels" multiple clearable filterable :reserve-keyword="false" :filter-method="filterLabels" @change="labelQuery = ''" @visible-change="labelQuery = ''" placeholder="选择标签" aria-label="标签管理" no-data-text="当前仓库暂无标签">
           <template #tag="{ data, deleteTag, selectDisabled }"><div v-for="item in data" :key="item.value" class="el-select__selected-item"><el-tag class="gitea-label" :style="labelStyle(labels.find(label => label.id === item.value)?.color)" :closable="!selectDisabled && !item.isDisabled" disable-transitions @close="deleteTag($event, item)"><span class="el-select__tags-text">{{ item.currentLabel }}</span></el-tag></div></template>
-          <el-option v-for="label in labels" :key="label.id" :label="label.name + (label.is_archived ? '（已归档）' : '')" :value="label.id" :disabled="label.is_archived && !form.labels.includes(label.id)"><span class="gitea-label label-chip" :style="labelStyle(label.color)">{{ label.name }}{{ label.is_archived ? '（已归档）' : '' }}</span></el-option>
+          <el-option v-for="{ label, keys } in labelIndex" v-show="matchesText(keys, labelQuery)" :key="label.id" :label="label.name + (label.is_archived ? '（已归档）' : '')" :value="label.id" :disabled="label.is_archived && !form.labels.includes(label.id)"><span class="gitea-label label-chip" :style="labelStyle(label.color)">{{ label.name }}{{ label.is_archived ? '（已归档）' : '' }}</span></el-option>
         </el-select></el-form-item>
       </div>
       <el-form-item label="工作说明 · Markdown"><el-input ref="bodyInput" v-model="form.body" class="issue-body-editor" type="textarea" :rows="10" placeholder="目标、实施说明、验收标准…（可粘贴或拖入附件）" @paste="pasteImage" @dragover.prevent @drop="dropFiles"/><div class="attachment-toolbar"><AttachmentButton :disabled="saving || !store.canWrite" @files="addFiles"/><span class="image-draft-hint">{{ pendingImages ? `${pendingImages} 个附件待上传，保存时上传到 Gitea` : '支持选择、拖入或粘贴文件（单个 ≤10 MB），保存时上传' }}</span></div></el-form-item>

@@ -9,7 +9,7 @@ const user = { id: 1, login: 'webtester', full_name: 'Web 调试用户' }
 const pinyinUser = { id: 2, login: 'fixture-person', full_name: '倪加奇' }
 const repo = { id: 1, full_name: 'team/web', name: 'web', owner: user, has_issues: true, archived: false }
 const project = { id: 1, title: 'Web 调试项目', description: '', is_closed: false }
-const milestone = { id: 1, title: '调试里程碑', description: '', due_on: '2026-11-13T00:00:00Z', state: 'open' }
+const milestone = { id: 1, title: '2026-11-20', description: '', due_on: '2026-11-13T00:00:00Z', state: 'open' }
 const pastMilestone = { ...milestone, id: 2, title: '2026-11-06', due_on: '2026-11-06T00:00:00Z', state: 'closed' }
 const milestones = [milestone, pastMilestone]
 const issue = { id: 1, number: 1, title: '浏览器调试工作内容', body: '验证同一套 Vue 页面和 API 服务。', state: 'open', project_id: 1, milestone, assignees: [user], labels: [], user, created_at: '2026-11-11T00:00:00Z', updated_at: '2026-11-11T00:00:00Z', due_date: null, content_version: 1, comments: 0, html_url: 'https://example.test/team/web/issues/1' }
@@ -36,7 +36,12 @@ const mock = createHttpServer(async (req, res) => {
       const chunks = []; for await (const chunk of req) chunks.push(chunk)
       const data = JSON.parse(Buffer.concat(chunks).toString())
       if (data.content_version !== secondIssue.content_version) return send({}, 409)
-      Object.assign(secondIssue, data); secondIssue.content_version++; return send(secondIssue)
+      Object.assign(secondIssue, data, {
+        project_id: data.project ?? secondIssue.project_id,
+        milestone: data.milestone === undefined ? secondIssue.milestone : data.milestone === milestone.id ? milestone : null,
+        assignees: data.assignees === undefined ? secondIssue.assignees : data.assignees.map(login => ({ ...user, login })),
+        labels: data.labels === undefined ? secondIssue.labels : labels.filter(label => data.labels.includes(label.id))
+      }); secondIssue.content_version++; return send(secondIssue)
     }
     if (req.method !== 'GET') return send({}, 405)
     if (path.endsWith('/issues/1')) return send(secondIssue)
@@ -105,7 +110,7 @@ const mock = createHttpServer(async (req, res) => {
   }
   if (path === '/api/v1/user') return send(user)
   if (path === '/api/v1/user/repos') { res.setHeader('X-Total-Count', '2'); return send([repo, { ...repo, id: 2, full_name: 'team/other', name: 'other' }]) }
-  if (path.endsWith('/projects')) { res.setHeader('X-Total-Count', '2'); return send([project, otherProject]) }
+  if (path.endsWith('/projects')) { res.setHeader('X-Total-Count', '3'); return send([project, { ...project, id: 99, title: '已关闭测试项目', is_closed: true }, otherProject]) }
   if (path.endsWith('/milestones')) { res.setHeader('X-Total-Count', String(milestones.length)); return send(milestones) }
   if (path.endsWith('/assignees')) { res.setHeader('X-Total-Count', '2'); return send([user, pinyinUser]) }
   if (/\/labels\/\d+$/.test(path)) return send(labels.find(item => item.id === Number(path.split('/').at(-1))))
@@ -159,6 +164,26 @@ try {
   await firstIssue.click()
   await page.getByRole('heading', { name: '浏览器调试工作内容', exact: true }).waitFor()
   assert.deepEqual(issueQueries, ['open'])
+  await page.locator('.tree-project-filter .el-select').click()
+  await page.getByRole('option', { name: '未分配项目', exact: true }).waitFor()
+  assert.deepEqual(await page.locator('.el-select-dropdown:visible .el-select-dropdown__item').allTextContents(), ['未分配项目', project.title, otherProject.title])
+  await page.keyboard.press('Escape')
+  for (const [selector, query, name] of [
+    ['.milestone-select', '1120', '2026-11-20'],
+    ['.label-select', 'dys', '待验收'],
+    ['.tree-project-filter .el-select', 'webtsxm', 'Web 调试项目']
+  ]) {
+    const picker = page.locator(selector)
+    await picker.click()
+    await picker.locator('input').fill(query)
+    await page.getByRole('option', { name, exact: true }).waitFor()
+    await picker.locator('input').fill('nomatchzzzz')
+    await page.getByRole('option', { name, exact: true }).waitFor({ state: 'hidden' })
+    await picker.locator('input').fill(query.toUpperCase())
+    await page.getByRole('option', { name, exact: true }).click()
+    await picker.hover(); await picker.locator('.el-select__clear').click()
+  }
+  await page.waitForFunction(() => document.querySelectorAll('.tree-node.issue').length === 3)
   const assigneeFilter = page.locator('.header-filters .assignee-select')
   await assigneeFilter.click()
   await assigneeFilter.locator('input').fill('tiaoshi')
@@ -181,7 +206,7 @@ try {
   const milestoneFilter = page.locator('.header-filters .milestone-select')
   const initialQueryCount = issueQueries.length
   await milestoneFilter.click()
-  await milestoneFilter.locator('input').fill('调试')
+  await milestoneFilter.locator('input').fill('1120')
   await page.getByRole('option', { name: milestone.title, exact: true }).click()
   assert.equal(await page.locator('.tree-node.issue').count(), 2)
   assert.equal(await page.locator('.tree-node.project').count(), 2)
@@ -272,9 +297,28 @@ try {
   await page.locator('.tree-node.milestone').click({ button: 'right' })
   await page.getByRole('menuitem', { name: '新建工作内容', exact: true }).click()
   const create = page.getByRole('dialog', { name: '新建工作内容', exact: true })
+  await create.getByRole('combobox', { name: '项目', exact: true }).click()
+  await page.getByRole('option', { name: '未分配项目', exact: true }).waitFor()
+  assert.deepEqual(await page.locator('.el-select-dropdown:visible .el-select-dropdown__item').allTextContents(), ['未分配项目', project.title, otherProject.title])
+  await page.keyboard.press('Escape')
   assert.match(await create.locator('.el-select').nth(0).innerText(), /另一个项目/)
-  assert.match(await create.locator('.el-select').nth(1).innerText(), /调试里程碑/)
+  assert.match(await create.locator('.el-select').nth(1).innerText(), /2026-11-20/)
   assert.equal(await create.getByText('截止日期', { exact: true }).count(), 0)
+  for (const [name, query, option] of [
+    ['项目', 'webtsxm', project.title],
+    ['里程碑', '1120', milestone.title],
+    ['标签管理', 'yyz', '已验证']
+  ]) {
+    const input = create.getByRole('combobox', { name, exact: true })
+    await create.locator('.el-select').filter({ has: page.getByRole('combobox', { name, exact: true }) }).click()
+    await input.fill(query)
+    await page.getByRole('option', { name: option, exact: true }).waitFor()
+    await input.fill('nomatchzzzz')
+    await page.getByRole('option', { name: option, exact: true }).waitFor({ state: 'hidden' })
+    await input.fill(query.toUpperCase())
+    await page.getByRole('option', { name: option, exact: true }).waitFor()
+    await page.keyboard.press('Escape')
+  }
   await checkEditorPinyin(create)
   await create.locator('.el-select').nth(3).click()
   await page.getByRole('option', { name: '已验证', exact: true }).click()

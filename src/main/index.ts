@@ -11,7 +11,7 @@ import icon from '../renderer/public/icon.png?asset'
 
 // Resolve the existing profile before changing Electron's display name.
 const profilePath = process.env.TASKFLOW_USER_DATA || app.getPath('userData')
-app.setName('Gitea 工作管理')
+app.setName('Gitea工作管理')
 app.setPath('userData', profilePath)
 let window: BrowserWindow | null = null
 let dirty = false
@@ -39,7 +39,7 @@ function trusted(event: Electron.IpcMainInvokeEvent | Electron.IpcMainEvent): bo
 }
 function createWindow(): void {
   window = new BrowserWindow({ width: 1460, height: 950, minWidth: 1080, minHeight: 700, show: false,
-    title: 'Gitea 工作管理', backgroundColor: '#f4f7fb', icon,
+    title: 'Gitea工作管理', backgroundColor: '#f4f7fb', icon,
     webPreferences: { preload: join(__dirname, '../preload/index.js'), contextIsolation: true, nodeIntegration: false, sandbox: true }
   })
   window.setMenuBarVisibility(false)

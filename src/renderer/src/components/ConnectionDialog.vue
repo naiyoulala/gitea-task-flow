@@ -87,7 +87,7 @@ async function run(save: boolean): Promise<boolean> {
       </el-select>
       <p>立即生效，自动保存，下次启动时恢复。</p>
     </section>
-    <section v-if="locked" class="about-section" aria-label="关于 Gitea 工作管理">
+    <section v-if="locked" class="about-section" aria-label="关于 Gitea工作管理">
           <h3>关于</h3>
           <div class="about-brand"><img src="/icon.svg" alt=""/><strong>{{ about.name }}</strong></div>
           <dl class="about-metadata"><dt>版本号</dt><dd>{{ about.version }}</dd><dt>作者</dt><dd>{{ about.author }}</dd></dl>

@@ -7,6 +7,7 @@ import type { Issue, IssueFilter, TreeNode } from '../../shared/types'
 import { useWorkspace, plain, unwrap } from './store'
 import { labelStyle } from './labelColors'
 import { assigneeSearchKeys, matchesAssignee } from './assigneeSearch'
+import { textSearchKeys, matchesText } from './textSearch'
 import { milestoneDate } from '../../shared/milestones'
 import ConnectionDialog from './components/ConnectionDialog.vue'
 import IssueEditor from './components/IssueEditor.vue'
@@ -31,6 +32,14 @@ const creationTarget = ref<{ projectId?: number; milestoneId?: number }>({})
 const activeRepository = computed(() => store.context?.repo || store.config?.repository || '')
 const filters = reactive<IssueFilter>({ state: 'open', search: '', assignee: '' })
 const assigneeQuery = ref('')
+const milestoneQuery = ref('')
+const milestoneIndex = computed(() => filterMilestones.value.map(milestone => ({ milestone, keys: textSearchKeys(milestone.title) })))
+const noMilestoneKeys = textSearchKeys('未分配里程碑')
+function filterMilestoneOptions(query: string): void { milestoneQuery.value = query }
+const labelQuery = ref('')
+const labelIndex = computed(() => filterLabels.value.map(label => ({ label, keys: textSearchKeys(label.name) })))
+const noLabelKeys = textSearchKeys('无标签')
+function filterLabelOptions(query: string): void { labelQuery.value = query }
 const assigneeIndex = computed(() => (store.snapshot?.assignees || []).map(user => ({ user, keys: assigneeSearchKeys(user) })))
 const filteredAssignees = computed(() => assigneeIndex.value.filter(item => matchesAssignee(item.keys, assigneeQuery.value)).map(item => item.user))
 function filterAssignees(query: string): void { assigneeQuery.value = query }
@@ -179,16 +188,16 @@ onMounted(async () => {
 <template>
   <div class="app-shell">
     <header class="app-header" :class="{ 'with-workspace': store.user }">
-      <div class="brand"><img class="brand-icon" src="/icon.svg" alt=""/><div><strong>Gitea 工作管理</strong><span>GITEA TASK FLOW</span></div></div>
+      <div class="brand"><img class="brand-icon" src="/icon.svg" alt=""/><div><strong>Gitea工作管理</strong><span>GITEA TASK FLOW</span></div></div>
       <div class="header-separator"></div>
       <div v-if="store.user" class="header-filters" role="search" aria-label="筛选工作内容">
         <el-input v-model="filters.search" :prefix-icon="Search" clearable placeholder="搜索标题、编号、正文" class="search-input" aria-label="搜索工作内容"/>
         <el-select :model-value="store.issueState" :disabled="mutating || booting" class="state-select" aria-label="工作状态" @update:model-value="selectState"><el-option label="未关闭" value="open"/><el-option label="全部状态" value="all"/><el-option label="已关闭" value="closed"/></el-select>
-        <el-select :model-value="filters.labelId" class="label-select" clearable filterable placeholder="全部标签" aria-label="筛选标签" @update:model-value="selectLabel">
+        <el-select :model-value="filters.labelId" class="label-select" clearable filterable :filter-method="filterLabelOptions" @visible-change="labelQuery = ''" placeholder="全部标签" aria-label="筛选标签" @update:model-value="selectLabel">
           <template #label="{ label, value }"><span v-if="value" class="gitea-label label-chip" :style="labelStyle(filterLabels.find(item => item.id === value)?.color)">{{ label }}</span><span v-else>{{ label }}</span></template>
-          <el-option label="无标签" :value="0"/><el-option v-for="label in filterLabels" :key="label.id" :label="label.name" :value="label.id"><span class="gitea-label label-chip" :style="labelStyle(label.color)">{{ label.name }}</span></el-option>
+          <el-option v-show="matchesText(noLabelKeys, labelQuery)" label="无标签" :value="0"/><el-option v-for="{ label, keys } in labelIndex" v-show="matchesText(keys, labelQuery)" :key="label.id" :label="label.name" :value="label.id"><span class="gitea-label label-chip" :style="labelStyle(label.color)">{{ label.name }}</span></el-option>
         </el-select>
-        <el-select :model-value="filters.milestoneId" class="milestone-select" clearable filterable placeholder="全部里程碑" aria-label="筛选里程碑" @update:model-value="selectMilestone"><el-option label="未分配里程碑" :value="0"/><el-option v-for="m in filterMilestones" :key="m.id" :label="m.title + (m.state === 'closed' ? '（已关闭）' : '')" :value="m.id"/></el-select>
+        <el-select :model-value="filters.milestoneId" class="milestone-select" clearable filterable :filter-method="filterMilestoneOptions" @visible-change="milestoneQuery = ''" placeholder="全部里程碑" aria-label="筛选里程碑" @update:model-value="selectMilestone"><el-option v-show="matchesText(noMilestoneKeys, milestoneQuery)" label="未分配里程碑" :value="0"/><el-option v-for="{ milestone: m, keys } in milestoneIndex" v-show="matchesText(keys, milestoneQuery)" :key="m.id" :label="m.title + (m.state === 'closed' ? '（已关闭）' : '')" :value="m.id"/></el-select>
         <el-select :model-value="effectiveFilters.assignee" @update:model-value="filters.assignee = $event || ''" :disabled="onlyMine" class="assignee-select" clearable filterable :filter-method="filterAssignees" @visible-change="assigneeQuery = ''" placeholder="所有负责人" aria-label="负责人"><el-option v-for="u in filteredAssignees" :key="u.login" :label="u.full_name || u.login" :value="u.login"/></el-select>
         <el-checkbox v-model="onlyMine" class="only-mine-filter">指派给我的</el-checkbox>
         <el-button :icon="Refresh" :loading="store.busy" :disabled="mutating || !activeRepository" @click="refresh">刷新</el-button>

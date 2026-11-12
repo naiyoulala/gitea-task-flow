@@ -9,11 +9,11 @@ const env = { ...process.env, TASKFLOW_USER_DATA: userData, TASKFLOW_TEST_HIDE: 
 delete env.ELECTRON_RUN_AS_NODE; delete env.ELECTRON_RENDERER_URL
 let application
 try {
-  application = await electron.launch({ executablePath: resolve(process.argv[2] || 'release/win-unpacked/Gitea 工作管理.exe'), env })
+  application = await electron.launch({ executablePath: resolve(process.argv[2] || 'release/win-unpacked/Gitea工作管理.exe'), env })
   const page = await application.firstWindow()
   await page.getByRole('button', { name: '连接 Gitea 仓库', exact: true }).waitFor()
-  assert.equal(await page.title(), 'Gitea 工作管理')
-  assert.equal(await application.evaluate(({ app }) => app.getName()), 'Gitea 工作管理')
+  assert.equal(await page.title(), 'Gitea工作管理')
+  assert.equal(await application.evaluate(({ app }) => app.getName()), 'Gitea工作管理')
   await application.evaluate(async ({ Menu, clipboard }) => {
     globalThis.savedClipboard = await clipboard.read()
     Menu.prototype.popup = function () { globalThis.copyTestMenu = this }

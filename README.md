@@ -1,4 +1,4 @@
-# Gitea 工作管理
+# Gitea工作管理
 
 Windows 桌面应用，使用 Electron、Vue 3、Element Plus、Pinia 和 **TypeScript 5.9.3**，通过 Gitea API 管理项目、里程碑和工作内容。
 

@@ -42,7 +42,7 @@
   },
   "build": {
     "appId": "local.gitea.taskflow",
-    "productName": "Gitea 工作管理",
+    "productName": "Gitea工作管理",
     "directories": {
       "output": "release"
     },

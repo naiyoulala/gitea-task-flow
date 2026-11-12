@@ -1,3 +1,10 @@
+The current icon.svg is an original flow-node and completion-check design
+created for Gitea Task Flow. icon.png, icon.ico and icon.icns are generated
+from that SVG.
+
+The notice below is retained for the previous Connection glyph from
+@element-plus/icons-vue; it does not describe the current artwork.
+
 The MIT License (MIT)
 
 Copyright (c) 2020-PRESENT Element Plus (https://github.com/element-plus)
