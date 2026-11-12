@@ -2,7 +2,7 @@ import { createServer as createHttpServer } from 'node:http'
 import { createServer as createViteServer } from 'vite'
 import { chromium } from 'playwright'
 import { resolve } from 'node:path'
-import { mkdir, readFile } from 'node:fs/promises'
+import { mkdir, readFile, mkdtemp } from 'node:fs/promises'
 import assert from 'node:assert/strict'
 
 const user = { id: 1, login: 'webtester', full_name: 'Web 调试用户' }
@@ -147,6 +147,8 @@ const mock = createHttpServer(async (req, res) => {
 let vite, browser, page
 try {
   await new Promise(resolve => mock.listen(0, '127.0.0.1', resolve))
+  await mkdir('test-results', { recursive: true })
+  process.env.TASKFLOW_CHANGE_DATA = await mkdtemp(resolve('test-results/web-changes-'))
   vite = await createViteServer({ configFile: resolve('vite.web.config.ts'), server: { port: 0, open: false }, logLevel: 'error' })
   await vite.listen()
   const url = `http://127.0.0.1:${vite.httpServer.address().port}`
@@ -830,11 +832,26 @@ try {
   await page.waitForFunction(count => document.querySelectorAll('.tree-node.issue').length === count, mineCount)
   assert.equal(await page.locator('.assignee-select input').isDisabled(), true)
   assert.equal(await page.evaluate(() => localStorage.getItem('gitea-task-flow.only-mine')), 'true')
+  await chooseTheme('暗色')
+  const assigneeBackground = () => page.locator('.assignee-select .el-select__wrapper').evaluate(element => getComputedStyle(element).backgroundColor)
+  const lockedAssigneeBackground = await assigneeBackground()
+  await page.getByRole('button', { name: '连接设置', exact: true }).click()
+  const lockedSettings = page.getByRole('dialog', { name: '连接 Gitea', exact: true })
+  await lockedSettings.waitFor()
+  assert.equal(lockedAssigneeBackground, await lockedSettings.locator('.locked-connection .el-select__wrapper.is-disabled').evaluate(element => getComputedStyle(element).backgroundColor))
+  await lockedSettings.getByRole('button', { name: '完成', exact: true }).click()
+  await lockedSettings.waitFor({ state: 'hidden' })
+  await page.screenshot({ path: resolve('test-results/assignee-readonly-dark.png'), animations: 'disabled' })
+  await chooseTheme('亮色')
+  assert.notEqual(await assigneeBackground(), lockedAssigneeBackground)
+  await chooseTheme('暗色')
   await page.reload()
   await page.waitForFunction(count => document.querySelectorAll('.tree-node.issue').length === count, mineCount)
   assert.equal(await onlyMine.isChecked(), true)
   await page.locator('.only-mine-filter').click()
   assert.equal(await page.evaluate(() => localStorage.getItem('gitea-task-flow.only-mine')), 'false')
+  assert.equal(await page.locator('.assignee-select input').isDisabled(), false)
+  assert.notEqual(await assigneeBackground(), lockedAssigneeBackground)
   user.full_name = ''
   await page.reload()
   await page.waitForFunction(() => document.querySelectorAll('.tree-node.repository').length === 2)

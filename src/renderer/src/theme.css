@@ -18,6 +18,16 @@
   --tf-scrollbar: #bec7d3;
   --tf-milestone-week: #218653;
   --tf-milestone-overdue: #cc4148;
+  --tf-new-bg: #e4f5ed;
+  --tf-new-hover: #d2eddf;
+  --tf-new-accent: #21815d;
+  --tf-new-text: #176346;
+  --tf-new-badge: #c5e8d6;
+  --tf-changed-bg: #fff2d7;
+  --tf-changed-hover: #f9e6ba;
+  --tf-changed-accent: #b67a19;
+  --tf-changed-text: #86540d;
+  --tf-changed-badge: #f5dfaa;
   color-scheme: light;
 }
 
@@ -41,6 +51,16 @@ html.dark {
   --tf-scrollbar: #4b5b73;
   --tf-milestone-week: #6bd59b;
   --tf-milestone-overdue: #ff9297;
+  --tf-new-bg: #193b34;
+  --tf-new-hover: #214c41;
+  --tf-new-accent: #62cea3;
+  --tf-new-text: #9ce7c5;
+  --tf-new-badge: #295b49;
+  --tf-changed-bg: #403523;
+  --tf-changed-hover: #51432a;
+  --tf-changed-accent: #e6b65d;
+  --tf-changed-text: #f5d391;
+  --tf-changed-badge: #604a28;
   --el-color-primary: #7aa4ff;
   --el-color-primary-light-3: #5e84cd;
   --el-color-primary-light-5: #49669d;
@@ -92,6 +112,7 @@ html.dark .el-button--primary:not(.is-plain):not(.is-text):not(.is-link) {
 
 /* These accents apply only to the dark theme. */
 html.dark .locked-connection .el-input.is-disabled .el-input__wrapper,
-html.dark .locked-connection .el-select__wrapper.is-disabled { background-color: rgba(64, 158, 255, .22); }
+html.dark .locked-connection .el-select__wrapper.is-disabled,
+html.dark .assignee-select .el-select__wrapper.is-disabled { background-color: rgba(64, 158, 255, .22); }
 html.dark .locked-connection .el-select__wrapper.is-disabled .el-tag { background-color: transparent; }
 html.dark .assignee-picker .el-tag { background-color: rgba(64, 158, 255, .22); color: #8e9db4; }

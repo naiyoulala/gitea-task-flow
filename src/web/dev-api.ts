@@ -2,13 +2,15 @@ import type { Plugin } from 'vite'
 import { ApiError } from '../main/api'
 import { createOperations } from '../main/operations'
 import { MemoryConfig } from './memory-config'
+import { FileChangeStorage } from '../main/issueChanges'
+import { resolve } from 'node:path'
 
 export function devApi(): Plugin {
   return {
     name: 'taskflow-web-development-api',
     apply: 'serve',
     configureServer(server) {
-      const backend = createOperations(new MemoryConfig(), async () => {})
+      const backend = createOperations(new MemoryConfig(), async () => {}, new FileChangeStorage(process.env.TASKFLOW_CHANGE_DATA || resolve('.cache/web-issue-changes')))
       server.httpServer?.once('close', () => backend.dispose())
       server.middlewares.use('/__taskflow', async (request, response) => {
         response.setHeader('Content-Type', 'application/json; charset=utf-8')

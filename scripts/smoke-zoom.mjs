@@ -27,9 +27,18 @@ async function openSettings(page) {
   assert.equal(await page.locator('.about-section').count(), 1)
 }
 async function choose(page, value) {
-  await page.getByRole('combobox', { name: '界面缩放', exact: true }).click()
+  await page.locator('.display-settings .el-select').click()
   await page.getByRole('option', { name: value === 100 ? '100%（默认）' : `${value}%`, exact: true }).click()
   await page.waitForFunction(value => localStorage.getItem('gitea-task-flow.zoom') === String(value), value)
+}
+async function checkSettingsFit(page) {
+  await page.getByRole('button', { name: '完成', exact: true }).click({ trial: true })
+  const layout = await page.locator('.el-dialog').evaluate(element => {
+    const rect = element.getBoundingClientRect(), content = element.querySelector('.settings-content')
+    return { left: rect.left, right: rect.right, bottom: rect.bottom, width: innerWidth, height: innerHeight, overflow: content.scrollWidth > content.clientWidth }
+  })
+  assert.ok(layout.left >= 0 && layout.right <= layout.width + 1 && layout.bottom <= layout.height + 1, JSON.stringify(layout))
+  assert.equal(layout.overflow, false, JSON.stringify(layout))
 }
 try {
   browser = await chromium.launch({ channel: 'msedge', headless: true })
@@ -42,6 +51,7 @@ try {
     const sizes = await page.evaluate(() => ({ zoom: Number(document.documentElement.style.zoom), height: document.querySelector('.app-shell').getBoundingClientRect().height, viewport: innerHeight }))
     assert.equal(sizes.zoom, value / 100)
     assert.ok(Math.abs(sizes.height - sizes.viewport) < 2, JSON.stringify(sizes))
+    await checkSettingsFit(page)
   }
   await page.reload()
   await openSettings(page)
@@ -62,6 +72,7 @@ try {
   for (const value of [75, 125, 150]) {
     await choose(window, value)
     assert.equal(await desktop.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].webContents.getZoomFactor()), value / 100)
+    await checkSettingsFit(window)
   }
   assert.equal((await window.evaluate(() => window.taskflow.setZoom(999))).ok, false)
   await desktop.close(); desktop = undefined

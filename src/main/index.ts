@@ -4,6 +4,7 @@ import { pathToFileURL } from 'node:url'
 import { ApiError } from './api'
 import { createOperations } from './operations'
 import { ConfigStore } from './config'
+import { FileChangeStorage } from './issueChanges'
 import { installCopyMenu } from './contextMenu'
 import type { Result } from '../shared/types'
 import { isZoomPercent } from '../shared/zoom'
@@ -16,7 +17,7 @@ app.setPath('userData', profilePath)
 let window: BrowserWindow | null = null
 let dirty = false
 const config = new ConfigStore()
-const backend = createOperations(config, url => shell.openExternal(url))
+const backend = createOperations(config, url => shell.openExternal(url), new FileChangeStorage(join(profilePath, 'issue-changes')))
 const operations = {
   ...backend.methods,
   setZoom: (percent: number): void => {

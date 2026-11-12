@@ -32,7 +32,7 @@ export function buildTree(repo: string, issues: Issue[], projects: Project[], mi
       groups.set(key, group); root.children!.push(group)
     }
     const group = groups.get(key)!
-    group.children!.push({ key: `${key}:i:${issue.number}`, kind: 'issue', projectId: p, milestoneId: m, issueNumber: issue.number, label: issue.title, count: 1, state: issue.state, assignees: issue.assignees || [], labels: issue.labels || [] })
+    group.children!.push({ key: `${key}:i:${issue.number}`, kind: 'issue', projectId: p, milestoneId: m, issueNumber: issue.number, issueId: issue.id, label: issue.title, count: 1, state: issue.state, assignees: issue.assignees || [], labels: issue.labels || [] })
     root.count++; group.count++
   }
   const compareProjects = projectOrder(projects, issues)

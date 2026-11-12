@@ -19,14 +19,16 @@ export interface TimelineEvent {
   assignee?: User | null; assignee_team?: { name: string } | null; removed_assignee?: boolean
   label?: Label | null; old_title?: string; new_title?: string
 }
-export interface IssueDetail { issue: Issue; comments: Comment[]; changes: TimelineEvent[]; timelineWarning?: string }
-export interface Snapshot { projects: Project[]; milestones: Milestone[]; issues: Issue[]; assignees: User[]; labels: Label[]; repository: Repository }
+export interface IssueChange { kind: 'new' | 'changed'; body: boolean; comments: boolean }
+export interface IssueChanges { revision: number; items: Record<string, IssueChange>; warning?: string }
+export interface IssueDetail { issue: Issue; comments: Comment[]; changes: TimelineEvent[]; timelineWarning?: string; changeToken?: string }
+export interface Snapshot { projects: Project[]; milestones: Milestone[]; issues: Issue[]; assignees: User[]; labels: Label[]; repository: Repository; localChanges?: IssueChanges }
 export interface IssueInput { title: string; body: string; project: number; milestone: number; assignees: string[]; labels: number[]; dueDate?: string }
 export interface GroupInput { title: string; description: string; dueDate?: string }
 export type IssueState = 'open' | 'closed' | 'all'
 export interface IssueDateRange { since: string; before: string }
 export interface IssueFilter { state: IssueState; search: string; assignee: string; projectId?: number; labelId?: number; milestoneId?: number }
-export interface TreeNode { key: string; repo?: string; kind: 'repository' | 'project' | 'milestone' | 'issue'; label: string; count: number; projectId: number; milestoneId?: number; dueDate?: string; issueNumber?: number; state?: string; assignees?: User[]; labels?: Label[]; children?: TreeNode[] }
+export interface TreeNode { key: string; repo?: string; kind: 'repository' | 'project' | 'milestone' | 'issue'; label: string; count: number; projectId: number; milestoneId?: number; dueDate?: string; issueNumber?: number; issueId?: number; state?: string; assignees?: User[]; labels?: Label[]; children?: TreeNode[] }
 export interface AttachmentUpload { name: string; mimeType: string; base64: string }
 export type ImageUpload = AttachmentUpload
 export interface Attachment { id: number; uuid: string; name: string; size: number; browser_download_url: string }
@@ -43,6 +45,8 @@ export interface TaskFlowApi {
   selectRepository(repo: string, state?: IssueState, range?: IssueDateRange): Promise<Result<Workspace>>
   refresh(context: Context, state?: IssueState, range?: IssueDateRange, issuesOnly?: boolean): Promise<Result<Snapshot>>
   detail(context: Context, number: number): Promise<Result<IssueDetail>>
+  ackIssueChanges(context: Context, number: number, token: string): Promise<Result<IssueChanges>>
+  resetIssueChanges(context: Context): Promise<Result<Workspace[]>>
   saveIssue(context: Context, input: IssueInput, original?: Issue): Promise<Result<Issue>>
   setIssueState(context: Context, original: Issue, state: 'open' | 'closed'): Promise<Result<Issue>>
   addComment(context: Context, number: number, body: string): Promise<Result<Comment>>

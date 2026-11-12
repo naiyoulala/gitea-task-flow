@@ -3,7 +3,7 @@ import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { ElTree, ElTreeV2, type TreeInstance, type TreeV2Instance } from 'element-plus'
 import { webZoomFactor } from '../zoom'
 import { Fold, Expand, Folder, Flag, Plus, SetUp, User as UserIcon } from '@element-plus/icons-vue'
-import type { TreeNode } from '../../../shared/types'
+import type { IssueChange, TreeNode } from '../../../shared/types'
 import { projectOrder } from '../../../shared/tree'
 import { milestoneTiming } from '../../../shared/milestones'
 import { useWorkspace } from '../store'
@@ -19,6 +19,13 @@ const emit = defineEmits<{
   manage: []
 }>()
 const store = useWorkspace()
+function change(node: TreeNode): IssueChange | undefined {
+  return node.state === 'open' && node.issueId !== undefined ? store.localChanges[node.repo || store.context?.repo || '']?.items[node.issueId] : undefined
+}
+function changeTitle(node: TreeNode): string {
+  const value = change(node)
+  return [value?.kind === 'new' ? '新增工作内容' : '', value?.body ? '正文已修改' : '', value?.comments ? '评论数增加' : ''].filter(Boolean).join('；')
+}
 const today = ref(new Date())
 let dayTimer: ReturnType<typeof setInterval> | undefined
 function updateDay(): void { today.value = new Date() }
@@ -202,12 +209,12 @@ onBeforeUnmount(() => {
       <component :is="virtualized ? ElTreeV2 : ElTree" v-if="tree.length" ref="treeRef" :data="tree" node-key="key" :props="{ value: 'key' }" :height="treeHeight" :item-size="42" :default-expanded-keys="expandedKeys" :current-node-key="currentKey" :expand-on-click-node="false" highlight-current :indent="18"
         @node-click="selectNode" @node-contextmenu="openMenu" @node-expand="expanded.set($event.key, true)" @node-collapse="expanded.set($event.key, false)">
         <template #default="{ data }">
-          <div class="tree-node" :class="[data.kind, data.kind === 'milestone' ? milestoneTiming(data.dueDate, today) : '', { closed: data.state === 'closed' }]" :title="data.label" :data-issue-number="data.issueNumber" :data-repo="data.repo || store.context?.repo">
+          <div class="tree-node" :class="[data.kind, data.kind === 'milestone' ? milestoneTiming(data.dueDate, today) : '', change(data) ? `issue-unread change-${change(data)?.kind}` : '', { closed: data.state === 'closed' }]" :title="data.label" :data-issue-number="data.issueNumber" :data-repo="data.repo || store.context?.repo">
             <el-icon v-if="(data.kind === 'project' || data.kind === 'repository')" class="folder-icon"><Folder/></el-icon>
             <el-icon v-else-if="data.kind === 'milestone'" class="milestone-icon"><Flag/></el-icon>
             <span v-else class="task-dot" :class="{ complete: data.state === 'closed' }"></span>
             <div v-if="data.kind === 'issue'" class="tree-issue-content">
-              <div class="tree-node-text"><small>#{{ data.issueNumber }}</small>{{ data.label }}</div>
+              <div class="tree-issue-heading"><span class="tree-node-text"><small>#{{ data.issueNumber }}</small>{{ data.label }}</span><span v-if="change(data)" class="issue-change-badge" :class="change(data)?.kind" :title="changeTitle(data)" :aria-label="changeTitle(data)">{{ change(data)?.kind === 'new' ? '新增' : '有变更' }}</span></div>
               <div class="tree-issue-meta">
                 <span class="tree-assignees" :title="`负责人：${assignees(data)}`"><el-icon><UserIcon/></el-icon>{{ assignees(data) }}</span>
                 <span v-for="label in data.labels?.slice(0, 2)" :key="label.id" class="tree-label gitea-label" :style="labelStyle(label.color)" :title="label.name">{{ label.name }}</span>
@@ -242,6 +249,17 @@ onBeforeUnmount(() => {
 .tree-node.issue { font-size: 13px; }
 .tree-node-text small, .tree-count { font-size: 11px; }
 .tree-issue-content { flex: 1; min-width: 0; }
+.tree-issue-heading { display: flex; align-items: center; gap: 5px; min-width: 0; height: 18px; }
+.tree-issue-heading .tree-node-text { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.tree-scroll :deep(.el-tree-node__content:has(.change-new)) { --issue-bg: var(--tf-new-bg); --issue-hover: var(--tf-new-hover); --issue-accent: var(--tf-new-accent); --issue-text: var(--tf-new-text); --issue-badge: var(--tf-new-badge); }
+.tree-scroll :deep(.el-tree-node__content:has(.change-changed)) { --issue-bg: var(--tf-changed-bg); --issue-hover: var(--tf-changed-hover); --issue-accent: var(--tf-changed-accent); --issue-text: var(--tf-changed-text); --issue-badge: var(--tf-changed-badge); }
+.tree-scroll :deep(.el-tree-node__content:has(.issue-unread)) { background: var(--issue-bg); box-shadow: inset 3px 0 0 var(--issue-accent); }
+.tree-scroll :deep(.el-tree-node__content:has(.issue-unread):hover),
+.tree-scroll :deep(.el-tree-node.is-current > .el-tree-node__content:has(.issue-unread)) { background: var(--issue-hover); }
+.tree-scroll :deep(.el-tree-node.is-current > .el-tree-node__content:has(.issue-unread)),
+.tree-scroll :deep(.el-tree-node:focus-visible > .el-tree-node__content:has(.issue-unread)) { outline: 1px solid var(--el-color-primary); outline-offset: -1px; }
+.issue-unread .tree-issue-heading { color: var(--tf-text); }
+.issue-change-badge { flex-shrink: 0; padding: 0 5px; border: 1px solid var(--issue-accent); border-radius: 3px; background: var(--issue-badge); color: var(--issue-text); font-size: 10px; line-height: 14px; font-weight: 600; }
 :deep(.el-tree-node__content:has(.tree-node.issue)) { height: 42px; }
 .tree-issue-meta { display: flex; align-items: center; gap: 4px; height: 18px; color: var(--tf-secondary); font-size: 11px; font-weight: normal; }
 .tree-assignees { display: inline-flex; align-items: center; gap: 3px; max-width: 42%; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }

@@ -1,7 +1,7 @@
 import { createServer as createHttpServer } from 'node:http'
 import { createServer as createViteServer } from 'vite'
 import { chromium } from 'playwright'
-import { mkdir, writeFile } from 'node:fs/promises'
+import { mkdir, writeFile, mkdtemp } from 'node:fs/promises'
 import { resolve } from 'node:path'
 import assert from 'node:assert/strict'
 
@@ -123,6 +123,8 @@ async function compare(label, state, range = defaultRange) {
 }
 try {
   await new Promise(resolve => mock.listen(0, '127.0.0.1', resolve))
+  await mkdir('test-results', { recursive: true })
+  process.env.TASKFLOW_CHANGE_DATA = await mkdtemp(resolve('test-results/consistency-changes-'))
   vite = await createViteServer({ configFile: resolve('vite.web.config.ts'), server: { port: 0, open: false }, logLevel: 'error' })
   await vite.listen()
   browser = await chromium.launch({ channel: 'msedge', headless: true })

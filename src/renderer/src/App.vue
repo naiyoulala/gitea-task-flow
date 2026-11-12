@@ -145,7 +145,7 @@ async function selectNode(node: TreeNode): Promise<void> {
   if (mutating.value || !await guardComment()) return
   activateNode(node)
   selectedNode.value = node
-  if (node.kind === 'issue') { try { await store.selectIssue(node.issueNumber!) } catch (error) { report(error) } }
+  if (node.kind === 'issue') { try { await store.selectIssue(node.issueNumber!, true) } catch (error) { report(error) } }
   else store.clearDetail()
 }
 async function openSettings(): Promise<void> { if (await guardComment()) settings.value = true }
@@ -255,6 +255,7 @@ onMounted(async () => {
 
     <main v-else class="workspace">
       <el-alert v-if="store.stale" title="刷新失败，当前显示上次完整数据。请检查网络后重试。" type="warning" :closable="false"/>
+      <el-alert v-if="store.changeWarning" :title="store.changeWarning" type="warning" :closable="false"/>
       <el-alert v-if="store.snapshot?.repository.archived" title="仓库已归档，当前为只读模式。" type="info" :closable="false"/>
       <section ref="panels" class="workspace-panels resizable" :style="panelResize.panelStyle.value" :class="{ 'is-resizing': panelResize.dragging.value }">
         <WorkTree ref="workTree" :tree="tree" v-model:project-id="filters.projectId" :pending="pending" @select="selectNode" @create="treeCreate" @change-state="treeChangeState" @manage="manager = true"/>

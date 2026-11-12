@@ -7,6 +7,7 @@ describe('登录时选择仓库并锁定会话', () => {
     vi.stubGlobal('fetch', vi.fn<typeof fetch>().mockImplementation(async url => {
       const path = String(url)
       let data: unknown = repository
+      if (path.endsWith('/repos/team/other')) data = { ...repository, id: 2, full_name: 'team/other' }
       if (path.endsWith('/user')) data = issue.user
       else if (path.includes('/user/repos')) data = [repository, { ...repository, id: 2, full_name: 'team/other' }]
       else if (path.includes('/projects')) data = [project]

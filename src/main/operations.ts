@@ -1,5 +1,6 @@
 import { ApiError, GiteaClient, normalizeBaseUrl } from './api'
 import { SessionGuard } from './session'
+import { changeScope, IssueChangeTracker, type ChangeStorage } from './issueChanges'
 import type { AttachmentUpload, ConnectionInput, Context, GroupInput, ImageUpload, Issue, IssueInput, IssueDateRange, IssueState, Label, LabelInput, Milestone, Project, PublicConfig, Repository, Snapshot } from '../shared/types'
 
 export interface ConfigBackend {
@@ -10,10 +11,13 @@ export interface ConfigBackend {
   logout(): Promise<void>
 }
 
-export function createOperations(config: ConfigBackend, openExternal: (url: string) => Promise<void>) {
+export function createOperations(config: ConfigBackend, openExternal: (url: string) => Promise<void>, changeStorage?: ChangeStorage) {
+const changeTracker = new IssueChangeTracker(changeStorage)
+let account: { baseUrl: string; userId: number } | undefined
 let client: GiteaClient | undefined
 let snapshotClient: GiteaClient | undefined
 let snapshotGeneration = 0
+let resettingChanges = false
 const metadataCache = new Map<string, { value: Omit<Snapshot, 'issues'>; expires: number }>()
 let repositories: Repository[] = []
 let selected: Repository | undefined
@@ -21,6 +25,12 @@ let lockedRepository = ''
 let allowedRepositories: string[] = []
 const guard = new SessionGuard()
 function service(): GiteaClient { if (!client) throw new ApiError('AUTH', '请先配置连接并登录。'); return client }
+function scope(context: Context): string {
+  guard.check(context)
+  const repository = repositories.find(repo => repo.full_name === context.repo)
+  if (!account || !repository) throw new ApiError('AUTH', '请先配置连接并登录。')
+  return changeScope(account.baseUrl, account.userId, repository.id)
+}
 function positive(value: number): void { if (!Number.isSafeInteger(value) || value <= 0) throw new ApiError('VALIDATION', '记录编号无效。') }
 function kindCheck(kind: string): asserts kind is 'project' | 'milestone' { if (!['project', 'milestone'].includes(kind)) throw new ApiError('VALIDATION', '分类无效。') }
 function writable(context: Context): void { guard.check(context); if (repositories.find(r => r.full_name === context.repo)?.archived) throw new ApiError('ARCHIVED', '仓库已归档，无法修改。', 423) }
@@ -35,10 +45,17 @@ function connection(input?: ConnectionInput): ConnectionInput {
 }
 async function loadSnapshot(context: Context, state: IssueState, range?: IssueDateRange, issuesOnly = false) {
   guard.check(context)
+  if (resettingChanges) throw new ApiError('BUSY', '正在同步清单并清理变更标识，请稍后重试。')
   snapshotClient?.cancel()
   const generation = ++snapshotGeneration, next = new GiteaClient(connection())
   snapshotClient = next
   try {
+    const key = scope(context)
+    const check = () => {
+      guard.check(context)
+      if (generation !== snapshotGeneration) throw new ApiError('CANCELLED', '状态筛选已切换，此次加载已取消。')
+    }
+    const started = await changeTracker.read(key, check)
     const cached = issuesOnly ? metadataCache.get(context.repo) : undefined
     const metadata = cached && cached.expires > Date.now() ? cached.value : undefined
     const result = await scoped(context, () => next.snapshot(context.repo, state, range, metadata))
@@ -47,7 +64,11 @@ async function loadSnapshot(context: Context, state: IssueState, range?: IssueDa
       const { issues: _, ...value } = result
       metadataCache.set(context.repo, { value, expires: Date.now() + 30000 })
     }
-    return result
+    const localChanges = state === 'open'
+      ? await changeTracker.observe(key, result.issues, started.revision, check)
+      : await changeTracker.read(key, check)
+    check()
+    return { ...result, localChanges }
   } finally { if (snapshotClient === next) snapshotClient = undefined }
 }
 const methods = {
@@ -72,11 +93,11 @@ const methods = {
     guard.change(); selected = undefined
     const warning = await config.save(value)
     await config.select(value.repository)
-    client = next; repositories = repos; lockedRepository = value.repository; allowedRepositories = value.selectedRepositories
+    client = next; account = { baseUrl: value.baseUrl, userId: user.id }; repositories = repos; lockedRepository = value.repository; allowedRepositories = value.selectedRepositories
     if (allowedRepositories.length > 1) guard.allow(allowedRepositories)
     return { user, repositories, config: config.public(), warning }
   },
-  logout: async () => { metadataCache.clear(); guard.change(); client?.cancel(); snapshotClient?.cancel(); snapshotClient = undefined; snapshotGeneration++; client = undefined; selected = undefined; repositories = []; lockedRepository = ''; allowedRepositories = []; await config.logout() },
+  logout: async () => { metadataCache.clear(); guard.change(); changeTracker.clearReceipts(); account = undefined; client?.cancel(); snapshotClient?.cancel(); snapshotClient = undefined; snapshotGeneration++; client = undefined; selected = undefined; repositories = []; lockedRepository = ''; allowedRepositories = []; await config.logout() },
   selectRepository: async (repo: string, state: IssueState = 'open', range?: IssueDateRange) => {
     if (!allowedRepositories.includes(repo)) throw new ApiError('REPO_LOCKED', '当前工作区仓库已固定，请先退出登录后再选择其他仓库。')
     const target = repositories.find(r => r.full_name === repo)
@@ -89,7 +110,48 @@ const methods = {
   refresh: async (context: Context, state: IssueState = 'open', range?: IssueDateRange, issuesOnly = false) => {
     const snapshot = await loadSnapshot(context, state, range, issuesOnly === true); selected = snapshot.repository; repositories = repositories.map(r => r.full_name === context.repo ? snapshot.repository : r); return snapshot
   },
-  detail: async (context: Context, number: number) => { positive(number); return scoped(context, c => c.detail(context.repo, number)) },
+  detail: async (context: Context, number: number) => {
+    positive(number)
+    const key = scope(context), version = await changeTracker.capture(key, number, () => guard.check(context))
+    const detail = await scoped(context, c => c.detail(context.repo, number))
+    return { ...detail, changeToken: changeTracker.receipt(key, { ...detail.issue, comments: detail.comments.length }, version) }
+  },
+  ackIssueChanges: async (context: Context, number: number, token: string) => {
+    positive(number)
+    if (typeof token !== 'string' || token.length > 128) throw new ApiError('VALIDATION', '已读凭据无效。')
+    return changeTracker.acknowledge(scope(context), number, token, () => guard.check(context))
+  },
+  resetIssueChanges: (context: Context) => guard.write(context, async () => {
+    const next = new GiteaClient(connection())
+    resettingChanges = true
+    snapshotClient?.cancel()
+    const generation = ++snapshotGeneration
+    snapshotClient = next
+    const check = () => {
+      guard.check(context)
+      if (generation !== snapshotGeneration) throw new ApiError('CANCELLED', '此次清理已取消。')
+    }
+    try {
+      // Fetch every repository completely before clearing any existing notifications.
+      const workspaces = []
+      for (const repo of allowedRepositories) {
+        const target = { generation: context.generation, repo }, key = scope(target)
+        const snapshot = await next.snapshot(repo, 'open')
+        check()
+        workspaces.push({ context: target, snapshot, key })
+      }
+      const changes = await changeTracker.reset(workspaces.map(({ key, snapshot }) => ({ key, issues: snapshot.issues })), check)
+      check()
+      return workspaces.map(({ context, snapshot }, index) => {
+        const { issues: _, ...metadata } = snapshot
+        metadataCache.set(context.repo, { value: metadata, expires: Date.now() + 30000 })
+        return { context, snapshot: { ...snapshot, localChanges: changes[index] } }
+      })
+    } finally {
+      resettingChanges = false
+      if (snapshotClient === next) snapshotClient = undefined
+    }
+  }),
   saveIssue: (context: Context, input: IssueInput, original?: Issue) => {
     writable(context); if (original) positive(original.number)
     return guard.write(context, () => service().saveIssue(context.repo, input, original))
@@ -135,7 +197,7 @@ const methods = {
   }
 }
 
-return { methods, dispose: () => { metadataCache.clear(); client?.cancel(); snapshotClient?.cancel() } }
+return { methods, dispose: () => { metadataCache.clear(); changeTracker.clearReceipts(); snapshotGeneration++; client?.cancel(); snapshotClient?.cancel() } }
 }
 
 
