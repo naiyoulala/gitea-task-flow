@@ -16,8 +16,22 @@ describe('界面状态', () => {
     vi.stubGlobal('window', { taskflow: { detail: () => new Promise(resolve => { finish = resolve }) } })
     const store = useWorkspace(); store.context = { generation: 1, repo: 'team/repo' }
     const pending = store.selectIssue(1); store.clearDetail()
-    finish({ ok: true, data: { issue, comments: [] } }); await pending
-    expect(store.issue).toBeUndefined(); expect(store.detailLoading).toBe(false)
+    finish({ ok: true, data: { issue, comments: [], changes: [{ id: 1, type: 'close' }] } }); await pending
+    expect(store.issue).toBeUndefined(); expect(store.detailLoading).toBe(false); expect(store.changes).toEqual([])
+  })
+  it('同编号跨仓库切换及退出登录清空历史并忽略迟到结果', async () => {
+    let finish!: (value: unknown) => void
+    const event = { id: 1, type: 'close', body: '', user: issue.user, created_at: issue.created_at, updated_at: issue.updated_at }
+    vi.stubGlobal('window', { taskflow: { detail: vi.fn().mockImplementationOnce(() => new Promise(resolve => { finish = resolve })).mockResolvedValue({ ok: true, data: { issue, comments: [], changes: [event] } }) } })
+    const store = useWorkspace()
+    store.context = { generation: 1, repo: 'team/old' }
+    store.workspaces = { 'team/new': { context: { generation: 1, repo: 'team/new' }, snapshot } }
+    const pending = store.selectIssue(1)
+    store.activate('team/new'); await store.selectIssue(1)
+    finish({ ok: true, data: { issue, comments: [], changes: [{ ...event, id: 99 }], timelineWarning: '旧仓库提示' } }); await pending
+    expect(store.changes).toEqual([event]); expect(store.timelineWarning).toBeUndefined()
+    store.clear()
+    expect(store.changes).toEqual([]); expect(store.timelineWarning).toBeUndefined()
   })
   it('刷新失败保留完整快照并标记过期；归档仓库不可写', async () => {
     vi.stubGlobal('window', { taskflow: { refresh: vi.fn().mockResolvedValue({ ok: false, error: { code: 'NETWORK', message: '网络失败' } }) } })

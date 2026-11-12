@@ -1,6 +1,6 @@
 export interface ConnectionInput { baseUrl: string; username: string; password: string; remember: boolean; repository?: string; selectedRepositories?: string[] }
 export interface PublicConfig { baseUrl: string; username: string; remember: boolean; hasPassword: boolean; repository: string; selectedRepositories?: string[] }
-export interface User { id: number; login: string; full_name?: string }
+export interface User { id: number; login: string; full_name?: string; avatar_url?: string }
 export interface Repository { id: number; full_name: string; name: string; owner: User; archived: boolean; has_issues: boolean; permissions?: { admin: boolean; push: boolean; pull: boolean } }
 export interface Project { id: number; title: string; description: string; is_closed: boolean }
 export interface Milestone { id: number; title: string; description: string; state: 'open' | 'closed'; due_on: string | null }
@@ -12,7 +12,14 @@ export interface Issue {
   user: User; created_at: string; updated_at: string; due_date: string | null;
   html_url: string; content_version?: number; pull_request?: unknown; comments: number; is_locked?: boolean
 }
-export interface Comment { id: number; body: string; user: User; created_at: string; updated_at: string }
+export interface Comment { id: number; body: string; user: User; created_at: string; updated_at: string; assets?: Attachment[] }
+export interface TimelineEvent {
+  id: number; type: string; body: string; user: User | null; created_at: string; updated_at: string
+  old_project_id?: number; project_id?: number; old_milestone?: Milestone | null; milestone?: Milestone | null
+  assignee?: User | null; assignee_team?: { name: string } | null; removed_assignee?: boolean
+  label?: Label | null; old_title?: string; new_title?: string
+}
+export interface IssueDetail { issue: Issue; comments: Comment[]; changes: TimelineEvent[]; timelineWarning?: string }
 export interface Snapshot { projects: Project[]; milestones: Milestone[]; issues: Issue[]; assignees: User[]; labels: Label[]; repository: Repository }
 export interface IssueInput { title: string; body: string; project: number; milestone: number; assignees: string[]; labels: number[]; dueDate?: string }
 export interface GroupInput { title: string; description: string; dueDate?: string }
@@ -35,7 +42,7 @@ export interface TaskFlowApi {
   logout(): Promise<Result<void>>
   selectRepository(repo: string, state?: IssueState, range?: IssueDateRange): Promise<Result<Workspace>>
   refresh(context: Context, state?: IssueState, range?: IssueDateRange, issuesOnly?: boolean): Promise<Result<Snapshot>>
-  detail(context: Context, number: number): Promise<Result<{ issue: Issue; comments: Comment[] }>>
+  detail(context: Context, number: number): Promise<Result<IssueDetail>>
   saveIssue(context: Context, input: IssueInput, original?: Issue): Promise<Result<Issue>>
   setIssueState(context: Context, original: Issue, state: 'open' | 'closed'): Promise<Result<Issue>>
   addComment(context: Context, number: number, body: string): Promise<Result<Comment>>

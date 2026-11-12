@@ -2,6 +2,7 @@ import type { Attachment, AttachmentUpload, Comment, ConnectionInput, GroupInput
 import { recentIssueRange } from '../shared/issueRange'
 import { IMAGE_MIME_TYPES, MAX_IMAGE_BYTES, imageMime } from '../shared/images'
 import { MAX_ATTACHMENT_BYTES } from '../shared/attachments'
+import type { IssueDetail, TimelineEvent } from '../shared/types'
 
 export class ApiError extends Error {
   constructor(public code: string, message: string, public status?: number) { super(message) }
@@ -166,10 +167,15 @@ export class GiteaClient {
     ])
     return { repository: repository.data, projects, milestones, issues: issues.filter(i => !i.pull_request), assignees: assignees.data, labels }
   }
-  async detail(repo: string, number: number): Promise<{ issue: Issue; comments: Comment[] }> {
+  async detail(repo: string, number: number): Promise<IssueDetail> {
     const path = `${this.repoPath(repo)}/issues/${number}`
-    const [issue, comments] = await Promise.all([this.request<Issue>(path), this.request<Comment[]>(`${path}/comments`)])
-    return { issue: issue.data, comments: comments.data.sort((a, b) => a.created_at.localeCompare(b.created_at) || a.id - b.id) }
+    const timeline = this.list<TimelineEvent>(`${path}/timeline`).then(changes => ({ changes, timelineWarning: undefined as string | undefined })).catch(error => {
+      if (!(error instanceof ApiError) || error.code === 'CANCELLED') throw error
+      return { changes: [] as TimelineEvent[], timelineWarning: error.status === 404 ? '当前 Gitea 未提供变更记录，仍可查看和发表讨论。' : '变更记录加载失败，请刷新重试；讨论仍可正常查看。' }
+    })
+    const [issue, comments, history] = await Promise.all([this.request<Issue>(path), this.list<Comment>(`${path}/comments`), timeline])
+    const order = (a: { created_at: string; id: number }, b: { created_at: string; id: number }) => Date.parse(a.created_at) - Date.parse(b.created_at) || a.id - b.id
+    return { issue: issue.data, comments: comments.sort(order), changes: history.changes.filter(event => event.type !== 'comment').sort(order), timelineWarning: history.timelineWarning }
   }
   async checkIssue(repo: string, original: Issue): Promise<Issue> {
     const { data: latest } = await this.request<Issue>(`${this.repoPath(repo)}/issues/${original.number}`)
@@ -236,7 +242,13 @@ export class GiteaClient {
   async issueImage(repo: string, number: number, uuid: string): Promise<string> {
     if (typeof uuid !== 'string' || !/^[a-f\d]{8}-[a-f\d]{4}-[a-f\d]{4}-[a-f\d]{4}-[a-f\d]{12}$/i.test(uuid)) throw new ApiError('VALIDATION', '图片标识无效。')
     const attachments = (await this.request<Attachment[]>(`${this.repoPath(repo)}/issues/${number}/assets`)).data
-    if (!attachments.some(attachment => attachment.uuid === uuid)) throw new ApiError('FORBIDDEN', '图片不属于当前工作内容的附件。')
+    if (!attachments.some(attachment => attachment.uuid === uuid)) {
+      // Gitea stores images uploaded in its comment editor on the comment,
+      // separately from the issue's assets. Read only this issue's comments
+      // so a renderer-supplied UUID cannot bypass repository/issue isolation.
+      const comments = await this.list<Comment>(`${this.repoPath(repo)}/issues/${number}/comments`)
+      if (!comments.some(comment => comment.assets?.some(attachment => attachment.uuid === uuid))) throw new ApiError('FORBIDDEN', '图片不属于当前工作内容或其评论的附件。')
+    }
     return (await this.request<string>(`/attachments/${uuid}`, 'GET', undefined, true)).data
   }
   async checkGroup(repo: string, kind: 'project' | 'milestone', original: Project | Milestone): Promise<void> {

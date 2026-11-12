@@ -53,6 +53,7 @@ if (!live) {
       else if (method === 'PATCH') Object.assign(item, data)
       return send(item)
     }
+    if (path.endsWith('/timeline')) return list([])
     const issueMatch = path.match(/\/issues(?:\/(\d+))?(\/comments)?$/)
     if (issueMatch) {
       const [, number, commentPath] = issueMatch
@@ -60,9 +61,9 @@ if (!live) {
       if (!number && method === 'POST') { const item = { ...issues[0], ...data, id: 1000 + issues.length, number: 1000 + issues.length, project_id: data.project, milestone: milestones.find(m => m.id === data.milestone) || null, assignees: data.assignees.map(login => ({ ...user, login })), due_date: data.due_date || null }; issues.push(item); comments.set(item.number, []); return send(item, 201) }
       const item = issues.find(i => i.number === Number(number)); if (!item) return send({}, 404)
       if (commentPath) {
-        const list = comments.get(item.number)
-        if (method === 'POST') { const comment = { id: list.length + 1, user, body: data.body, created_at: new Date().toISOString(), updated_at: new Date().toISOString() }; list.push(comment); item.comments++; return send(comment, 201) }
-        return send(list)
+        const entries = comments.get(item.number)
+        if (method === 'POST') { const comment = { id: entries.length + 1, user, body: data.body, created_at: new Date().toISOString(), updated_at: new Date().toISOString() }; entries.push(comment); item.comments++; return send(comment, 201) }
+        return list(entries)
       }
       if (method === 'PATCH') {
         if (data.content_version !== undefined && data.content_version !== item.content_version) return send({}, 409)

@@ -21,7 +21,15 @@ const otherIssue = { ...issue, id: 2, number: 2, title: '右键操作目标', pr
 const issues = [issue, otherIssue, { ...issue, id: 3, number: 3, title: '未分配工作', project_id: 0, milestone: pastMilestone, assignees: null, labels: [] }]
 const secondIssue = { ...issue, title: '第二仓库同编号工作', html_url: 'https://example.test/team/other/issues/1' }
 const comments = []
+const changes = [
+  { id: 1001, type: 'milestone', milestone },
+  { id: 1002, type: 'assignees', assignee: user },
+  { id: 1003, type: 'assignees', assignee: pinyinUser },
+  { id: 1004, type: 'project', project_id: project.id }
+].map((event, index) => ({ body: '', user, created_at: `2026-11-11T01:0${index}:00Z`, updated_at: '2026-11-11T01:03:00Z', ...event }))
+let failTimeline = false
 const imageFiles = new Map()
+const commentImageFiles = new Map()
 let failNextImage = false
 let writes = 0
 let failNextLabels = false
@@ -50,11 +58,11 @@ const mock = createHttpServer(async (req, res) => {
     if (path.endsWith('/projects')) return send([project])
     if (path.endsWith('/milestones')) return send([milestone])
     if (path.endsWith('/assignees')) return send([user])
-    if (path.endsWith('/labels') || path.endsWith('/comments')) return send([])
+    if (path.endsWith('/labels') || path.endsWith('/comments') || path.endsWith('/timeline')) return send([])
     return send({ ...repo, id: 2, full_name: 'team/other', name: 'other' })
   }
   if (req.method === 'GET' && path.startsWith('/attachments/')) {
-    const file = imageFiles.get(path.split('/').at(-1))
+    const file = imageFiles.get(path.split('/').at(-1)) || commentImageFiles.get(path.split('/').at(-1))
     if (!file) return send({}, 404)
     res.setHeader('Content-Type', file.type); res.end(file.bytes); return
   }
@@ -102,6 +110,7 @@ const mock = createHttpServer(async (req, res) => {
     const target = issues.find(item => path.endsWith(`/issues/${item.number}`))
     if (!target) return send({}, 404)
     if (data.content_version !== undefined && data.content_version !== target.content_version) return send({}, 409)
+    if (target.number === 1 && data.state && data.state !== target.state) changes.push({ id: 1000 + changes.length + 1, type: data.state === 'closed' ? 'close' : 'reopen', body: '', user, created_at: new Date().toISOString(), updated_at: new Date().toISOString() })
     Object.assign(target, data)
     if (data.unset_due_date) target.due_date = null
     if ('project' in data) target.project_id = data.project
@@ -123,7 +132,14 @@ const mock = createHttpServer(async (req, res) => {
     const filtered = issues.filter(item => (state === 'all' || item.state === state) && (!since || Date.parse(item.updated_at) >= Date.parse(since)) && (!before || Date.parse(item.updated_at) <= Date.parse(before)))
     res.setHeader('X-Total-Count', String(filtered.length)); return send(filtered)
   }
-  if (path.endsWith('/comments')) return send(comments)
+  if (path.endsWith('/timeline')) {
+    if (failTimeline) return send({}, 500)
+    const history = path.endsWith('/issues/1/timeline') ? [...changes, ...comments.map(comment => ({ ...comment, type: 'comment' }))] : []
+    const page = Number(new URL(req.url, 'http://localhost').searchParams.get('page') || 1)
+    res.setHeader('X-Total-Count', String(history.length))
+    return send(history.slice((page - 1) * 2, page * 2))
+  }
+  if (path.endsWith('/comments')) { res.setHeader('X-Total-Count', String(comments.length)); return send(comments) }
   const target = issues.find(item => path.endsWith(`/issues/${item.number}`))
   if (target) return send(target)
   return send(repo)
@@ -166,6 +182,24 @@ try {
   const firstIssue = page.locator('.tree-node.issue[data-issue-number="1"]')
   await firstIssue.click()
   await page.getByRole('heading', { name: '浏览器调试工作内容', exact: true }).waitFor()
+  await page.locator('.timeline-entry.change').nth(3).waitFor()
+  assert.equal(await page.locator('.timeline-entry.change').count(), 4)
+  await page.locator('.issue-timeline').getByText(/添加里程碑/).waitFor()
+  await page.locator('.issue-timeline').getByText(/指派负责人「倪加奇」/).waitFor()
+  await page.locator('.issue-timeline').getByText(/将工作内容添加到「Web 调试项目」项目/).waitFor()
+  await page.screenshot({ path: resolve('test-results/timeline-dark.png'), animations: 'disabled' })
+  await chooseTheme('亮色')
+  await page.screenshot({ path: resolve('test-results/timeline-light.png'), animations: 'disabled' })
+  await chooseTheme('暗色')
+  failTimeline = true
+  await firstIssue.click()
+  await page.locator('.timeline-warning').waitFor()
+  assert.equal(await page.locator('.timeline-entry.change').count(), 0)
+  assert.equal(await page.locator('.comment-editor textarea').isEnabled(), true)
+  failTimeline = false
+  await firstIssue.click()
+  await page.locator('.timeline-entry.change').first().waitFor()
+  assert.equal(await page.locator('.timeline-warning').count(), 0)
   assert.deepEqual(issueQueries, ['open'])
   await page.locator('.tree-project-filter .el-select').click()
   await page.getByRole('option', { name: '未分配项目', exact: true }).waitFor()
@@ -487,6 +521,23 @@ try {
   assert.equal(writes, beforeImageFailure + 1)
   assert.equal(imageFiles.size, 1)
   await page.locator('.comment-editor textarea').fill('')
+  // Images uploaded through Gitea's comment editor belong to the comment,
+  // and deliberately do not appear in the issue's /assets response.
+  const commentBytes = await readFile(resolve('src/renderer/public/icon.png'))
+  const commentAssets = [1, 2].map(index => {
+    const uuid = `abcdef12-1234-1234-1234-${String(index).padStart(12, '0')}`
+    const attachment = { id: 9000 + index, uuid, name: `评论图片${index}.png`, size: commentBytes.length, browser_download_url: `http://127.0.0.1:${mock.address().port}/attachments/${uuid}` }
+    commentImageFiles.set(uuid, { bytes: commentBytes, type: 'image/png' })
+    return attachment
+  })
+  comments.push({ id: 9001, user, body: 'Gitea 评论附件验证\n' + commentAssets.map(asset => `![${asset.name}](${asset.browser_download_url})`).join('\n'), assets: commentAssets, created_at: new Date().toISOString(), updated_at: new Date().toISOString() })
+  await firstIssue.click()
+  await page.waitForFunction(() => {
+    const images = [...document.querySelectorAll('.comment[data-event-id="9001"] img')]
+    return images.length === 2 && images.every(img => img.src.startsWith('data:image/png') && img.complete && img.naturalWidth > 0)
+  })
+  await page.locator('.comment[data-event-id="9001"]').scrollIntoViewIfNeeded()
+  await page.screenshot({ path: resolve('test-results/comment-attachment-images.png'), animations: 'disabled' })
   // Repository label definitions are managed from the project configuration dialog.
   await page.getByRole('button', { name: '项目配置', exact: true }).click()
   const manager = page.getByRole('dialog', { name: '项目配置' })
@@ -759,6 +810,7 @@ try {
   const secondRow = page.locator('.tree-node.issue[data-repo="team/other"][data-issue-number="1"]')
   await secondRow.click()
   await page.getByRole('heading', { name: '第二仓库同编号工作', exact: true }).waitFor()
+  assert.equal(await page.locator('.timeline-entry.change').count(), 0)
   await page.getByRole('button', { name: '编辑', exact: true }).click()
   const multiEditor = page.getByRole('dialog', { name: '编辑工作内容 #1', exact: true })
   await multiEditor.locator('input').first().fill('第二仓库修改验证')

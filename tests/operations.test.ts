@@ -107,7 +107,7 @@ describe('登录时选择仓库并锁定会话', () => {
         return new Promise(resolve => { finish = () => resolve(new Response(JSON.stringify([{ ...issue, state: 'closed' }]), { headers: { 'x-total-count': '1' } })) })
       }
       if (String(url).endsWith('/issues/1')) return new Response(JSON.stringify(issue))
-      if (String(url).endsWith('/issues/1/comments')) return new Response('[]')
+      if (/\/issues\/1\/(comments|timeline)\?/.test(String(url))) return new Response('[]')
       return originalFetch(url, options)
     })
     const old = methods.refresh(context, 'closed')

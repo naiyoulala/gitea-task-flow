@@ -130,9 +130,9 @@ describe('Gitea API', () => {
   })
   it('发表评论并按时间排序已有评论', async () => {
     const older = { id: 1, body: '早', created_at: '2026-11-01T00:00:00Z' }, newer = { id: 2, body: '晚', created_at: '2026-11-02T00:00:00Z' }
-    const { client, fetcher } = clientWith([response(issue), response([newer, older]), response(newer, 201)])
+    const { client, fetcher } = clientWith([response([]), response(issue), response([newer, older], 200, { 'x-total-count': '2' }), response(newer, 201)])
     expect((await client.detail('team/repo', 1)).comments.map(c => c.id)).toEqual([1, 2])
-    await client.addComment('team/repo', 1, '进展'); expect(JSON.parse(fetcher.mock.calls[2][1]!.body as string)).toEqual({ body: '进展' })
+    await client.addComment('team/repo', 1, '进展'); expect(JSON.parse(fetcher.mock.calls[3][1]!.body as string)).toEqual({ body: '进展' })
   })
   it('读取所有状态并排除合并请求', async () => {
     const fetcher = vi.fn<typeof fetch>().mockImplementation(async url => {

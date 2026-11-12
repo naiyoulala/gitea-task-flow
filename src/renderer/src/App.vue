@@ -14,6 +14,7 @@ import ConnectionDialog from './components/ConnectionDialog.vue'
 import IssueEditor from './components/IssueEditor.vue'
 import GroupManager from './components/GroupManager.vue'
 import MarkdownBody from './components/MarkdownBody.vue'
+import IssueTimeline from './components/IssueTimeline.vue'
 import ThemeSwitch from './components/ThemeSwitch.vue'
 import WorkTree from './components/WorkTree.vue'
 import { usePanelResize } from './usePanelResize'
@@ -176,7 +177,7 @@ async function changeState(target = store.issue): Promise<void> {
   try {
     const issue = unwrap(await window.taskflow.setIssueState(plain(store.context), original, original.state === 'open' ? 'closed' : 'open'))
     store.acceptIssue(issue, false); ElMessage.success(issue.state === 'closed' ? '工作内容已关闭' : '工作内容已重新打开')
-    try { await store.refresh() } catch (error) { ElMessage.warning(`状态已保存，但刷新失败：${(error as Error).message}`) }
+    try { await store.refresh(); if (store.issue?.number === issue.number) await store.selectIssue(issue.number) } catch (error) { ElMessage.warning(`状态已保存，但刷新失败：${(error as Error).message}`) }
   } catch (error) { report(error) }
   finally { mutating.value = false }
 }
@@ -268,11 +269,10 @@ onMounted(async () => {
               <div class="issue-title-row"><el-tag :type="store.issue.state === 'open' ? 'success' : 'info'" effect="light">{{ store.issue.state === 'open' ? '未关闭' : '已关闭' }}</el-tag><span class="issue-id">工作内容 #{{ store.issue.number }}</span></div>
               <h2>{{ store.issue.title }}</h2>
               <div class="issue-byline"><span>{{ store.issue.user.full_name || store.issue.user.login }} 创建于 {{ date(store.issue.created_at) }}</span><div><el-button size="small" type="success" plain :icon="Edit" :disabled="pending || !store.canWrite" @click="editIssue">编辑</el-button><el-button size="small" :type="store.issue.state === 'open' ? 'danger' : 'success'" plain :icon="store.issue.state === 'open' ? CircleClose : Refresh" :disabled="pending || !store.canWrite" @click="changeState()">{{ store.issue.state === 'open' ? '关闭' : '重新打开' }}</el-button></div></div>
-              <div class="metadata-grid"><div><label>负责人</label><span>{{ store.issue.assignees?.map(u => u.full_name || u.login).join('、') || '未指派' }}</span></div><div><label>所属项目</label><span>{{ projectName }}</span></div><div><label>里程碑</label><span>{{ store.issue.milestone?.title || '未分配里程碑' }}</span></div><div class="label-row"><label>标签</label><span v-if="!store.issue.labels?.length" class="muted">暂无标签</span><el-tag v-for="label in store.issue.labels" :key="label.id" class="gitea-label" :style="labelStyle(label.color)" size="small">{{ label.name }}</el-tag></div></div>
+              <div class="metadata-grid"><div><label>负责人</label><span>{{ store.issue.assignees?.map(u => u.full_name || u.login).join('、') || '未指派' }}</span></div><div><label>所属项目</label><span>{{ projectName }}</span></div><div><label>里程碑</label><span>{{ store.issue.milestone?.title || '未分配里程碑' }}</span></div><div class="label-row"><label>标签</label><div class="metadata-labels"><span v-if="!store.issue.labels?.length" class="muted">暂无标签</span><el-tag v-for="label in store.issue.labels" :key="label.id" class="gitea-label" :style="labelStyle(label.color)" size="small">{{ label.name }}</el-tag></div></div></div>
               <div class="section-label">工作说明</div><MarkdownBody v-if="store.issue.body" :text="store.issue.body" :base-url="store.issue.html_url" :issue-number="store.issue.number"/><p v-else class="empty-description">暂无工作说明，点击编辑补充目标与实施细节。</p>
-              <div class="comments-heading"><strong>讨论与进展 <span>{{ store.comments.length }}</span></strong><span>更新于 {{ date(store.issue.updated_at) }}</span></div>
-              <article v-for="comment in store.comments" :key="comment.id" class="comment"><div class="comment-avatar">{{ comment.user.login.slice(0, 1).toUpperCase() }}</div><div class="comment-content"><div class="comment-meta"><strong>{{ comment.user.full_name || comment.user.login }}</strong><time>{{ date(comment.created_at) }}</time></div><MarkdownBody :text="comment.body" :base-url="store.issue.html_url" :issue-number="store.issue.number"/></div></article>
-              <p v-if="!store.comments.length" class="empty-description">还没有讨论，记录第一条工作进展吧。</p>
+              <div class="comments-heading"><strong>讨论与进展 <span>{{ store.comments.length }} 条讨论 · {{ store.changes.length }} 条变更</span></strong><span>更新于 {{ date(store.issue.updated_at) }}</span></div>
+              <IssueTimeline :issue="store.issue" :comments="store.comments" :changes="store.changes" :projects="store.snapshot?.projects || []" :warning="store.timelineWarning"/>
               <div class="comment-editor"><el-input ref="commentInput" @paste="commentImages.paste" @dragover.prevent @drop="commentImages.drop" v-model="commentDraft" type="textarea" :autosize="{ minRows: 2, maxRows: 6 }" placeholder="记录进展、提出问题或补充说明…（可粘贴或拖入附件）" :disabled="pending || !store.canWrite"/><div><div class="attachment-toolbar"><AttachmentButton :disabled="pending || !store.canWrite" :loading="commentImages.uploading.value" @files="commentImages.upload($event, commentInput?.textarea)"/><span>{{ commentImages.uploading.value ? '正在上传附件…' : '支持 Markdown · 附件单个 ≤10 MB' }}</span></div><el-button size="small" type="primary" plain :icon="ChatDotRound" :loading="mutating" :disabled="pending || !store.canWrite || !commentDraft.trim()" @click="postComment">评论</el-button></div></div>
             </div>
           </template>

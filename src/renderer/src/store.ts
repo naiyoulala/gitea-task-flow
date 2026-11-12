@@ -1,7 +1,7 @@
 import { defineStore } from 'pinia'
 import { computed, ref } from 'vue'
 import { inIssueRange, recentIssueRange } from '../../shared/issueRange'
-import type { Comment, Context, Issue, IssueDateRange, IssueState, Label, PublicConfig, Repository, Result, Snapshot, User } from '../../shared/types'
+import type { Comment, Context, Issue, IssueDateRange, IssueState, Label, PublicConfig, Repository, Result, Snapshot, TimelineEvent, User } from '../../shared/types'
 
 export class UiError extends Error { constructor(public code: string, message: string) { super(message) } }
 export function unwrap<T>(result: Result<T>): T { if (!result.ok) throw new UiError(result.error.code, result.error.message); return result.data }
@@ -9,6 +9,7 @@ export function plain<T>(value: T): T { return JSON.parse(JSON.stringify(value))
 export const useWorkspace = defineStore('workspace', () => {
   const user = ref<User>(), repositories = ref<Repository[]>([]), config = ref<PublicConfig>()
   const context = ref<Context>(), snapshot = ref<Snapshot>(), issue = ref<Issue>(), comments = ref<Comment[]>([])
+  const changes = ref<TimelineEvent[]>([]), timelineWarning = ref<string>()
   const busy = ref(false), detailLoading = ref(false), stale = ref(false), syncedAt = ref('')
   const issueState = ref<IssueState>('open')
   const issueRange = ref<IssueDateRange>(recentIssueRange())
@@ -21,8 +22,8 @@ export const useWorkspace = defineStore('workspace', () => {
   }
   let revision = 0, detailRevision = 0, snapshotRevision = 0, loadedState: IssueState = 'open'
   const canWrite = computed(() => !!snapshot.value && !snapshot.value.repository.archived)
-  function clearDetail(): void { detailRevision++; issue.value = undefined; comments.value = []; detailLoading.value = false }
-  function clear(): void { workspaces.value = {}; revision++; detailRevision++; snapshotRevision++; issueState.value = loadedState = 'open'; issueRange.value = recentIssueRange(); loadedRange = plain(issueRange.value); context.value = undefined; snapshot.value = undefined; issue.value = undefined; comments.value = []; stale.value = false; syncedAt.value = ''; detailLoading.value = false; busy.value = false }
+  function clearDetail(): void { detailRevision++; issue.value = undefined; comments.value = []; changes.value = []; timelineWarning.value = undefined; detailLoading.value = false }
+  function clear(): void { clearDetail(); workspaces.value = {}; revision++; detailRevision++; snapshotRevision++; issueState.value = loadedState = 'open'; issueRange.value = recentIssueRange(); loadedRange = plain(issueRange.value); context.value = undefined; snapshot.value = undefined; issue.value = undefined; comments.value = []; stale.value = false; syncedAt.value = ''; detailLoading.value = false; busy.value = false }
   async function select(repo: string): Promise<void> {
     clear(); workspaces.value = {}; const token = revision; busy.value = true
     try {
@@ -56,15 +57,17 @@ export const useWorkspace = defineStore('workspace', () => {
   }
   async function selectIssue(number: number): Promise<void> {
     if (!context.value) return
+    clearDetail()
     const token = ++detailRevision, repoToken = revision; detailLoading.value = true
     issue.value = undefined; comments.value = []
     try {
       const detail = unwrap(await window.taskflow.detail(plain(context.value), number))
       if (token !== detailRevision || repoToken !== revision) return
-      issue.value = detail.issue; comments.value = detail.comments
+      issue.value = detail.issue; comments.value = detail.comments; changes.value = detail.changes; timelineWarning.value = detail.timelineWarning
     } finally { if (token === detailRevision) detailLoading.value = false }
   }
   function acceptIssue(value: Issue, select = true): void {
+    if (select && issue.value?.number !== value.number) clearDetail()
     if (select || issue.value?.number === value.number) issue.value = value
     if (snapshot.value) {
       const index = snapshot.value.issues.findIndex(i => i.number === value.number)
@@ -81,6 +84,6 @@ export const useWorkspace = defineStore('workspace', () => {
     }
     if (issue.value) issue.value.labels = (issue.value.labels || []).map(label => label.id === value.id ? value : label)
   }
-  return { workspaces, activate, user, repositories, config, context, snapshot, issue, comments, busy, detailLoading, stale, syncedAt, issueState, issueRange, canWrite, clear, clearDetail, select, refresh, selectIssue, acceptIssue, acceptLabel }
+  return { workspaces, activate, user, repositories, config, context, snapshot, issue, comments, changes, timelineWarning, busy, detailLoading, stale, syncedAt, issueState, issueRange, canWrite, clear, clearDetail, select, refresh, selectIssue, acceptIssue, acceptLabel }
 })
 

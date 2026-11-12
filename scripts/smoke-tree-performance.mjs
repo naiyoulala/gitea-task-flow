@@ -32,7 +32,7 @@ try {
       else if (method === 'saveIssue') {
         const target = issues.find(issue => issue.number === args[2].number)
         Object.assign(target, { title: args[1].title, body: args[1].body }); data = target
-      } else if (method === 'detail') data = { issue: issues.find(issue => issue.number === args[1]), comments: [] }
+      } else if (method === 'detail') data = { issue: issues.find(issue => issue.number === args[1]), comments: [], changes: [] }
       await route.fulfill({ json: { ok: true, data } })
     })
     await page.goto(`http://127.0.0.1:${vite.httpServer.address().port}`)

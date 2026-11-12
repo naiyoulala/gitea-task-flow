@@ -37,11 +37,41 @@ it('下载前校验附件归属，仅向当前 Gitea 地址发送认证', async 
   const fetcher = vi.fn<typeof fetch>().mockResolvedValueOnce(json([attachment])).mockResolvedValueOnce(new Response(Buffer.from(base64, 'base64')))
   expect(await new GiteaClient(connection, fetcher).issueImage('team/repo', 1, uuid)).toBe(`data:image/png;base64,${base64}`)
   expect(fetcher.mock.calls[1][0]).toBe(attachment.browser_download_url)
-  const denied = vi.fn<typeof fetch>().mockResolvedValue(json([]))
+  const denied = vi.fn<typeof fetch>().mockImplementation(async () => json([]))
   await expect(new GiteaClient(connection, denied).issueImage('team/repo', 1, uuid)).rejects.toMatchObject({ code: 'FORBIDDEN' })
-  expect(denied).toHaveBeenCalledTimes(1)
+  expect(denied).toHaveBeenCalledTimes(2)
   await expect(new GiteaClient(connection, denied).issueImage('team/repo', 1, '../secret')).rejects.toMatchObject({ code: 'VALIDATION' })
-  expect(denied).toHaveBeenCalledTimes(1)
+  expect(denied).toHaveBeenCalledTimes(2)
+})
+it('Gitea 评论附件不在正文附件列表时，通过当前工作内容的评论归属鉴权读取', async () => {
+  const fetcher = vi.fn<typeof fetch>()
+    .mockResolvedValueOnce(json([]))
+    .mockResolvedValueOnce(new Response(JSON.stringify([{ id: 1, assets: [] }]), { headers: { 'x-total-count': '2' } }))
+    .mockResolvedValueOnce(new Response(JSON.stringify([{ id: 2, assets: [attachment] }]), { headers: { 'x-total-count': '2' } }))
+    .mockResolvedValueOnce(new Response(Buffer.from(base64, 'base64')))
+  expect(await new GiteaClient(connection, fetcher).issueImage('team/repo', 1, uuid)).toBe(`data:image/png;base64,${base64}`)
+  expect(fetcher.mock.calls.map(([url]) => url)).toEqual([
+    'http://gitea.test/api/v1/repos/team/repo/issues/1/assets',
+    'http://gitea.test/api/v1/repos/team/repo/issues/1/comments?limit=100&page=1',
+    'http://gitea.test/api/v1/repos/team/repo/issues/1/comments?limit=100&page=2',
+    attachment.browser_download_url
+  ])
+  expect((fetcher.mock.calls[3][1]?.headers as Record<string, string>).Authorization).toMatch(/^Basic /)
+})
+it('评论正文中的链接不能冒充附件归属，其他工作内容或仓库的图片不得下载', async () => {
+  const fetcher = vi.fn<typeof fetch>().mockImplementation(async value => {
+    const url = String(value)
+    if (url.includes('/issues/1/assets')) return json([])
+    if (url.includes('/issues/1/comments?')) return new Response(JSON.stringify([{ id: 1, body: `![image](${attachment.browser_download_url})`, assets: [] }]), { headers: { 'x-total-count': '1' } })
+    throw new Error('不得访问其他工作内容或附件')
+  })
+  await expect(new GiteaClient(connection, fetcher).issueImage('team/other', 1, uuid)).rejects.toMatchObject({ code: 'FORBIDDEN' })
+  expect(fetcher.mock.calls.every(([url]) => String(url).startsWith('http://gitea.test/api/v1/repos/team/other/issues/1/'))).toBe(true)
+})
+it('评论附件列表加载失败时不绕过归属检查下载图片', async () => {
+  const fetcher = vi.fn<typeof fetch>().mockResolvedValueOnce(json([])).mockResolvedValueOnce(json({}, 403))
+  await expect(new GiteaClient(connection, fetcher).issueImage('team/repo', 1, uuid)).rejects.toMatchObject({ status: 403 })
+  expect(fetcher).toHaveBeenCalledTimes(2)
 })
 it('不接受跨域上传链接或伪装的图片下载内容', async () => {
   const foreign = vi.fn<typeof fetch>().mockResolvedValue(json({ ...attachment, browser_download_url: `https://other.test/attachments/${uuid}` }, 201))
