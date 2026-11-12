@@ -33,6 +33,7 @@ jobs:
         run: |
           version=$(node -p "require('./package.json').version")
           test -s "release/Gitea-Task-Flow-${version}-mac-arm64.dmg"
+          codesign --verify --deep --strict --verbose=2 "release/mac-arm64/Gitea工作管理.app"
       - name: Upload artifacts
         uses: actions/upload-artifact@v4
         with:

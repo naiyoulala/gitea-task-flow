@@ -53,6 +53,8 @@
     ],
     "asar": true,
     "mac": {
+      "identity": "-",
+      "hardenedRuntime": false,
       "target": [
         { "target": "dmg", "arch": ["arm64"] }
       ],
