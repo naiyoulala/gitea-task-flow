@@ -38,7 +38,7 @@ function trusted(event: Electron.IpcMainInvokeEvent | Electron.IpcMainEvent): bo
     && (devUrl ? event.senderFrame?.url.startsWith(`${new URL(devUrl).origin}/`) : event.senderFrame?.url === pathToFileURL(rendererFile).toString()) === true
 }
 function createWindow(): void {
-  window = new BrowserWindow({ width: 1460, height: 950, minWidth: 1080, minHeight: 700, show: false,
+  window = new BrowserWindow({ width: 1460, height: 950, minWidth: 500, minHeight: 300, show: false,
     title: 'Gitea工作管理', backgroundColor: '#f4f7fb', icon,
     webPreferences: { preload: join(__dirname, '../preload/index.js'), contextIsolation: true, nodeIntegration: false, sandbox: true }
   })
