@@ -146,3 +146,22 @@ it('清理成功但持久化失败时保留警告，不显示成已保存', asyn
   expect(store.localChanges[context.repo].items).toEqual({})
   expect(store.changeWarning).toContain('无法保存')
 })
+
+it('本人操作后读取最新标记，持久化警告不会作为提交失败抛出', async () => {
+  const localChanges = { revision: 3, items: {}, warning: '无法保存本地变更记录' }
+  vi.stubGlobal('window', { taskflow: { issueChanges: vi.fn().mockResolvedValueOnce({ ok: true, data: localChanges }).mockResolvedValueOnce({ ok: false, error: { code: 'NETWORK', message: '断线' } }) } })
+  const store = ready()
+  await store.syncIssueChanges(context)
+  expect(store.localChanges[context.repo].items).toEqual({})
+  expect(store.changeWarning).toContain('无法保存')
+  await expect(store.syncIssueChanges(context)).resolves.toBeUndefined()
+  expect(store.changeWarning).toContain('操作已成功')
+})
+
+it('本人操作后的本地记录响应在退出后迟到，不污染新会话', async () => {
+  let finish!: (value: unknown) => void
+  vi.stubGlobal('window', { taskflow: { issueChanges: vi.fn(() => new Promise(resolve => { finish = resolve })) } })
+  const store = ready(), pending = store.syncIssueChanges(context)
+  store.clear(); finish({ ok: true, data: changed }); await pending
+  expect(store.localChanges).toEqual({}); expect(store.changeWarning).toBe('')
+})

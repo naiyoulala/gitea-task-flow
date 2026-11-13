@@ -4,10 +4,12 @@ import { createServer } from 'node:http'
 import { mkdir, readFile, mkdtemp } from 'node:fs/promises'
 import { join, resolve } from 'node:path'
 import assert from 'node:assert/strict'
+import { checkRefreshShortcut } from './refresh-shortcut-check.mjs'
 
 // All writes in this script target only this in-process mock server.
 // Live mode explicitly blocks non-GET requests in the Electron main process.
 const live = process.argv.includes('--live')
+let snapshotRequests = 0
 const output = resolve('test-results')
 await mkdir(output, { recursive: true })
 const userData = await mkdtemp(join(output, live ? 'live-session-' : 'mock-session-'))
@@ -57,8 +59,8 @@ if (!live) {
     const issueMatch = path.match(/\/issues(?:\/(\d+))?(\/comments)?$/)
     if (issueMatch) {
       const [, number, commentPath] = issueMatch
-      if (!number && method === 'GET') return list(issues)
-      if (!number && method === 'POST') { const item = { ...issues[0], ...data, id: 1000 + issues.length, number: 1000 + issues.length, project_id: data.project, milestone: milestones.find(m => m.id === data.milestone) || null, assignees: data.assignees.map(login => ({ ...user, login })), due_date: data.due_date || null }; issues.push(item); comments.set(item.number, []); return send(item, 201) }
+      if (!number && method === 'GET') { snapshotRequests++; return list(issues) }
+      if (!number && method === 'POST') { const item = { ...issues[0], ...data, id: 1000 + issues.length, number: 1000 + issues.length, project_id: data.project, milestone: milestones.find(m => m.id === data.milestone) || null, assignees: data.assignees.map(login => ({ ...user, login })), due_date: data.due_date || null, comments: 0 }; issues.push(item); comments.set(item.number, []); return send(item, 201) }
       const item = issues.find(i => i.number === Number(number)); if (!item) return send({}, 404)
       if (commentPath) {
         const entries = comments.get(item.number)
@@ -118,9 +120,11 @@ try {
   assert.equal(external.ok, false)
   if (!live) {
     assert.equal(summary.visibleIssues, 8)
+    await checkRefreshShortcut(page, () => snapshotRequests)
     await page.getByRole('button', { name: '编辑', exact: true }).click()
     const editDialog = page.getByRole('dialog', { name: /编辑工作内容/ })
     await editDialog.locator('input').first().fill('更新后的示例工作')
+    await editDialog.locator('textarea').first().fill('应用内更新的正文不应触发变更标记')
     await editDialog.getByRole('button', { name: '保存' }).click()
     await page.getByRole('heading', { name: '更新后的示例工作', exact: true }).waitFor()
     console.log('Issue editing verified')
@@ -128,6 +132,10 @@ try {
     await page.locator('.comment-editor textarea').fill('记录自动化验证进展')
     await page.getByRole('button', { name: '评论', exact: true }).click()
     await page.locator('.comment').getByText('记录自动化验证进展').waitFor()
+    await page.getByRole('button', { name: '刷新', exact: true }).click()
+    await page.waitForFunction(() => !document.querySelector('.tree-panel .el-loading-mask') && !document.querySelector('.detail-panel > .el-loading-mask'))
+    const editedNumber = issues.find(item => item.title === '更新后的示例工作').number
+    assert.equal(await page.locator(`.tree-node.issue[data-issue-number="${editedNumber}"] .issue-change-badge`).count(), 0, 'Own edit and comment must not be marked')
     const commentEditor = page.locator('.comment-editor textarea')
     const initialHeight = await commentEditor.evaluate(element => element.clientHeight)
     await commentEditor.fill(Array.from({ length: 8 }, (_, index) => `应当被保护的草稿 ${index + 1}`).join('\n'))
@@ -169,6 +177,9 @@ try {
     await create.locator('input').first().fill('自动化创建工作')
     await create.getByRole('button', { name: '保存', exact: true }).click()
     await page.getByRole('heading', { name: '自动化创建工作', exact: true }).waitFor()
+    await page.waitForFunction(() => !document.querySelector('.tree-panel .el-loading-mask'))
+    const createdNumber = issues.find(item => item.title === '自动化创建工作').number
+    assert.equal(await page.locator(`.tree-node.issue[data-issue-number="${createdNumber}"] .issue-change-badge`).count(), 0, 'Own creation must not be marked')
     await page.getByRole('button', { name: '关闭', exact: true }).click()
     await page.getByRole('button', { name: '重新打开', exact: true }).waitFor()
     await page.getByRole('button', { name: '重新打开', exact: true }).click()

@@ -46,6 +46,7 @@ export interface TaskFlowApi {
   refresh(context: Context, state?: IssueState, range?: IssueDateRange, issuesOnly?: boolean): Promise<Result<Snapshot>>
   detail(context: Context, number: number): Promise<Result<IssueDetail>>
   ackIssueChanges(context: Context, number: number, token: string): Promise<Result<IssueChanges>>
+  issueChanges(context: Context): Promise<Result<IssueChanges>>
   resetIssueChanges(context: Context): Promise<Result<Workspace[]>>
   saveIssue(context: Context, input: IssueInput, original?: Issue): Promise<Result<Issue>>
   setIssueState(context: Context, original: Issue, state: 'open' | 'closed'): Promise<Result<Issue>>

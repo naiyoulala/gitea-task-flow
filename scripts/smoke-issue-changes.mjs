@@ -14,7 +14,7 @@ const makeIssue = number => ({ id: number, number, title: `变更跟踪测试 ${
   created_at: '2026-11-12T00:00:00Z', updated_at: '2026-11-12T00:00:00Z', due_date: null, comments: 0, html_url: `https://example.test/test/changes/issues/${number}` })
 let issues = [makeIssue(1), makeIssue(2), makeIssue(3)]
 let commentRequests = 0, issueRequests = 0, failDetail = false, failList = false
-const mock = createHttpServer((request, response) => {
+const mock = createHttpServer(async (request, response) => {
   response.setHeader('Content-Type', 'application/json')
   const url = new URL(request.url, 'http://localhost'), path = url.pathname
   const send = (data, status = 200) => { response.statusCode = status; response.end(JSON.stringify(data)) }
@@ -23,7 +23,22 @@ const mock = createHttpServer((request, response) => {
     const page = Number(url.searchParams.get('page') || 1), limit = Number(url.searchParams.get('limit') || 100)
     send(items.slice((page - 1) * limit, page * limit))
   }
-  if (request.method !== 'GET') return send({}, 405)
+  if (request.method !== 'GET') {
+    const chunks = []
+    for await (const chunk of request) chunks.push(chunk)
+    const data = JSON.parse(Buffer.concat(chunks).toString() || '{}')
+    const number = Number(path.match(/\/issues\/(\d+)/)?.[1]), item = issues.find(item => item.number === number)
+    if (request.method === 'POST' && path.endsWith('/comments') && item) {
+      item.comments++
+      return send({ id: item.comments, body: data.body, user, created_at: item.updated_at, updated_at: item.updated_at })
+    }
+    if (request.method === 'POST' && path.endsWith('/issues')) {
+      const created = { ...makeIssue(Math.max(...issues.map(item => item.number)) + 1), title: data.title, body: data.body, project_id: data.project || 0, updated_at: '2026-11-12T15:00:00Z' }
+      issues.push(created); return send(created)
+    }
+    if (request.method === 'PATCH' && item) { Object.assign(item, { title: data.title, body: data.body }); return send(item) }
+    return send({}, 405)
+  }
   if (path.endsWith('/user')) return send(user)
   if (path.endsWith('/user/repos')) return list([repo])
   if (path.endsWith('/projects')) return list([project])
@@ -179,8 +194,32 @@ try {
   assert.equal(await page.locator('.issue-change-badge').count(), 0)
   issues[0].body = '清理后的新变化'
   await refresh(); await badge(1).waitFor()
+  await row(1).click(); await badge(1).waitFor({ state: 'detached' })
+  await page.getByRole('button', { name: '编辑', exact: true }).click()
+  let editor = page.getByRole('dialog', { name: '编辑工作内容 #1', exact: true })
+  await editor.locator('textarea').first().fill('应用内保存的新正文')
+  await editor.getByRole('button', { name: '保存', exact: true }).click()
+  await editor.waitFor({ state: 'hidden' }); await idle()
+  await refresh(); assert.equal(await badge(1).count(), 0)
+  await page.locator('.tree-actions').getByRole('button', { name: '新建工作内容', exact: true }).click()
+  editor = page.getByRole('dialog', { name: '新建工作内容', exact: true })
+  await editor.locator('input').first().fill('应用内新建不应提示')
+  await editor.getByRole('button', { name: '保存', exact: true }).click()
+  await editor.waitFor({ state: 'hidden' })
+  await page.getByRole('heading', { name: '应用内新建不应提示', exact: true }).waitFor(); await idle()
+  const created = issues.at(-1)
+  assert.equal(await badge(created.number).count(), 0)
+  await page.locator('.comment-editor textarea').fill('应用内自己的评论')
+  const synced = page.waitForResponse(response => response.url().endsWith('/__taskflow') && response.request().postDataJSON()?.method === 'issueChanges')
+  await page.getByRole('button', { name: '评论', exact: true }).click(); await synced
+  await refresh(); assert.equal(await badge(created.number).count(), 0)
+  await page.goto('about:blank'); await vite.close(); await start(); await idle()
+  await row(created.number).waitFor()
+  assert.equal(await badge(created.number).count(), 0)
+  created.comments++
+  await refresh(); await badge(created.number).waitFor()
   assert.deepEqual(errors, [])
-  console.log('Issue changes smoke passed: baseline, body/comments/new, read/refresh, restart, both trees, light/dark, narrow layout and bulk reset with failure recovery.')
+  console.log('Issue changes smoke passed: baseline, body/comments/new, read/refresh, restart, both trees, light/dark, bulk reset, own create/edit/comment suppression and subsequent external changes.')
 } catch (error) {
   await page?.screenshot({ path: resolve('test-results/issue-changes-failure.png') }).catch(() => {})
   throw error

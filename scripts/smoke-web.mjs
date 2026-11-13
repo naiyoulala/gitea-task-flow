@@ -4,6 +4,7 @@ import { chromium } from 'playwright'
 import { resolve } from 'node:path'
 import { mkdir, readFile, mkdtemp } from 'node:fs/promises'
 import assert from 'node:assert/strict'
+import { checkRefreshShortcut } from './refresh-shortcut-check.mjs'
 
 const user = { id: 1, login: 'webtester', full_name: 'Web 调试用户' }
 const pinyinUser = { id: 2, login: 'fixture-person', full_name: '倪加奇' }
@@ -203,6 +204,7 @@ try {
   await page.locator('.timeline-entry.change').first().waitFor()
   assert.equal(await page.locator('.timeline-warning').count(), 0)
   assert.deepEqual(issueQueries, ['open'])
+  await checkRefreshShortcut(page, () => issueQueries.length)
   await page.locator('.tree-project-filter .el-select').click()
   await page.getByRole('option', { name: '未分配项目', exact: true }).waitFor()
   assert.deepEqual(await page.locator('.el-select-dropdown:visible .el-select-dropdown__item').allTextContents(), ['未分配项目', project.title, otherProject.title])

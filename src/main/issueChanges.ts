@@ -107,6 +107,45 @@ export class IssueChangeTracker {
   read(key: string, check: () => void): Promise<IssueChanges> {
     return this.run(async () => { const loaded = await this.state(key); check(); return this.view(loaded) })
   }
+  // Keep remote writes and their local baseline update in one serialized transaction.
+  // A refresh cannot observe our write before its baseline has been advanced.
+  saveLocalIssue(key: string, save: () => Promise<Issue>, original: Issue | undefined, check: () => void): Promise<Issue> {
+    return this.run(async () => {
+      const loaded = await this.state(key); check()
+      const issue = await save(); check()
+      if (issue.state !== 'open' || issue.pull_request) return issue
+      const next = structuredClone(loaded.state), previous = next.entries[issue.id]
+      next.revision++
+      const baseline = previous || { number: issue.number, ...fingerprint(original || issue), version: randomUUID(), readRevision: 0 }
+      // Only acknowledge the body we actually saved. Concurrent comments and existing
+      // unread reasons must survive metadata-only edits.
+      if (!original || original.body !== issue.body) {
+        baseline.body = digest(issue.body || '')
+        if (baseline.pending) {
+          baseline.pending.body = false
+          if (baseline.pending.kind === 'changed' && !baseline.pending.comments) baseline.pending = undefined
+        }
+      }
+      next.entries[issue.id] = { ...baseline, version: randomUUID(), readRevision: next.revision }
+      await this.commit(key, loaded, next, check)
+      return issue
+    })
+  }
+  addLocalComment<T>(key: string, number: number, post: () => Promise<T>, check: () => void): Promise<T> {
+    return this.run(async () => {
+      const loaded = await this.state(key); check()
+      const result = await post(); check()
+      const next = structuredClone(loaded.state)
+      const entry = Object.values(next.entries).find(entry => entry.number === number)
+      if (entry) {
+        // Advance by our single successful comment, not the server's total: another
+        // person's simultaneous comment must still be detected on the next refresh.
+        next.revision++; entry.comments++; entry.version = randomUUID(); entry.readRevision = next.revision
+        await this.commit(key, loaded, next, check)
+      }
+      return result
+    })
+  }
   observe(key: string, issues: Issue[], startedRevision: number, check: () => void): Promise<IssueChanges> {
     return this.run(async () => {
       const loaded = await this.state(key); check()

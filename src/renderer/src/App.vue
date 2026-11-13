@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onMounted, reactive, ref, watch } from 'vue'
+import { computed, onMounted, onBeforeUnmount, reactive, ref, watch } from 'vue'
 import { ElMessage, ElMessageBox, type InputInstance } from 'element-plus'
 import { Plus, Refresh, Search, Setting, Folder, Flag, Document, ArrowRight, Connection, SwitchButton, Link, CopyDocument, Edit, CircleCheck, CircleClose, ChatDotRound } from '@element-plus/icons-vue'
 import { buildTree, filterIssues, projectOptions } from '../../shared/tree'
@@ -132,8 +132,11 @@ async function postComment(): Promise<boolean> {
   if (!store.context || !store.issue || mutating.value || !commentDraft.value.trim()) return false
   mutating.value = true
   try {
-    const comment = unwrap(await window.taskflow.addComment(plain(store.context), store.issue.number, commentDraft.value))
-    store.comments.push(comment); store.issue.comments++; commentDraft.value = ''; ElMessage.success('评论已发表'); return true
+    const context = plain(store.context)
+    const comment = unwrap(await window.taskflow.addComment(context, store.issue.number, commentDraft.value))
+    store.comments.push(comment); store.issue.comments++; commentDraft.value = ''; ElMessage.success('评论已发表')
+    await store.syncIssueChanges(context)
+    return true
   } catch (error) { report(error); return false }
   finally { mutating.value = false }
 }
@@ -148,10 +151,22 @@ async function afterConnect(): Promise<void> {
   try { if (store.config?.repository) await store.select(store.config.repository) }
   catch (error) { report(error) }
 }
+let refreshing = false
 async function refresh(): Promise<void> {
-  if (!await guardComment()) return
-  try { if (!store.context && activeRepository.value) await store.select(activeRepository.value); else { await store.refresh(); if (store.issue) await store.selectIssue(store.issue.number) } }
-  catch (error) { report(error) }
+  if (refreshing || pending.value || !store.user || !activeRepository.value) return
+  refreshing = true
+  try {
+    if (!await guardComment()) return
+    if (!store.context) await store.select(activeRepository.value)
+    else { await store.refresh(); if (store.issue) await store.selectIssue(store.issue.number) }
+  } catch (error) { report(error) }
+  finally { refreshing = false }
+}
+function refreshShortcut(event: KeyboardEvent): void {
+  if (event.key !== 'F5' || event.ctrlKey || event.altKey || event.metaKey || event.shiftKey) return
+  event.preventDefault()
+  if (event.repeat || settings.value || manager.value || editor.value) return
+  void refresh()
 }
 async function selectNode(node: TreeNode): Promise<void> {
   if (mutating.value || !await guardComment()) return
@@ -214,6 +229,7 @@ async function copyIssueLink(): Promise<void> {
   } catch (error) { report(error) }
 }
 onMounted(async () => {
+  window.addEventListener('keydown', refreshShortcut)
   try {
     store.config = unwrap(await window.taskflow.config())
     if (store.config.hasPassword) {
@@ -223,6 +239,7 @@ onMounted(async () => {
   } catch (error) { report(error); settings.value = true }
   finally { booting.value = false }
 })
+onBeforeUnmount(() => window.removeEventListener('keydown', refreshShortcut))
 </script>
 
 <template>
@@ -259,7 +276,7 @@ onMounted(async () => {
       <span v-else class="workspace-label">团队工作空间</span>
       <div class="header-right">
         <el-tooltip v-if="store.user" :content="`已连接 Gitea · ${displayName}`"><span class="user-chip connected-user" :aria-label="`已连接 Gitea · ${displayName}`"><i class="sync-dot"></i><span>{{ displayName }}</span></span></el-tooltip>
-        <el-tooltip v-if="store.user" content="刷新"><el-button :icon="Refresh" :loading="store.busy" :disabled="mutating || !activeRepository" circle aria-label="刷新" @click="refresh"/></el-tooltip>
+        <el-tooltip v-if="store.user" content="刷新（F5）"><el-button :icon="Refresh" :loading="store.busy" :disabled="mutating || !activeRepository" circle aria-label="刷新" aria-keyshortcuts="F5" @click="refresh"/></el-tooltip>
         <ThemeSwitch/>
         <el-tooltip content="连接设置"><el-button :icon="Setting" circle :disabled="pending" aria-label="连接设置" @click="openSettings"/></el-tooltip>
         <el-tooltip v-if="store.user" content="退出登录"><el-button :icon="SwitchButton" circle :disabled="pending" aria-label="退出登录" @click="logout"/></el-tooltip>

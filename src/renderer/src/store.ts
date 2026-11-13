@@ -21,6 +21,15 @@ export const useWorkspace = defineStore('workspace', () => {
   function mergeChanges(repo: string, value?: IssueChanges): void {
     if (value && value.revision >= (localChanges.value[repo]?.revision ?? -1)) localChanges.value[repo] = value
   }
+  async function syncIssueChanges(requestedContext: Context): Promise<void> {
+    const token = revision
+    try {
+      const result = unwrap(await window.taskflow.issueChanges(plain(requestedContext)))
+      if (token === revision) { mergeChanges(requestedContext.repo, result); changeError.value = '' }
+    } catch (error) {
+      if (token === revision) changeError.value = `操作已成功，但无法读取本地变更记录：${(error as Error).message}`
+    }
+  }
   function activate(repo: string): void {
     const workspace = workspaces.value[repo]
     if (!workspace || context.value?.repo === repo) return
@@ -123,6 +132,6 @@ export const useWorkspace = defineStore('workspace', () => {
     }
     if (issue.value) issue.value.labels = (issue.value.labels || []).map(label => label.id === value.id ? value : label)
   }
-  return { workspaces, localChanges, changeWarning, activate, user, repositories, config, context, snapshot, issue, comments, changes, timelineWarning, busy, detailLoading, stale, syncedAt, issueState, issueRange, canWrite, clear, clearDetail, select, refresh, resetIssueChanges, selectIssue, acceptIssue, acceptLabel }
+  return { workspaces, localChanges, changeWarning, syncIssueChanges, activate, user, repositories, config, context, snapshot, issue, comments, changes, timelineWarning, busy, detailLoading, stale, syncedAt, issueState, issueRange, canWrite, clear, clearDetail, select, refresh, resetIssueChanges, selectIssue, acceptIssue, acceptLabel }
 })
 

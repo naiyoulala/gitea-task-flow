@@ -29,6 +29,7 @@ try {
         await page.evaluate(() => { window.snapshotStart = performance.now() })
         data = { context: { generation: 1, repo: repository.full_name }, snapshot }
       } else if (method === 'refresh') data = snapshot
+      else if (method === 'issueChanges') data = { revision: 0, items: {} }
       else if (method === 'saveIssue') {
         const target = issues.find(issue => issue.number === args[2].number)
         Object.assign(target, { title: args[1].title, body: args[1].body }); data = target

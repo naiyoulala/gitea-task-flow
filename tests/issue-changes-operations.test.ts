@@ -2,7 +2,7 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { createOperations } from '../src/main/operations'
 import { MemoryChangeStorage } from '../src/main/issueChanges'
 import { MemoryConfig } from '../src/web/memory-config'
-import { connection, issue, repository } from './fixtures'
+import { connection, input, issue, repository } from './fixtures'
 
 let current = structuredClone(issue), failPage = false, failOther = false
 let pages = [structuredClone(issue)]
@@ -32,6 +32,36 @@ const login = async (storage = new MemoryChangeStorage()) => {
   await backend.methods.connect({ ...connection, selectedRepositories: ['team/repo', 'team/other'] })
   return { ...backend, storage, workspace: await backend.methods.selectRepository('team/repo') }
 }
+
+it('应用内新建、编辑、评论成功后同步持久化基线，刷新和重新登录不标记本人操作', async () => {
+  const { methods, workspace, storage } = await login()
+  const originalFetch = vi.mocked(fetch).getMockImplementation()!
+  vi.mocked(fetch).mockImplementation(async (url, init) => {
+    if (init?.method === 'POST' && String(url).includes('/comments')) {
+      current.comments++; pages = [current]
+      return new Response(JSON.stringify({ id: current.comments, body: '本人评论', user: issue.user, created_at: issue.updated_at, updated_at: issue.updated_at }))
+    }
+    if (init?.method === 'POST' || init?.method === 'PATCH') {
+      const payload = JSON.parse(String(init.body))
+      current = { ...current, body: payload.body, title: payload.title }; pages = [current]
+      return new Response(JSON.stringify(current))
+    }
+    return originalFetch(url, init)
+  })
+  const edited = await methods.saveIssue(workspace.context, input, current)
+  expect((await methods.issueChanges(workspace.context)).items).toEqual({})
+  await methods.addComment(workspace.context, 1, '本人评论')
+  expect((await methods.refresh(workspace.context)).localChanges?.items).toEqual({})
+  current = { ...edited, id: 200, number: 1, comments: 0 }
+  await methods.saveIssue(workspace.context, input)
+  expect((await methods.refresh(workspace.context)).localChanges?.items).toEqual({})
+  await methods.logout()
+  const reopened = await login(storage)
+  expect(reopened.workspace.snapshot.localChanges?.items).toEqual({})
+  current.comments++; pages = [current]
+  expect((await reopened.methods.refresh(reopened.workspace.context)).localChanges?.items[current.id].comments).toBe(true)
+  await expect(methods.issueChanges(workspace.context)).rejects.toHaveProperty('code', 'CANCELLED')
+})
 
 it('统一入口跟踪 open，all/closed 只展示标记，详情本身不确认', async () => {
   const { methods, workspace } = await login()

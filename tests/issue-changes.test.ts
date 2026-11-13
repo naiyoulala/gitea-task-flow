@@ -133,6 +133,91 @@ describe('已读确认与刷新并发', () => {
   })
 })
 
+describe('应用内写入同步基线', () => {
+  it('本地新建和连续保存正文不标记，重启后仍生效，其他人的修改仍提示', async () => {
+    const storage = new FileChangeStorage(await directory()), tracker = new IssueChangeTracker(storage)
+    await observe(tracker, [])
+    const created = item(), edited = item({ body: '应用内修改' })
+    await tracker.saveLocalIssue(key, async () => created, undefined, check)
+    expect((await observe(tracker, [created])).items).toEqual({})
+    await tracker.saveLocalIssue(key, async () => edited, created, check)
+    const restarted = new IssueChangeTracker(storage)
+    expect((await observe(restarted, [edited])).items).toEqual({})
+    expect((await observe(restarted, [{ ...edited, body: '其他人修改' }])).items[issue.id].body).toBe(true)
+  })
+  it('本人评论只增加一条基线，保留并发评论及正文变化', async () => {
+    const tracker = new IssueChangeTracker()
+    await observe(tracker, [item()])
+    await tracker.addLocalComment(key, issue.number, async () => ({ id: 10 }), check)
+    expect((await observe(tracker, [item({ comments: 2 })])).items).toEqual({})
+    await tracker.addLocalComment(key, issue.number, async () => ({ id: 11 }), check)
+    const value = await observe(tracker, [item({ body: '同时被别人修改', comments: 4 })])
+    expect(value.items[issue.id]).toEqual({ kind: 'changed', body: true, comments: true })
+  })
+  it('保存正文不能吞掉并发评论，改标题不能清除既有未读正文', async () => {
+    const tracker = new IssueChangeTracker()
+    await observe(tracker, [item()])
+    const edited = item({ body: '自己编辑', comments: 3 })
+    await tracker.saveLocalIssue(key, async () => edited, item(), check)
+    expect((await observe(tracker, [edited])).items[issue.id]).toEqual({ kind: 'changed', body: false, comments: true })
+    const external = { ...edited, body: '他人修改' }
+    await observe(tracker, [external])
+    await tracker.saveLocalIssue(key, async () => ({ ...external, title: '自己改标题' }), external, check)
+    expect((await tracker.read(key, check)).items[issue.id]).toEqual({ kind: 'changed', body: true, comments: true })
+  })
+  it('自己评论不会清除此前其他人产生的新增或变更标记', async () => {
+    const tracker = new IssueChangeTracker()
+    await observe(tracker, [])
+    await observe(tracker, [item()])
+    await tracker.addLocalComment(key, issue.number, async () => true, check)
+    expect((await observe(tracker, [item({ comments: 2 })])).items[issue.id].kind).toBe('new')
+  })
+  it('旧列表在本地新建后返回，不移除基线或重新标为新增', async () => {
+    const tracker = new IssueChangeTracker()
+    const started = (await observe(tracker, [])).revision
+    await tracker.saveLocalIssue(key, async () => item(), undefined, check)
+    await tracker.observe(key, [], started, check)
+    expect((await observe(tracker, [item()])).items).toEqual({})
+  })
+  it('评论进行中返回的刷新排队，不能提前把自己的评论标成变化', async () => {
+    const tracker = new IssueChangeTracker()
+    const started = (await observe(tracker, [item()])).revision
+    let finish!: () => void
+    const posted = tracker.addLocalComment(key, issue.number, () => new Promise<void>(resolve => { finish = resolve }), check)
+    // Wait until the transaction enters its remote write.
+    await new Promise(resolve => setTimeout(resolve, 0))
+    const refreshed = tracker.observe(key, [item({ comments: 2 })], started, check)
+    finish(); await posted
+    expect((await refreshed).items).toEqual({})
+    expect((await observe(tracker, [item({ comments: 2 })])).items).toEqual({})
+  })
+  it('远端保存和评论失败不改基线，失败后仍可继续处理', async () => {
+    const tracker = new IssueChangeTracker()
+    const before = await observe(tracker, [item()])
+    const fail = async (): Promise<never> => { throw new Error('network') }
+    await expect(tracker.saveLocalIssue(key, fail, item(), check)).rejects.toThrow('network')
+    await expect(tracker.addLocalComment(key, issue.number, fail, check)).rejects.toThrow('network')
+    expect(await tracker.read(key, check)).toEqual(before)
+    expect((await observe(tracker, [item({ comments: 2 })])).items[issue.id].comments).toBe(true)
+  })
+  it('写入失败不伪装成远端保存失败，保留警告并继续本次会话跟踪', async () => {
+    const tracker = new IssueChangeTracker({ load: async () => ({}), save: async () => { throw new Error('disk full') } })
+    await observe(tracker, [])
+    expect(await tracker.saveLocalIssue(key, async () => item(), undefined, check)).toEqual(item())
+    expect((await tracker.read(key, check)).warning).toContain('无法保存')
+    expect((await observe(tracker, [item()])).items).toEqual({})
+  })
+  it('本地写入后旧已读凭据失效，不回退评论基线；仓库之间隔离', async () => {
+    const tracker = new IssueChangeTracker(), other = changeScope('https://gitea.test', 1, 2)
+    await observe(tracker, [item()]); await observe(tracker, [item()], other)
+    const token = tracker.receipt(key, item(), await tracker.capture(key, issue.number, check))
+    await tracker.addLocalComment(key, issue.number, async () => true, check)
+    await tracker.acknowledge(key, issue.number, token, check)
+    expect((await observe(tracker, [item({ comments: 2 })])).items).toEqual({})
+    expect((await observe(tracker, [item({ comments: 2 })], other)).items[issue.id].comments).toBe(true)
+  })
+})
+
 describe('本地持久化与恢复', () => {
   it('清理为空清单后重现视为新增，重复清理不产生标记', async () => {
     const storage = new MemoryChangeStorage(), tracker = new IssueChangeTracker(storage)

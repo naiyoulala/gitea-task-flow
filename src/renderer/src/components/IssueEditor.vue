@@ -93,11 +93,13 @@ async function save(): Promise<boolean> {
     if (!baseline.value && pendingImages.value) {
       // An attachment needs an existing issue. Keep its identity on any later failure.
       baseline.value = unwrap(await window.taskflow.saveIssue(context, { ...plain(form), body: images.withoutPending(form.body) }))
+      await store.syncIssueChanges(context)
       createdPending.value = true
       store.acceptIssue(plain(baseline.value), false)
     }
     if (pendingImages.value && baseline.value) await images.upload(() => form.body, body => { form.body = body }, async image => unwrap(await window.taskflow.uploadIssueAttachment(context, baseline.value!.number, image)))
     const result = unwrap(await window.taskflow.saveIssue(context, plain(form), baseline.value ? plain(baseline.value) : undefined))
+    await store.syncIssueChanges(context)
     initial.value = JSON.stringify(form); emit('dirty', false); emit('update:modelValue', false); emit('saved', result); ElMessage.success('工作内容已保存'); return true
   } catch (error) { partialSave.value = error instanceof UiError && error.code === 'PARTIAL_SAVE'; conflict.value = partialSave.value || error instanceof UiError && error.code === 'CONFLICT'; ElMessage.error((error as Error).message); return false }
   finally { saving.value = false; emit('busy', false) }

@@ -121,6 +121,7 @@ const methods = {
     if (typeof token !== 'string' || token.length > 128) throw new ApiError('VALIDATION', '已读凭据无效。')
     return changeTracker.acknowledge(scope(context), number, token, () => guard.check(context))
   },
+  issueChanges: async (context: Context) => changeTracker.read(scope(context), () => guard.check(context)),
   resetIssueChanges: (context: Context) => guard.write(context, async () => {
     const next = new GiteaClient(connection())
     resettingChanges = true
@@ -154,7 +155,7 @@ const methods = {
   }),
   saveIssue: (context: Context, input: IssueInput, original?: Issue) => {
     writable(context); if (original) positive(original.number)
-    return guard.write(context, () => service().saveIssue(context.repo, input, original))
+    return guard.write(context, () => changeTracker.saveLocalIssue(scope(context), () => service().saveIssue(context.repo, input, original), original, () => guard.check(context)))
   },
   setIssueState: (context: Context, original: Issue, state: 'open' | 'closed') => {
     writable(context); positive(original.number)
@@ -162,7 +163,7 @@ const methods = {
   },
   addComment: (context: Context, number: number, body: string) => {
     writable(context); positive(number)
-    return guard.write(context, () => service().addComment(context.repo, number, body))
+    return guard.write(context, () => changeTracker.addLocalComment(scope(context), number, () => service().addComment(context.repo, number, body), () => guard.check(context)))
   },
   uploadIssueImage: (context: Context, number: number, image: ImageUpload) => {
     writable(context); positive(number)
