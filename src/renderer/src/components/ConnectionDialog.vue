@@ -82,7 +82,7 @@ async function run(save: boolean): Promise<boolean> {
 }
 </script>
 <template>
-  <el-dialog :model-value="modelValue" title="连接 Gitea" :width="locked ? '920px' : '510px'" :top="locked ? '5vh' : '15vh'" :before-close="close" :close-on-click-modal="false" :close-on-press-escape="!loading && !clearingChanges" :show-close="!loading && !clearingChanges" @update:model-value="emit('update:modelValue', $event)">
+  <el-dialog :model-value="modelValue" title="连接 Gitea" :width="locked ? '920px' : '510px'" align-center :before-close="close" :close-on-click-modal="false" :close-on-press-escape="!loading && !clearingChanges" :show-close="!loading && !clearingChanges" @update:model-value="emit('update:modelValue', $event)">
     <template #header="{ titleId, titleClass }">
       <div v-if="locked" class="settings-columns settings-heading"><span :id="titleId" :class="titleClass">连接 Gitea</span><span :class="titleClass">设置</span></div>
       <span v-else :id="titleId" :class="titleClass">连接 Gitea</span>

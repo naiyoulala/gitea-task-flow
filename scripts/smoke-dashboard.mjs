@@ -67,6 +67,27 @@ try {
   assert.ok((await toggle.boundingBox()).x < (await page.getByRole('button', { name: '刷新', exact: true }).boundingBox()).x)
   assert.equal(await page.locator('.dashboard-change').count(), 4)
   assert.ok(await page.locator('.dashboard-labels').getByText(labels[2].name, { exact: true }).count() > 0)
+  // Settings stay centered in either view, including narrow windows and display zoom.
+  for (const dashboard of [true, false]) {
+    if (!dashboard) await toggle.click()
+    await page.getByRole('button', { name: '连接设置', exact: true }).click()
+    for (const width of [1651, 675]) for (const zoom of [50, 100, 150]) {
+      await page.setViewportSize({ width, height: 871 })
+      await page.evaluate(zoom => window.taskflow.setZoom(zoom), zoom)
+      await page.waitForFunction(() => {
+        const rect = document.querySelector('.el-dialog').getBoundingClientRect()
+        return Math.abs(rect.x + rect.width / 2 - innerWidth / 2) < 2 && Math.abs(rect.y + rect.height / 2 - innerHeight / 2) < 2
+      })
+      const bounds = await page.locator('.el-dialog').boundingBox()
+      assert.ok(bounds.x >= 0 && bounds.y >= 0 && bounds.x + bounds.width <= width + 1 && bounds.y + bounds.height <= 872)
+      if (dashboard && width === 1651 && zoom === 100) await page.screenshot({ path: resolve('test-results/settings-centered.png'), animations: 'disabled' })
+    }
+    await page.getByRole('button', { name: '完成', exact: true }).click()
+    await page.locator('.el-dialog').waitFor({ state: 'hidden' })
+    await page.evaluate(() => window.taskflow.setZoom(100))
+    await page.setViewportSize({ width: 1440, height: 960 })
+  }
+  await toggle.click()
   // Both themes retain full-content JPEG export despite the bounded dashboard viewport.
   for (const dark of [false, true]) {
     await page.evaluate(dark => document.documentElement.classList.toggle('dark', dark), dark)
