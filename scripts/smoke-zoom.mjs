@@ -46,7 +46,7 @@ try {
   await page.goto(`http://127.0.0.1:${server.httpServer.address().port}`)
   await openSettings(page)
   assert.match(await page.locator('.display-settings').innerText(), /100%/)
-  for (const value of [75, 125, 150]) {
+  for (const value of [50, 75, 125, 150]) {
     await choose(page, value)
     const sizes = await page.evaluate(() => ({ zoom: Number(document.documentElement.style.zoom), height: document.querySelector('.app-shell').getBoundingClientRect().height, viewport: innerHeight }))
     assert.equal(sizes.zoom, value / 100)
@@ -56,6 +56,13 @@ try {
   await page.reload()
   await openSettings(page)
   assert.match(await page.locator('.display-settings').innerText(), /150%/)
+  await choose(page, 50)
+  await page.reload()
+  await openSettings(page)
+  assert.match(await page.locator('.display-settings').innerText(), /50%/)
+  assert.equal(await page.evaluate(() => Number(document.documentElement.style.zoom)), 0.5)
+  await checkSettingsFit(page)
+  await page.screenshot({ path: 'test-results/zoom-settings-50.png' })
   await choose(page, 100)
   await page.screenshot({ path: 'test-results/zoom-settings.png', fullPage: true })
   await page.evaluate(() => localStorage.setItem('gitea-task-flow.zoom', 'invalid'))
@@ -69,7 +76,7 @@ try {
   desktop = await launch()
   let window = await desktop.firstWindow()
   await openSettings(window)
-  for (const value of [75, 125, 150]) {
+  for (const value of [50, 75, 125, 150]) {
     await choose(window, value)
     assert.equal(await desktop.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].webContents.getZoomFactor()), value / 100)
     await checkSettingsFit(window)

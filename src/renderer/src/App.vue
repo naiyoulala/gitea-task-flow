@@ -1,7 +1,7 @@
 <script setup lang="ts">
-import { computed, onMounted, onBeforeUnmount, reactive, ref, watch } from 'vue'
+import { computed, nextTick, onMounted, onBeforeUnmount, reactive, ref, watch } from 'vue'
 import { ElMessage, ElMessageBox, type InputInstance } from 'element-plus'
-import { Plus, Refresh, Search, Setting, Folder, Flag, Document, ArrowRight, Connection, SwitchButton, Link, CopyDocument, Edit, CircleCheck, CircleClose, ChatDotRound } from '@element-plus/icons-vue'
+import { Plus, Refresh, Search, Setting, Folder, Flag, Document, ArrowRight, Connection, SwitchButton, Link, CopyDocument, Edit, CircleCheck, CircleClose, ChatDotRound, DataBoard } from '@element-plus/icons-vue'
 import { buildTree, filterIssues, projectOptions } from '../../shared/tree'
 import type { Issue, IssueFilter, TreeNode } from '../../shared/types'
 import { useWorkspace, plain, unwrap } from './store'
@@ -17,12 +17,15 @@ import MarkdownBody from './components/MarkdownBody.vue'
 import IssueTimeline from './components/IssueTimeline.vue'
 import ThemeSwitch from './components/ThemeSwitch.vue'
 import WorkTree from './components/WorkTree.vue'
+import WorkDashboard from './components/WorkDashboard.vue'
 import { usePanelResize } from './usePanelResize'
 import { useCommentImages } from './useCommentImages'
 import AttachmentButton from './components/AttachmentButton.vue'
 import OverflowToolbar from './components/OverflowToolbar.vue'
 
 const store = useWorkspace()
+const dashboard = ref(false)
+watch(() => store.user, () => { dashboard.value = false })
 const workTree = ref<InstanceType<typeof WorkTree>>()
 const panels = ref<HTMLElement>()
 const panelResize = usePanelResize(panels)
@@ -170,10 +173,15 @@ function refreshShortcut(event: KeyboardEvent): void {
 }
 async function selectNode(node: TreeNode): Promise<void> {
   if (mutating.value || !await guardComment()) return
+  dashboard.value = false
   activateNode(node)
   selectedNode.value = node
   if (node.kind === 'issue') { try { await store.selectIssue(node.issueNumber!, true) } catch (error) { report(error) } }
   else store.clearDetail()
+}
+async function selectDashboardNode(node: TreeNode): Promise<void> {
+  await selectNode(node)
+  if (!dashboard.value) { await nextTick(); await workTree.value?.revealIssue(node.issueNumber!) }
 }
 async function openSettings(): Promise<void> { if (await guardComment()) settings.value = true }
 async function logout(): Promise<void> {
@@ -243,7 +251,7 @@ onBeforeUnmount(() => window.removeEventListener('keydown', refreshShortcut))
 </script>
 
 <template>
-  <div class="app-shell">
+  <div class="app-shell" :class="{ 'dashboard-mode': dashboard && store.user }">
     <header class="app-header" :class="{ 'with-workspace': store.user, 'has-date-range': store.user && store.issueState !== 'open' }">
       <div class="brand"><img class="brand-icon" src="/icon.svg" alt=""/><div><strong>Gitea工作管理</strong><span>GITEA TASK FLOW</span></div></div>
       <div class="header-separator"></div>
@@ -276,6 +284,7 @@ onBeforeUnmount(() => window.removeEventListener('keydown', refreshShortcut))
       <span v-else class="workspace-label">团队工作空间</span>
       <div class="header-right">
         <el-tooltip v-if="store.user" :content="`已连接 Gitea · ${displayName}`"><span class="user-chip connected-user" :aria-label="`已连接 Gitea · ${displayName}`"><i class="sync-dot"></i><span>{{ displayName }}</span></span></el-tooltip>
+        <el-tooltip v-if="store.user" content="数据看板"><el-button class="dashboard-toggle" :icon="DataBoard" :type="dashboard ? 'primary' : 'default'" circle :aria-pressed="dashboard" aria-label="数据看板" @click="dashboard = !dashboard"/></el-tooltip>
         <el-tooltip v-if="store.user" content="刷新（F5）"><el-button :icon="Refresh" :loading="store.busy" :disabled="mutating || !activeRepository" circle aria-label="刷新" aria-keyshortcuts="F5" @click="refresh"/></el-tooltip>
         <ThemeSwitch/>
         <el-tooltip content="连接设置"><el-button :icon="Setting" circle :disabled="pending" aria-label="连接设置" @click="openSettings"/></el-tooltip>
@@ -292,8 +301,9 @@ onBeforeUnmount(() => window.removeEventListener('keydown', refreshShortcut))
       <el-alert v-if="store.stale" title="刷新失败，当前显示上次完整数据。请检查网络后重试。" type="warning" :closable="false"/>
       <el-alert v-if="store.changeWarning" :title="store.changeWarning" type="warning" :closable="false"/>
       <el-alert v-if="store.snapshot?.repository.archived" title="仓库已归档，当前为只读模式。" type="info" :closable="false"/>
-      <section ref="panels" class="workspace-panels resizable" :style="panelResize.panelStyle.value" :class="{ 'is-resizing': panelResize.dragging.value }">
-        <WorkTree ref="workTree" :tree="tree" :projects="projects" v-model:project-key="projectKey" :pending="pending" @select="selectNode" @create="treeCreate" @change-state="treeChangeState" @manage="manager = true"/>
+      <WorkDashboard v-if="dashboard" :tree="tree" :projects="projects" v-model:project-key="projectKey" :pending="pending" @select="selectDashboardNode" @back="dashboard = false"/>
+      <section v-show="!dashboard" ref="panels" class="workspace-panels resizable" :style="panelResize.panelStyle.value" :class="{ 'is-resizing': panelResize.dragging.value }">
+        <WorkTree ref="workTree" :active="!dashboard" :tree="tree" :projects="projects" v-model:project-key="projectKey" :pending="pending" @select="selectNode" @create="treeCreate" @change-state="treeChangeState" @manage="manager = true"/>
         <div class="workspace-divider" role="separator" tabindex="0" aria-label="调整工作目录宽度" aria-orientation="vertical"
           :aria-valuemin="Math.round(panelResize.minimum.value)" :aria-valuemax="Math.round(panelResize.maximum.value)" :aria-valuenow="panelResize.width.value" :aria-valuetext="`${panelResize.width.value} 像素`"
           title="拖动调整目录宽度，双击恢复默认" @pointerdown="panelResize.pointerDown" @pointermove="panelResize.pointerMove" @pointerup="panelResize.pointerUp" @pointercancel="panelResize.pointerCancel" @lostpointercapture="panelResize.finish()" @dblclick="panelResize.reset" @keydown="panelResize.keydown"/>
@@ -321,5 +331,10 @@ onBeforeUnmount(() => window.removeEventListener('keydown', refreshShortcut))
     <GroupManager v-model="manager" @dirty="managerDirty = $event" @busy="mutating = $event"/>
   </div>
 </template>
+
+<style scoped>
+.app-shell.dashboard-mode { height: auto; min-height: var(--app-viewport-height, 100vh); overflow: visible; }
+.dashboard-mode > .workspace { flex: none; }
+</style>
 
 

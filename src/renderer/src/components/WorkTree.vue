@@ -10,7 +10,7 @@ import { useWorkspace } from '../store'
 import { labelStyle } from '../labelColors'
 import { textSearchKeys, matchesText } from '../textSearch'
 
-const props = defineProps<{ tree: TreeNode[]; projects: ProjectOption[]; projectKey?: string; pending: boolean }>()
+const props = defineProps<{ tree: TreeNode[]; projects: ProjectOption[]; projectKey?: string; pending: boolean; active?: boolean }>()
 const emit = defineEmits<{
   'update:projectKey': [value: string | undefined]
   select: [node: TreeNode]
@@ -123,6 +123,7 @@ async function treeKeydown(event: KeyboardEvent): Promise<void> {
   treeScroll.value?.querySelector<HTMLElement>(`[data-key="${CSS.escape(String(key))}"]`)?.focus({ preventScroll: true })
 }
 watch(() => store.context, () => { expanded.clear(); expandNewNodes = true; closeMenu() })
+watch(() => props.active, active => { if (active === false) closeMenu() })
 function assignees(node: TreeNode): string { return node.assignees?.map(u => u.full_name || u.login).join('、') || '未指派' }
 
 const menu = ref<{ node: TreeNode; x: number; y: number }>()
@@ -180,10 +181,10 @@ onBeforeUnmount(() => {
     <div class="panel-heading">
       <div><strong>工作目录</strong><span>{{ count }} 项工作内容</span></div>
       <div class="tree-actions">
-        <el-tooltip content="一键折叠"><el-button circle size="small" aria-label="一键折叠" :disabled="!tree.length" @click="expandAll(false)"><template #icon><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true"><rect x="2" y="2" width="12" height="12" rx="2"/><path d="M5 8h6"/></svg></template></el-button></el-tooltip>
-        <el-tooltip content="一键展开"><el-button circle size="small" aria-label="一键展开" :disabled="!tree.length" @click="expandAll(true)"><template #icon><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true"><rect x="2" y="2" width="12" height="12" rx="2"/><path d="M5 8h6M8 5v6"/></svg></template></el-button></el-tooltip>
-        <el-tooltip content="项目配置"><el-button :icon="SetUp" circle size="small" aria-label="项目配置" :disabled="pending || !store.snapshot" @click="emit('manage')"/></el-tooltip>
-        <el-tooltip content="新建工作内容"><el-button type="primary" :icon="Plus" circle size="small" aria-label="新建工作内容" :disabled="pending || !store.canWrite" @click="emit('create')"/></el-tooltip>
+        <el-tooltip content="一键折叠" :disabled="active === false"><el-button circle size="small" aria-label="一键折叠" :disabled="!tree.length" @click="expandAll(false)"><template #icon><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true"><rect x="2" y="2" width="12" height="12" rx="2"/><path d="M5 8h6"/></svg></template></el-button></el-tooltip>
+        <el-tooltip content="一键展开" :disabled="active === false"><el-button circle size="small" aria-label="一键展开" :disabled="!tree.length" @click="expandAll(true)"><template #icon><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true"><rect x="2" y="2" width="12" height="12" rx="2"/><path d="M5 8h6M8 5v6"/></svg></template></el-button></el-tooltip>
+        <el-tooltip content="项目配置" :disabled="active === false"><el-button :icon="SetUp" circle size="small" aria-label="项目配置" :disabled="pending || !store.snapshot" @click="emit('manage')"/></el-tooltip>
+        <el-tooltip content="新建工作内容" :disabled="active === false"><el-button type="primary" :icon="Plus" circle size="small" aria-label="新建工作内容" :disabled="pending || !store.canWrite" @click="emit('create')"/></el-tooltip>
       </div>
     </div>
     <div class="tree-project-filter">

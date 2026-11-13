@@ -8,6 +8,7 @@ import { FileChangeStorage } from './issueChanges'
 import { installCopyMenu } from './contextMenu'
 import type { Result } from '../shared/types'
 import { isZoomPercent } from '../shared/zoom'
+import { saveDashboardImage } from './dashboardExport'
 import icon from '../renderer/public/icon.png?asset'
 
 // Resolve the existing profile before changing Electron's display name.
@@ -20,6 +21,7 @@ const config = new ConfigStore()
 const backend = createOperations(config, url => shell.openExternal(url), new FileChangeStorage(join(profilePath, 'issue-changes')))
 const operations = {
   ...backend.methods,
+  saveDashboardImage: (dataUrl: string) => saveDashboardImage(window!, dataUrl),
   setZoom: (percent: number): void => {
     if (!isZoomPercent(percent)) throw new ApiError('VALIDATION', '不支持的界面缩放比例。')
     window!.webContents.setZoomFactor(percent / 100)

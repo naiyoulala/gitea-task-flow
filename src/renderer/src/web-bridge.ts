@@ -1,6 +1,7 @@
 import type { Result, TaskFlowApi } from '../../shared/types'
 import { isZoomPercent } from '../../shared/zoom'
 import { applyWebZoom } from './zoom'
+import { dashboardImageName, dashboardJpegBytes } from '../../shared/dashboardExport'
 
 async function call<T>(method: string, ...args: unknown[]): Promise<Result<T>> {
   try {
@@ -11,6 +12,18 @@ async function call<T>(method: string, ...args: unknown[]): Promise<Result<T>> {
 let dirty = false
 window.addEventListener('beforeunload', event => { if (dirty) { event.preventDefault(); event.returnValue = '' } })
 const api: TaskFlowApi = {
+  saveDashboardImage: async dataUrl => {
+    let url: string | undefined
+    try {
+      const bytes = dashboardJpegBytes(dataUrl)
+      url = URL.createObjectURL(new Blob([new Uint8Array(bytes)], { type: 'image/jpeg' }))
+      const link = document.createElement('a')
+      link.href = url; link.download = dashboardImageName()
+      document.body.appendChild(link); link.click(); link.remove()
+      return { ok: true, data: true }
+    } catch { return { ok: false, error: { code: 'EXPORT', message: '图片下载失败，请缩小筛选范围或检查浏览器下载设置后重试。' } } }
+    finally { if (url) { const downloadUrl = url; setTimeout(() => URL.revokeObjectURL(downloadUrl), 60_000) } }
+  },
   setZoom: async percent => {
     if (!isZoomPercent(percent)) return { ok: false, error: { code: 'VALIDATION', message: '不支持的界面缩放比例。' } }
     applyWebZoom(percent)
