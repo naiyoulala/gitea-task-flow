@@ -86,6 +86,7 @@ try {
   await page.waitForTimeout(350)
   assert.equal(await page.locator('.toolbar-overflow-content').isVisible(), true)
   await page.getByRole('option', { name: user.full_name, exact: true }).click()
+  await page.keyboard.press('Escape')
   await (await reveal(page, '.only-mine-filter')).click()
   assert.equal(await page.getByRole('checkbox', { name: '指派给我', exact: true }).isChecked(), true)
   await page.mouse.move(650, 800)

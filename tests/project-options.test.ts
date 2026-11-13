@@ -12,7 +12,7 @@ const workspace = (repo: string): Workspace => ({ context: { generation: 1, repo
 it('跨仓库汇总有工作内容的项目，与目录仓库和项目顺序一致', () => {
   const workspaces = [workspace('team/beta'), workspace('team/alpha')]
   const options = projectOptions(workspaces)
-  const treeKeys = workspaces.flatMap(({ context, snapshot }) => buildTree(context.repo, snapshot.issues, snapshot.projects, [], { state: 'all', search: '', assignee: '' }).map(node => node.key))
+  const treeKeys = workspaces.flatMap(({ context, snapshot }) => buildTree(context.repo, snapshot.issues, snapshot.projects, [], { state: 'all', search: '', assignees: [] }).map(node => node.key))
   expect(options.map(option => option.key)).toEqual(treeKeys)
   expect(options.map(option => option.title)).toEqual(['beta-未分配项目', 'beta-同名项目', `beta-${project.title}`, 'beta-未知项目 #99', 'alpha-未分配项目', 'alpha-同名项目', `alpha-${project.title}`, 'alpha-未知项目 #99'])
   expect(new Set(options.map(option => option.key)).size).toBe(8)

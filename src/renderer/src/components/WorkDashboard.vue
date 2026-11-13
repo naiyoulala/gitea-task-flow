@@ -9,9 +9,9 @@ import { labelStyle } from '../labelColors'
 import { useWorkspace, unwrap } from '../store'
 import { dashboardJpeg } from '../dashboardImage'
 
-const props = defineProps<{ tree: TreeNode[]; projects: ProjectOption[]; projectKey?: string; pending: boolean }>()
+const props = defineProps<{ tree: TreeNode[]; projects: ProjectOption[]; projectKeys: string[]; pending: boolean }>()
 const emit = defineEmits<{
-  'update:projectKey': [value: string | undefined]
+  'update:projectKeys': [value: string[]]
   select: [node: TreeNode]
   back: []
 }>()
@@ -36,8 +36,8 @@ const openCount = computed(() => issues.value.filter(node => node.state === 'ope
 function change(node: TreeNode) {
   return node.state === 'open' && node.issueId !== undefined ? store.localChanges[node.repo || store.context?.repo || '']?.items[node.issueId] : undefined
 }
-function projectChanged(value: string | number | undefined): void {
-  emit('update:projectKey', typeof value === 'string' && value ? value : undefined)
+function projectChanged(value: unknown): void {
+  emit('update:projectKeys', Array.isArray(value) ? value.filter((key): key is string => typeof key === 'string') : [])
 }
 </script>
 
@@ -46,7 +46,7 @@ function projectChanged(value: string | number | undefined): void {
     <div class="dashboard-heading">
       <div><h1>数据看板</h1><p>当前工作目录 · 每个项目集中展示 · 按里程碑分组</p></div>
       <div class="dashboard-actions" data-export-ignore>
-        <el-select :model-value="projectKey" filterable clearable placeholder="全部项目" aria-label="看板筛选项目" @update:model-value="projectChanged">
+        <el-select :model-value="projectKeys" multiple collapse-tags collapse-tags-tooltip filterable clearable placeholder="全部项目" aria-label="看板筛选项目" @update:model-value="projectChanged">
           <el-option v-for="project in props.projects" :key="project.key" :label="project.title" :value="project.key"/>
         </el-select>
         <el-button :icon="Download" :loading="exporting" :disabled="pending || !issues.length" @click="exportImage">导出 JPEG</el-button>
@@ -98,7 +98,7 @@ function projectChanged(value: string | number | undefined): void {
 .dashboard-summary { display: flex; align-items: center; flex-wrap: wrap; gap: 12px 24px; padding: 14px 16px; margin-bottom: 18px; border: 1px solid var(--tf-border); border-radius: 8px; background: var(--tf-surface); color: var(--tf-secondary); font-size: 12px; }
 .dashboard-summary > span { display: inline-flex; align-items: center; gap: 6px; }
 .dashboard-summary strong { font-size: 20px; color: var(--tf-text); font-weight: 600; }
-.dashboard-sync { margin-left: auto; color: var(--tf-muted); }
+.dashboard-sync { margin-left: auto; flex-shrink: 0; white-space: nowrap; color: var(--tf-muted); }
 .dashboard-grid { columns: 320px; column-gap: 14px; }
 .dashboard-group { break-inside: avoid; margin-bottom: 14px; border: 1px solid var(--tf-border); border-radius: 8px; background: var(--tf-surface); overflow: hidden; }
 .dashboard-group-heading { padding: 12px; border-bottom: 1px solid var(--tf-divider); background: var(--tf-surface-soft); }

@@ -1,16 +1,35 @@
 import { describe, expect, it } from 'vitest'
 import { buildTree, filterIssues } from '../src/shared/tree'
 import { issue, milestone, project } from './fixtures'
-const all = { state: 'all' as const, search: '', assignee: '' }
+const all = { state: 'all' as const, search: '', assignees: [] }
 describe('三级工作树', () => {
+  it('多选同类条件取并集，不同条件取交集，空数组恢复全部且不重复计数', () => {
+    const label = { id: 1, name: '标签一', color: '00ff00' }
+    const other = { id: 2, login: 'reviewer' }
+    const items = [
+      { ...issue, labels: [label, { ...label, id: 2 }], assignees: [...issue.assignees!, other] },
+      { ...issue, number: 2, project_id: 2, milestone: { ...milestone, id: 11 }, labels: [{ ...label, id: 2 }], assignees: [other] },
+      { ...issue, number: 3, project_id: 0, milestone: null, labels: [], assignees: [other] },
+      { ...issue, number: 4, project_id: 99, milestone: { ...milestone, id: 12 }, labels: [{ ...label, id: 3 }], assignees: null },
+      { ...issue, number: 5, state: 'closed' as const, labels: [label] }
+    ]
+    expect(filterIssues(items, { ...all, projectIds: [1, 2] }).map(item => item.number)).toEqual([1, 2, 5])
+    expect(filterIssues(items, { ...all, milestoneIds: [0, 10] }).map(item => item.number)).toEqual([1, 3, 5])
+    expect(filterIssues(items, { ...all, labelIds: [0, 2] }).map(item => item.number)).toEqual([1, 2, 3])
+    expect(filterIssues(items, { ...all, assignees: ['tester', 'reviewer'] }).map(item => item.number)).toEqual([1, 2, 3, 5])
+    const filter = { ...all, state: 'open' as const, projectIds: [0, 1, 2], milestoneIds: [0, 10], labelIds: [0, 1], assignees: ['reviewer', 'tester'], search: '验收' }
+    expect(filterIssues(items, filter).map(item => item.number)).toEqual([1, 3])
+    expect(buildTree('team/repo', items, [project], [milestone], filter).reduce((sum, node) => sum + node.count, 0)).toBe(2)
+    expect(filterIssues(items, { ...all, projectIds: [], milestoneIds: [], labelIds: [], assignees: [] })).toHaveLength(5)
+  })
   it('里程碑按 ID 跨项目筛选，支持未分配和组合条件计数', () => {
     const items = [issue, { ...issue, number: 2, project_id: 2 }, { ...issue, number: 3, milestone: null }, { ...issue, number: 4, milestone: { ...milestone, id: 11, title: milestone.title } }, { ...issue, number: 5, state: 'closed' as const }]
-    expect(filterIssues(items, { ...all, milestoneId: 0 }).map(i => i.number)).toEqual([3])
-    expect(filterIssues(items, { ...all, milestoneId: 10, state: 'open' }).map(i => i.number)).toEqual([1, 2])
-    const tree = buildTree('team/repo', items, [project], [milestone], { ...all, milestoneId: 10, state: 'open', projectId: 1, assignee: 'tester', search: '验收' })
+    expect(filterIssues(items, { ...all, milestoneIds: [0] }).map(i => i.number)).toEqual([3])
+    expect(filterIssues(items, { ...all, milestoneIds: [10], state: 'open' }).map(i => i.number)).toEqual([1, 2])
+    const tree = buildTree('team/repo', items, [project], [milestone], { ...all, milestoneIds: [10], state: 'open', projectIds: [1], assignees: ['tester'], search: '验收' })
     expect(tree[0].count).toBe(1)
     expect(tree[0].children![0].count).toBe(1)
-    expect(filterIssues(items, { ...all, milestoneId: undefined })).toHaveLength(5)
+    expect(filterIssues(items, { ...all, milestoneIds: [] })).toHaveLength(5)
   })
   it('同一个里程碑跨项目展示，节点标识唯一且不重复工作内容', () => {
     const tree = buildTree('team/repo', [issue, { ...issue, id: 101, number: 2, project_id: 2 }], [project, { ...project, id: 2, title: '另一个项目' }], [milestone], all)
@@ -27,10 +46,10 @@ describe('三级工作树', () => {
   })
   it('按状态、负责人、编号和正文筛选并计算数量', () => {
     const issues = [issue, { ...issue, id: 2, number: 2, state: 'closed' as const, assignees: null }]
-    expect(filterIssues(issues, { ...all, state: 'open', assignee: 'tester', search: '验收' })).toHaveLength(1)
+    expect(filterIssues(issues, { ...all, state: 'open', assignees: ['tester'], search: '验收' })).toHaveLength(1)
     expect(filterIssues(issues, { ...all, search: '#2' })[0].number).toBe(2)
     expect(buildTree('team/repo', issues, [project], [milestone], { ...all, state: 'closed' })[0].count).toBe(1)
-    expect(filterIssues(issues, { ...all, assignee: 'other' })).toHaveLength(0)
+    expect(filterIssues(issues, { ...all, assignees: ['other'] })).toHaveLength(0)
   })
   it('里程碑按截止日期正序，无日期置后；工作内容按更新时间倒序', () => {
     const later = { ...milestone, id: 11, due_on: '2026-12-01T00:00:00Z' }
@@ -46,12 +65,12 @@ describe('三级工作树', () => {
   })
   it('项目筛选支持未分配和未知项目，并与状态筛选共同计算数量', () => {
     const issues = [issue, { ...issue, number: 2, project_id: 0, milestone: null }, { ...issue, number: 3, project_id: 999 }, { ...issue, number: 4, project_id: 999, state: 'closed' as const }]
-    expect(filterIssues(issues, { ...all, projectId: 0 }).map(i => i.number)).toEqual([2])
-    const tree = buildTree('team/repo', issues, [project], [milestone], { ...all, projectId: 999, state: 'open' })
+    expect(filterIssues(issues, { ...all, projectIds: [0] }).map(i => i.number)).toEqual([2])
+    const tree = buildTree('team/repo', issues, [project], [milestone], { ...all, projectIds: [999], state: 'open' })
     expect(tree).toHaveLength(1)
     expect(tree[0].label).toBe('未知项目 #999')
     expect(tree[0].count).toBe(1)
-    expect(filterIssues(issues, { ...all, projectId: undefined })).toHaveLength(4)
+    expect(filterIssues(issues, { ...all, projectIds: [] })).toHaveLength(4)
   })
   it('工作节点保留多位负责人和标签，并兼容未指派', () => {
     const labels = [{ id: 1, name: '待验收', color: '00ff00' }]
@@ -70,10 +89,10 @@ describe('三级工作树', () => {
       { ...issue, number: 4, labels: [] },
       { ...issue, number: 5, labels: [{ ...label, id: 99 }] }
     ]
-    expect(filterIssues(issues, { ...all, labelId: 1 }).map(i => i.number)).toEqual([1, 2, 3])
-    expect(filterIssues(issues, { ...all, labelId: 0 }).map(i => i.number)).toEqual([4])
-    expect(filterIssues(issues, { ...all, labelId: undefined })).toHaveLength(5)
-    const tree = buildTree('team/repo', issues, [project], [milestone], { ...all, labelId: 1, state: 'open', projectId: 1, assignee: 'tester', search: '验收' })
+    expect(filterIssues(issues, { ...all, labelIds: [1] }).map(i => i.number)).toEqual([1, 2, 3])
+    expect(filterIssues(issues, { ...all, labelIds: [0] }).map(i => i.number)).toEqual([4])
+    expect(filterIssues(issues, { ...all, labelIds: [] })).toHaveLength(5)
+    const tree = buildTree('team/repo', issues, [project], [milestone], { ...all, labelIds: [1], state: 'open', projectIds: [1], assignees: ['tester'], search: '验收' })
     expect(tree).toHaveLength(1)
     expect(tree[0].count).toBe(1)
     expect(tree[0].children![0].count).toBe(1)

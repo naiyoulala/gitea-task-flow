@@ -45,7 +45,11 @@ try {
       await page.keyboard.press('Escape')
     }
     await checkOptions()
-    const select = async name => { await wrapper.click(); await page.getByRole('option', { name, exact: true }).click() }
+    const select = async name => {
+      await wrapper.hover()
+      if (await wrapper.locator('.el-select__clear').isVisible()) await wrapper.locator('.el-select__clear').click()
+      await wrapper.click(); await page.getByRole('option', { name, exact: true }).click(); await page.keyboard.press('Escape')
+    }
     await select('alpha-同名项目')
     await page.locator('.tree-node.issue').first().click()
     await page.locator('.comment-editor textarea').fill('保留这份评论草稿')

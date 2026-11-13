@@ -10,9 +10,9 @@ import { useWorkspace } from '../store'
 import { labelStyle } from '../labelColors'
 import { textSearchKeys, matchesText } from '../textSearch'
 
-const props = defineProps<{ tree: TreeNode[]; projects: ProjectOption[]; projectKey?: string; pending: boolean; active?: boolean }>()
+const props = defineProps<{ tree: TreeNode[]; projects: ProjectOption[]; projectKeys: string[]; pending: boolean; active?: boolean }>()
 const emit = defineEmits<{
-  'update:projectKey': [value: string | undefined]
+  'update:projectKeys': [value: string[]]
   select: [node: TreeNode]
   create: [node?: TreeNode]
   changeState: [node: TreeNode]
@@ -63,8 +63,8 @@ const count = computed(() => props.tree.reduce((sum, node) => sum + node.count, 
 const projectQuery = ref('')
 const projectIndex = computed(() => props.projects.map(project => ({ project, keys: textSearchKeys(project.title) })))
 function filterProjectOptions(query: string): void { projectQuery.value = query }
-function projectChanged(value: number | string | undefined): void {
-  emit('update:projectKey', typeof value === 'string' && value ? value : undefined)
+function projectChanged(value: unknown): void {
+  emit('update:projectKeys', Array.isArray(value) ? value.filter((key): key is string => typeof key === 'string') : [])
 }
 const expanded = new Map<string, boolean>()
 let expandNewNodes = true
@@ -189,7 +189,7 @@ onBeforeUnmount(() => {
     </div>
     <div class="tree-project-filter">
       <div v-if="Object.keys(store.workspaces).length > 1" class="muted" style="font-size:11px;margin-bottom:4px">当前操作仓库：{{ store.context?.repo }}</div>
-      <el-select :model-value="projectKey" size="small" filterable clearable :filter-method="filterProjectOptions" @visible-change="projectQuery = ''" placeholder="全部项目" aria-label="筛选项目" @update:model-value="projectChanged">
+      <el-select :model-value="projectKeys" multiple collapse-tags collapse-tags-tooltip size="small" filterable clearable :filter-method="filterProjectOptions" @visible-change="projectQuery = ''" placeholder="全部项目" aria-label="筛选项目" @update:model-value="projectChanged">
         <el-option v-for="{ project, keys } in projectIndex" v-show="matchesText(keys, projectQuery)" :key="project.key" :label="project.title" :value="project.key"/>
       </el-select>
     </div>

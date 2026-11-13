@@ -24,10 +24,10 @@ export function projectOptions(workspaces: Workspace[]): ProjectOption[] {
 export function filterIssues(issues: Issue[], filter: IssueFilter): Issue[] {
   const q = filter.search.trim().toLocaleLowerCase().replace(/^#/, '')
   return issues.filter(i => !i.pull_request && (filter.state === 'all' || i.state === filter.state)
-    && (filter.projectId === undefined || (i.project_id || 0) === filter.projectId)
-    && (filter.milestoneId === undefined || (i.milestone?.id || 0) === filter.milestoneId)
-    && (filter.labelId === undefined || (filter.labelId === 0 ? !i.labels?.length : i.labels?.some(label => label.id === filter.labelId)))
-    && (!filter.assignee || i.assignees?.some(a => a.login === filter.assignee))
+    && (!filter.projectIds?.length || filter.projectIds.includes(i.project_id || 0))
+    && (!filter.milestoneIds?.length || filter.milestoneIds.includes(i.milestone?.id || 0))
+    && (!filter.labelIds?.length || (filter.labelIds.includes(0) && !i.labels?.length) || i.labels?.some(label => filter.labelIds!.includes(label.id)))
+    && (!filter.assignees.length || i.assignees?.some(a => filter.assignees.includes(a.login)))
     && (!q || `${i.number} ${i.title} ${i.body || ''}`.toLocaleLowerCase().includes(q)))
 }
 export function buildTree(repo: string, issues: Issue[], projects: Project[], milestones: Milestone[], filter: IssueFilter): TreeNode[] {

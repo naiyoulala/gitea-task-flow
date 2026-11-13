@@ -6,6 +6,7 @@ import assert from 'node:assert/strict'
 
 // Mock the entire bridge so no real Gitea data or connection settings are touched.
 const user = { id: 1, login: 'dashboard', full_name: '看板测试成员' }
+const reviewer = { id: 2, login: 'reviewer', full_name: '复核成员' }
 const repositories = ['alpha', 'beta'].map((name, index) => ({ id: index + 1, name, full_name: `test/${name}`, owner: user, has_issues: true, archived: false }))
 const config = { baseUrl: 'https://example.test', username: user.login, repository: 'test/alpha', selectedRepositories: repositories.map(repo => repo.full_name), hasPassword: true, remember: false }
 const projects = [{ id: 1, title: '平台建设' }, { id: 2, title: '交付协作' }]
@@ -13,8 +14,8 @@ const milestones = [{ id: 1, title: '需求梳理' }, { id: 2, title: '开发与
 const labels = [{ id: 1, name: '紧急', color: 'e53935' }, { id: 2, name: '协作', color: '27845f' }, { id: 3, name: '完整显示的第三个标签', color: '456fc3' }]
 const titles = ['整理需求清单并确认本周交付范围', '完成接口联调与异常场景验证', '同步项目进展与待解决问题', '检查跨仓库协作流程与权限', '汇总验收结果并补充操作说明', '这是一条需要完整展示的长标题：确认所有负责人和标签都能显示，并检查连续字符ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789不会超出卡片']
 function snapshot(repository, size = 24) {
-  return { repository, projects, milestones, labels, assignees: [user], localChanges: { revision: 1, items: { 1: { kind: 'new', body: false, comments: false }, 2: { kind: 'changed', body: true, comments: true } } },
-    issues: Array.from({ length: size }, (_, index) => ({ id: index + 1, number: index + 1, title: `${repository.name} · ${titles[index % titles.length]}`, body: '模拟工作说明', project_id: index < size / 2 ? 1 : 2, milestone: milestones[index % 3], state: index % 7 === 6 ? 'closed' : 'open', assignees: index % 4 ? [user] : [], labels: index % 2 ? labels : [], user, comments: 0, created_at: new Date().toISOString(), updated_at: new Date().toISOString(), html_url: 'https://example.test' })) }
+  return { repository, projects, milestones, labels, assignees: [user, reviewer], localChanges: { revision: 1, items: { 1: { kind: 'new', body: false, comments: false }, 2: { kind: 'changed', body: true, comments: true } } },
+    issues: Array.from({ length: size }, (_, index) => ({ id: index + 1, number: index + 1, title: `${repository.name} · ${titles[index % titles.length]}`, body: '模拟工作说明', project_id: index < size / 2 ? 1 : 2, milestone: milestones[index % 3], state: index % 7 === 6 ? 'closed' : 'open', assignees: index % 4 ? index % 4 === 1 ? [reviewer] : [user, reviewer] : [], labels: index % 2 ? labels : [], user, comments: 0, created_at: new Date().toISOString(), updated_at: new Date().toISOString(), html_url: 'https://example.test' })) }
 }
 const snapshots = Object.fromEntries(repositories.map(repo => [repo.full_name, snapshot(repo)]))
 const errors = [], requests = []
@@ -66,7 +67,7 @@ try {
   assert.ok((await toggle.boundingBox()).x < (await page.getByRole('button', { name: '刷新', exact: true }).boundingBox()).x)
   assert.equal(await page.locator('.dashboard-change').count(), 4)
   assert.ok(await page.locator('.dashboard-labels').getByText(labels[2].name, { exact: true }).count() > 0)
-  // Both themes, full-document capture, and narrow viewport: no clipped titles or internal scrolling.
+  // Both themes retain full-content JPEG export despite the bounded dashboard viewport.
   for (const dark of [false, true]) {
     await page.evaluate(dark => document.documentElement.classList.toggle('dark', dark), dark)
     await page.screenshot({ path: resolve(`test-results/dashboard-${dark ? 'dark' : 'light'}.png`), fullPage: true, animations: 'disabled' })
@@ -89,12 +90,13 @@ try {
     assert.equal(size.height, size.expectedHeight)
     assert.ok(size.height > 960 * 2)
   }
-  // Export the full page while zoomed out and scrolled: the JPEG retains readable CSS-pixel resolution.
+  // Export while zoomed out and scrolled without scrolling the export button into view.
   await page.evaluate(() => window.taskflow.setZoom(50))
-  await page.evaluate(() => window.scrollTo(0, document.body.scrollHeight))
+  await page.locator('.workspace').evaluate(node => { node.scrollTop = node.scrollHeight })
   const zoomDownload = page.waitForEvent('download')
-  await page.getByRole('button', { name: '导出 JPEG', exact: true }).click()
+  await page.getByRole('button', { name: '导出 JPEG', exact: true }).evaluate(node => node.click())
   await (await zoomDownload).saveAs(resolve('test-results/dashboard-export-50.jpg'))
+  await page.locator('.workspace').evaluate(node => { node.scrollTop = 0 })
   await page.evaluate(() => window.taskflow.setZoom(100))
   await page.waitForFunction(() => !document.querySelector('.dashboard-actions .el-button.is-loading'))
   // Save cancellation and failure must leave the export control available for retry.
@@ -117,6 +119,44 @@ try {
     assert.equal(await page.locator('.work-dashboard').evaluate(node => node.scrollHeight <= node.clientHeight), true)
   }
   await page.setViewportSize({ width: 1440, height: 960 })
+  const chooseMany = async (selector, names) => {
+    await page.locator(selector).click()
+    for (const name of names) await page.locator('.el-select-dropdown:visible').getByRole('option', { name, exact: true }).click()
+    await page.keyboard.press('Escape')
+  }
+  const clearSelect = async selector => {
+    const select = page.locator(selector)
+    await select.hover(); await select.locator('.el-select__clear').click()
+  }
+  // Project IDs are repository-scoped; each selection contributes only its own issues.
+  await chooseMany('.dashboard-actions .el-select', ['alpha-平台建设', 'beta-交付协作'])
+  const projectExpected = repositories.flatMap(repository => snapshots[repository.full_name].issues.filter(issue => issue.state === 'open' && issue.project_id === (repository.name === 'alpha' ? 1 : 2)).map(issue => `${repository.full_name}:${issue.number}`)).sort()
+  assert.deepEqual(await cards.evaluateAll(nodes => nodes.map(node => `${node.dataset.repo}:${node.dataset.issueNumber}`).sort()), projectExpected)
+  await page.getByRole('button', { name: '返回工作目录', exact: true }).click()
+  assert.equal(await page.locator('.tree-project-filter .el-tag').count(), 2) // one label plus the collapsed count
+  await toggle.click()
+  await clearSelect('.dashboard-actions .el-select')
+  await waitCount(openIssues.length)
+  await chooseMany('.milestone-select', ['需求梳理', '开发与联调'])
+  const milestoneExpected = snapshots['test/alpha'].issues.filter(issue => issue.state === 'open' && [1, 2].includes(issue.milestone.id))
+  await waitCount(milestoneExpected.length)
+  assert.ok((await cards.evaluateAll(nodes => nodes.map(node => node.dataset.repo))).every(repo => repo === 'test/alpha'))
+  await chooseMany('.label-select', ['紧急', '协作'])
+  const labelExpected = milestoneExpected.filter(issue => issue.labels.length)
+  await waitCount(labelExpected.length)
+  await chooseMany('.assignee-select', [user.full_name, reviewer.full_name])
+  await waitCount(labelExpected.filter(issue => issue.assignees.length).length)
+  await page.locator('.only-mine-filter').click()
+  await waitCount(labelExpected.filter(issue => issue.assignees.some(person => person.login === user.login)).length)
+  assert.equal(await page.locator('.assignee-select input').isDisabled(), true)
+  await page.locator('.only-mine-filter').click()
+  await waitCount(labelExpected.filter(issue => issue.assignees.length).length)
+  for (const dark of [false, true]) {
+    await page.evaluate(dark => document.documentElement.classList.toggle('dark', dark), dark)
+    await page.screenshot({ path: resolve(`test-results/multi-select-${dark ? 'dark' : 'light'}.png`), animations: 'disabled' })
+  }
+  for (const selector of ['.assignee-select', '.label-select', '.milestone-select']) await clearSelect(selector)
+  await waitCount(openIssues.length)
   await page.getByRole('button', { name: '返回工作目录', exact: true }).click()
   assert.equal(await page.locator('.tree-node.issue:visible').count(), 0)
   await page.getByRole('button', { name: '一键展开', exact: true }).click()
@@ -129,11 +169,14 @@ try {
   // A project selected in the directory is shared with the dashboard and survives return.
   await page.locator('.tree-project-filter .el-select').click()
   await page.getByRole('option', { name: 'beta-平台建设', exact: true }).click()
+  await page.keyboard.press('Escape')
   await toggle.click()
   await waitCount(snapshots['test/beta'].issues.filter(issue => issue.state === 'open' && issue.project_id === 1).length)
   assert.ok((await cards.evaluateAll(nodes => nodes.map(node => node.dataset.repo))).every(repo => repo === 'test/beta'))
+  await clearSelect('.dashboard-actions .el-select')
   await page.locator('.dashboard-actions .el-select').click()
   await page.getByRole('listbox', { name: '看板筛选项目', exact: true }).getByRole('option', { name: 'alpha-交付协作', exact: true }).click()
+  await page.keyboard.press('Escape')
   assert.ok((await cards.evaluateAll(nodes => nodes.map(node => node.dataset.repo))).every(repo => repo === 'test/alpha'))
   const search = page.getByRole('textbox', { name: '搜索工作内容', exact: true })
   await search.fill('不存在的工作内容')
@@ -167,8 +210,29 @@ try {
   const largeCount = Object.values(snapshots).flatMap(s => s.issues).filter(issue => issue.state === 'open').length
   await waitCount(largeCount)
   assert.equal(await cards.evaluateAll(nodes => new Set(nodes.map(node => `${node.dataset.repo}:${node.dataset.issueNumber}`)).size), largeCount)
+  // At each zoom level only the workspace scrolls; the toolbar stays at the viewport top.
+  for (const zoom of [50, 100, 150]) {
+    await page.evaluate(zoom => window.taskflow.setZoom(zoom), zoom)
+    const headerBefore = await page.locator('.app-header').boundingBox()
+    const scrollState = await page.locator('.workspace').evaluate(node => {
+      node.scrollTop = node.scrollHeight
+      const header = document.querySelector('.app-header').getBoundingClientRect()
+      const documentScroll = document.scrollingElement
+      return {
+        scrolled: node.scrollTop > 0,
+        belowHeader: node.getBoundingClientRect().top >= header.bottom - 1,
+        documentFits: documentScroll.scrollHeight <= documentScroll.clientHeight + 1,
+        documentTop: documentScroll.scrollTop,
+        contentUnclipped: document.querySelector('.work-dashboard').scrollHeight <= document.querySelector('.work-dashboard').clientHeight
+      }
+    })
+    assert.deepEqual(scrollState, { scrolled: true, belowHeader: true, documentFits: true, documentTop: 0, contentUnclipped: true })
+    assert.deepEqual(await page.locator('.app-header').boundingBox(), headerBefore)
+    if (zoom === 100) await page.screenshot({ path: resolve('test-results/dashboard-scrolled.png'), animations: 'disabled' })
+  }
+  await page.evaluate(() => window.taskflow.setZoom(100))
   const largeDownload = page.waitForEvent('download')
-  await page.getByRole('button', { name: '导出 JPEG', exact: true }).click()
+  await page.getByRole('button', { name: '导出 JPEG', exact: true }).evaluate(node => node.click())
   const largePath = resolve('test-results/dashboard-export-large.jpg')
   await (await largeDownload).saveAs(largePath)
   const largeSize = await page.evaluate(async base64 => {

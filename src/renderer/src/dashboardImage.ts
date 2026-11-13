@@ -21,6 +21,12 @@ function cloneDashboard(node: Node): Node | undefined {
   if (node instanceof Element && (clone instanceof HTMLElement || clone instanceof SVGElement)) {
     const style = getComputedStyle(node)
     for (const property of styleProperties) clone.style.setProperty(property, style.getPropertyValue(property))
+    // Keep intrinsic sizing and flex auto margins instead of freezing their used
+    // pixel lengths: fractional zoom can otherwise wrap text in the SVG snapshot.
+    const computed = node.computedStyleMap()
+    for (const property of ['width', 'margin-top', 'margin-right', 'margin-bottom', 'margin-left']) {
+      if (computed.get(property)?.toString() === 'auto') clone.style.setProperty(property, 'auto')
+    }
     // A static image should not include focus outlines or interactive attributes.
     clone.removeAttribute('id')
     for (const attribute of [...clone.attributes]) if (attribute.name.startsWith('on')) clone.removeAttribute(attribute.name)
