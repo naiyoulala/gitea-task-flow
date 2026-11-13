@@ -1,4 +1,4 @@
-import type { Issue, IssueFilter, Milestone, Project, TreeNode } from './types'
+import type { Issue, IssueFilter, Milestone, Project, TreeNode, Workspace } from './types'
 import { milestoneDate } from './milestones'
 
 // Match the project picker: unassigned first, then API project order, then unknown projects.
@@ -6,6 +6,19 @@ export function projectOrder(projects: Project[], issues: Issue[]): (a: number, 
   const ids = [...new Set([0, ...projects.map(project => project.id), ...issues.map(issue => issue.project_id || 0)])]
   const order = new Map(ids.map((id, index) => [id, index]))
   return (a, b) => (order.get(a) ?? ids.length) - (order.get(b) ?? ids.length)
+}
+
+export interface ProjectOption { key: string; repo: string; projectId: number; title: string }
+export function projectOptions(workspaces: Workspace[]): ProjectOption[] {
+  return workspaces.flatMap(({ context, snapshot }) => {
+    const titles = new Map(snapshot.projects.map(project => [project.id, project.title]))
+    const ids = [...new Set(snapshot.issues.filter(issue => !issue.pull_request).map(issue => issue.project_id || 0))]
+    return ids.sort(projectOrder(snapshot.projects, snapshot.issues)).map(projectId => {
+      const title = projectId ? titles.get(projectId) || `未知项目 #${projectId}` : '未分配项目'
+      return { key: `${context.repo}:p:${projectId}`, repo: context.repo, projectId,
+        title: workspaces.length > 1 ? `${snapshot.repository.name}-${title}` : title }
+    })
+  })
 }
 
 export function filterIssues(issues: Issue[], filter: IssueFilter): Issue[] {

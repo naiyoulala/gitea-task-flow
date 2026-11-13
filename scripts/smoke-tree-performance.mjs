@@ -83,6 +83,22 @@ try {
       }
       await mkdir('test-results', { recursive: true })
       await page.screenshot({ path: resolve(`test-results/tree-performance-${size}.png`), animations: 'disabled' })
+      await page.getByRole('separator', { name: '调整工作目录宽度', exact: true }).press('Home')
+      for (const dark of [false, true]) {
+        await page.evaluate(dark => document.documentElement.classList.toggle('dark', dark), dark)
+        for (const name of ['一键折叠', '一键展开']) {
+          const button = page.getByRole('button', { name, exact: true })
+          assert.equal((await button.innerText()).trim(), '')
+          assert.ok((await button.getAttribute('class')).includes('is-circle'))
+          assert.equal(await button.locator('svg rect').count(), 1)
+          const fits = await button.evaluate(element => {
+            const button = element.getBoundingClientRect(), heading = element.closest('.panel-heading').getBoundingClientRect()
+            return button.left >= heading.left && button.right <= heading.right && button.bottom <= heading.bottom
+          })
+          assert.equal(fits, true, `${name} must fit the narrow directory header`)
+        }
+        await page.screenshot({ path: resolve(`test-results/tree-controls-${size}-${dark ? 'dark' : 'light'}.png`), animations: 'disabled' })
+      }
     }
     await page.close()
   }

@@ -1,0 +1,97 @@
+import { createServer } from 'vite'
+import { chromium } from 'playwright'
+import { mkdir } from 'node:fs/promises'
+import { resolve } from 'node:path'
+import assert from 'node:assert/strict'
+
+// Entire bridge is mocked; no real accounts, credentials or Gitea writes.
+const user = { id: 1, login: 'project-test', full_name: '项目筛选测试' }
+const repositories = ['alpha', 'beta'].map((name, index) => ({ id: index + 1, name, full_name: `test/${name}`, owner: user, has_issues: true, archived: false }))
+const projects = [{ id: 2, title: '同名项目' }, { id: 1, title: '另一个项目' }, { id: 3, title: '空项目' }].map(project => ({ ...project, description: '', is_closed: false }))
+const config = { baseUrl: 'https://example.test', username: user.login, repository: 'test/alpha', selectedRepositories: repositories.map(repo => repo.full_name), hasPassword: true, remember: false }
+const expected = repositories.flatMap(repo => ['未分配项目', '同名项目', '另一个项目', '未知项目 #99'].map(title => `${repo.name}-${title}`))
+let vite, browser
+const errors = []
+try {
+  await mkdir('test-results', { recursive: true })
+  vite = await createServer({ configFile: resolve('vite.web.config.ts'), server: { port: 0, open: false }, logLevel: 'error' })
+  await vite.listen()
+  browser = await chromium.launch({ channel: 'msedge', headless: true })
+  for (const size of [4, 160]) {
+    const page = await browser.newPage({ viewport: { width: 1210, height: 871 } })
+    page.on('pageerror', error => errors.push(error.message))
+    const snapshots = Object.fromEntries(repositories.map(repository => [repository.full_name, { repository, projects, milestones: [], assignees: [user], labels: [],
+      issues: Array.from({ length: size }, (_, index) => ({ id: index + 1, number: index + 1, title: `${repository.name} 工作 ${index + 1}`, body: '正文', project_id: [0, 2, 1, 99][index % 4], milestone: null, state: 'open', assignees: [user], labels: [], user, comments: 0, created_at: '2026-11-13T00:00:00Z', updated_at: '2026-11-13T00:00:00Z', due_date: null, html_url: 'https://example.test' })) }]))
+    await page.route('**/__taskflow', async route => {
+      const { method, args } = route.request().postDataJSON()
+      let data
+      if (method === 'config') data = config
+      else if (method === 'connect') data = { config, user, repositories }
+      else if (method === 'selectRepository') data = { context: { generation: 1, repo: args[0] }, snapshot: snapshots[args[0]] }
+      else if (method === 'refresh') data = snapshots[args[0].repo]
+      else if (method === 'detail') data = { issue: snapshots[args[0].repo].issues.find(issue => issue.number === args[1]), comments: [], changes: [] }
+      else throw new Error(`Unexpected method: ${method}`)
+      await route.fulfill({ json: { ok: true, data } })
+    })
+    await page.goto(`http://127.0.0.1:${vite.httpServer.address().port}`)
+    await page.locator('.tree-node.issue').first().waitFor()
+    const picker = page.getByRole('combobox', { name: '筛选项目', exact: true })
+    const wrapper = page.locator('.tree-project-filter .el-select')
+    const options = page.locator('.el-select-dropdown:visible .el-select-dropdown__item:visible')
+    const checkOptions = async () => {
+      await wrapper.click()
+      await page.getByRole('option', { name: expected[0], exact: true }).waitFor()
+      assert.deepEqual(await options.allTextContents(), expected)
+      await page.keyboard.press('Escape')
+    }
+    await checkOptions()
+    const select = async name => { await wrapper.click(); await page.getByRole('option', { name, exact: true }).click() }
+    await select('alpha-同名项目')
+    await page.locator('.tree-node.issue').first().click()
+    await page.locator('.comment-editor textarea').fill('保留这份评论草稿')
+    await select('beta-同名项目')
+    assert.equal(await page.locator('.comment-editor textarea').inputValue(), '保留这份评论草稿')
+    await page.getByText('此工作内容不符合当前筛选条件，已从左侧目录隐藏。', { exact: true }).waitFor()
+    const rows = await page.locator('.tree-node.issue').evaluateAll(elements => elements.map(element => element.dataset.repo))
+    assert.ok(rows.length > 0 && rows.every(repo => repo === 'test/beta'))
+    await page.locator('.comment-editor textarea').fill('')
+    await page.locator('.tree-node.issue').first().click()
+    await page.getByRole('heading', { name: /beta 工作/ }).waitFor()
+    assert.ok((await wrapper.innerText()).includes('beta-同名项目'))
+    await checkOptions()
+    await page.getByRole('button', { name: '刷新', exact: true }).click()
+    await page.waitForFunction(() => !document.querySelector('.tree-panel .el-loading-mask'))
+    assert.ok((await wrapper.innerText()).includes('beta-同名项目'))
+    // Selecting another repository root must not replace the global picker or lose its selection.
+    await page.locator('.tree-node.repository[data-repo="test/alpha"]').click()
+    assert.ok((await wrapper.innerText()).includes('beta-同名项目'))
+    await page.getByRole('button', { name: '新建工作内容', exact: true }).first().click()
+    const editor = page.getByRole('dialog', { name: '新建工作内容', exact: true })
+    await editor.waitFor()
+    assert.ok((await page.locator('.tree-project-filter').innerText()).includes('test/beta'))
+    assert.ok((await editor.innerText()).includes('同名项目'))
+    await editor.getByRole('button', { name: '取消', exact: true }).click()
+    await editor.waitFor({ state: 'hidden' })
+    for (const dark of [false, true]) {
+      await page.evaluate(dark => document.documentElement.classList.toggle('dark', dark), dark)
+      await wrapper.click(); await picker.fill('beta-tmxm')
+      await page.getByRole('option', { name: 'beta-同名项目', exact: true }).waitFor()
+      assert.deepEqual(await options.allTextContents(), ['beta-同名项目'])
+      await picker.fill('')
+      await page.screenshot({ path: resolve(`test-results/project-filter-${size}-${dark ? 'dark' : 'light'}.png`), animations: 'disabled' })
+      await page.keyboard.press('Escape')
+    }
+    await wrapper.hover(); await wrapper.locator('.el-select__clear').click()
+    await checkOptions()
+    await select('beta-未知项目 #99')
+    snapshots['test/beta'].issues = snapshots['test/beta'].issues.filter(issue => issue.project_id !== 99)
+    await page.getByRole('button', { name: '刷新', exact: true }).click()
+    await page.waitForFunction(() => !document.querySelector('.tree-panel .el-loading-mask') && !document.querySelector('.tree-project-filter .el-select__selected-item:not(.is-transparent)')?.textContent.includes('未知项目'))
+    await wrapper.click()
+    await page.getByRole('option', { name: expected[0], exact: true }).waitFor()
+    assert.deepEqual(await options.allTextContents(), expected.filter(title => title !== 'beta-未知项目 #99'))
+    await page.close()
+  }
+  assert.deepEqual(errors, [])
+  console.log('Project filter passed: global order, duplicate IDs/names, both trees, drafts, selection/refresh, creation repository, search, themes, removed projects.')
+} finally { await browser?.close(); await vite?.close() }

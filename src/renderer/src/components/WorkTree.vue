@@ -2,17 +2,17 @@
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { ElTree, ElTreeV2, type TreeInstance, type TreeV2Instance } from 'element-plus'
 import { webZoomFactor } from '../zoom'
-import { Fold, Expand, Folder, Flag, Plus, SetUp, User as UserIcon } from '@element-plus/icons-vue'
+import { Folder, Flag, Plus, SetUp, User as UserIcon } from '@element-plus/icons-vue'
 import type { IssueChange, TreeNode } from '../../../shared/types'
-import { projectOrder } from '../../../shared/tree'
+import type { ProjectOption } from '../../../shared/tree'
 import { milestoneTiming } from '../../../shared/milestones'
 import { useWorkspace } from '../store'
 import { labelStyle } from '../labelColors'
 import { textSearchKeys, matchesText } from '../textSearch'
 
-const props = defineProps<{ tree: TreeNode[]; projectId?: number; pending: boolean }>()
+const props = defineProps<{ tree: TreeNode[]; projects: ProjectOption[]; projectKey?: string; pending: boolean }>()
 const emit = defineEmits<{
-  'update:projectId': [value: number | undefined]
+  'update:projectKey': [value: string | undefined]
   select: [node: TreeNode]
   create: [node?: TreeNode]
   changeState: [node: TreeNode]
@@ -60,24 +60,11 @@ async function revealIssue(number: number): Promise<void> {
 }
 defineExpose({ revealIssue })
 const count = computed(() => props.tree.reduce((sum, node) => sum + node.count, 0))
-const projects = computed(() => {
-  const titles = new Map(store.snapshot?.projects.map(p => [p.id, p.title]) || [])
-  const names = new Map<number, string>()
-  for (const issue of store.snapshot?.issues || []) {
-    const id = issue.project_id || 0
-    names.set(id, id ? titles.get(id) || `未知项目 #${id}` : '未分配项目')
-  }
-  const compareProjects = projectOrder(store.snapshot?.projects || [], store.snapshot?.issues || [])
-  return [...names].map(([id, title]) => ({ id, title })).sort((a, b) => compareProjects(a.id, b.id))
-})
 const projectQuery = ref('')
-const projectIndex = computed(() => projects.value.map(project => ({ project, keys: textSearchKeys(project.title) })))
+const projectIndex = computed(() => props.projects.map(project => ({ project, keys: textSearchKeys(project.title) })))
 function filterProjectOptions(query: string): void { projectQuery.value = query }
-watch(projects, options => {
-  if (props.projectId !== undefined && !options.some(p => p.id === props.projectId)) emit('update:projectId', undefined)
-})
 function projectChanged(value: number | string | undefined): void {
-  emit('update:projectId', typeof value === 'number' ? value : undefined)
+  emit('update:projectKey', typeof value === 'string' && value ? value : undefined)
 }
 const expanded = new Map<string, boolean>()
 let expandNewNodes = true
@@ -193,16 +180,16 @@ onBeforeUnmount(() => {
     <div class="panel-heading">
       <div><strong>工作目录</strong><span>{{ count }} 项工作内容</span></div>
       <div class="tree-actions">
-        <el-tooltip content="一键折叠"><el-button :icon="Fold" circle size="small" aria-label="一键折叠" :disabled="!tree.length" @click="expandAll(false)"/></el-tooltip>
-        <el-tooltip content="一键展开"><el-button :icon="Expand" circle size="small" aria-label="一键展开" :disabled="!tree.length" @click="expandAll(true)"/></el-tooltip>
+        <el-tooltip content="一键折叠"><el-button circle size="small" aria-label="一键折叠" :disabled="!tree.length" @click="expandAll(false)"><template #icon><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true"><rect x="2" y="2" width="12" height="12" rx="2"/><path d="M5 8h6"/></svg></template></el-button></el-tooltip>
+        <el-tooltip content="一键展开"><el-button circle size="small" aria-label="一键展开" :disabled="!tree.length" @click="expandAll(true)"><template #icon><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true"><rect x="2" y="2" width="12" height="12" rx="2"/><path d="M5 8h6M8 5v6"/></svg></template></el-button></el-tooltip>
         <el-tooltip content="项目配置"><el-button :icon="SetUp" circle size="small" aria-label="项目配置" :disabled="pending || !store.snapshot" @click="emit('manage')"/></el-tooltip>
         <el-tooltip content="新建工作内容"><el-button type="primary" :icon="Plus" circle size="small" aria-label="新建工作内容" :disabled="pending || !store.canWrite" @click="emit('create')"/></el-tooltip>
       </div>
     </div>
     <div class="tree-project-filter">
-      <div v-if="Object.keys(store.workspaces).length > 1" class="muted" style="font-size:11px;margin-bottom:4px">当前操作仓库：{{ store.context?.repo }}（点击仓库或工作内容切换）</div>
-      <el-select :model-value="projectId" size="small" filterable clearable :filter-method="filterProjectOptions" @visible-change="projectQuery = ''" placeholder="全部项目" aria-label="筛选项目" @update:model-value="projectChanged">
-        <el-option v-for="{ project, keys } in projectIndex" v-show="matchesText(keys, projectQuery)" :key="project.id" :label="project.title" :value="project.id"/>
+      <div v-if="Object.keys(store.workspaces).length > 1" class="muted" style="font-size:11px;margin-bottom:4px">当前操作仓库：{{ store.context?.repo }}</div>
+      <el-select :model-value="projectKey" size="small" filterable clearable :filter-method="filterProjectOptions" @visible-change="projectQuery = ''" placeholder="全部项目" aria-label="筛选项目" @update:model-value="projectChanged">
+        <el-option v-for="{ project, keys } in projectIndex" v-show="matchesText(keys, projectQuery)" :key="project.key" :label="project.title" :value="project.key"/>
       </el-select>
     </div>
     <div class="tree-scroll" :class="{ virtualized }" ref="treeScroll" :tabindex="virtualized ? 0 : undefined" aria-label="工作目录列表" @focus="focusTree" @keydown="treeKeydown">
