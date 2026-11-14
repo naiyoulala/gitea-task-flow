@@ -1,5 +1,10 @@
 import type { Issue, IssueFilter, Milestone, Project, TreeNode, Workspace } from './types'
-import { milestoneDate } from './milestones'
+import { calendarDate } from './dates'
+
+function compareDueDates(a: TreeNode, b: TreeNode): number {
+  if (!a.dueDate) return b.dueDate ? 1 : 0
+  return b.dueDate ? a.dueDate.localeCompare(b.dueDate) : -1
+}
 
 // Match the project picker: unassigned first, then API project order, then unknown projects.
 export function projectOrder(projects: Project[], issues: Issue[]): (a: number, b: number) => number {
@@ -41,18 +46,16 @@ export function buildTree(repo: string, issues: Issue[], projects: Project[], mi
     if (!roots.has(p)) roots.set(p, { key: `${repo}:p:${p}`, kind: 'project', projectId: p, label: p ? projectMap.get(p)?.title || `未知项目 #${p}` : '未分配项目', count: 0, children: [] })
     const root = roots.get(p)!, key = `${root.key}:m:${m}`
     if (!groups.has(key)) {
-      const group: TreeNode = { key, kind: 'milestone', projectId: p, milestoneId: m, label: m ? milestoneMap.get(m)?.title || `未知里程碑 #${m}` : '未分配里程碑', dueDate: milestoneDate(milestoneMap.get(m)?.due_on) || milestoneDate(milestoneMap.get(m)?.title), count: 0, children: [] }
+      const group: TreeNode = { key, kind: 'milestone', projectId: p, milestoneId: m, label: m ? milestoneMap.get(m)?.title || `未知里程碑 #${m}` : '未分配里程碑', dueDate: calendarDate(milestoneMap.get(m)?.due_on) || calendarDate(milestoneMap.get(m)?.title), count: 0, children: [] }
       groups.set(key, group); root.children!.push(group)
     }
     const group = groups.get(key)!
-    group.children!.push({ key: `${key}:i:${issue.number}`, kind: 'issue', projectId: p, milestoneId: m, issueNumber: issue.number, issueId: issue.id, label: issue.title, count: 1, state: issue.state, assignees: issue.assignees || [], labels: issue.labels || [] })
+    group.children!.push({ key: `${key}:i:${issue.number}`, kind: 'issue', projectId: p, milestoneId: m, issueNumber: issue.number, issueId: issue.id, label: issue.title, count: 1, state: issue.state, dueDate: calendarDate(issue.due_date), assignees: issue.assignees || [], labels: issue.labels || [] })
     root.count++; group.count++
   }
   const compareProjects = projectOrder(projects, issues)
   const result = [...roots.values()].sort((a, b) => compareProjects(a.projectId!, b.projectId!))
-  for (const root of result) root.children!.sort((a, b) => {
-    const da = a.dueDate || '', db = b.dueDate || ''
-    return (da && db ? da.localeCompare(db) : da ? -1 : db ? 1 : 0) || a.label.localeCompare(b.label, 'zh-CN')
-  })
+  for (const root of result) root.children!.sort((a, b) => compareDueDates(a, b) || a.label.localeCompare(b.label, 'zh-CN'))
+  for (const group of groups.values()) group.children!.sort(compareDueDates)
   return result
 }

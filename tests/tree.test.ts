@@ -51,11 +51,18 @@ describe('三级工作树', () => {
     expect(buildTree('team/repo', issues, [project], [milestone], { ...all, state: 'closed' })[0].count).toBe(1)
     expect(filterIssues(issues, { ...all, assignees: ['other'] })).toHaveLength(0)
   })
-  it('里程碑按截止日期正序，无日期置后；工作内容按更新时间倒序', () => {
+  it('里程碑按截止日期正序，无日期置后，同日工作内容按更新时间倒序', () => {
     const later = { ...milestone, id: 11, due_on: '2026-12-01T00:00:00Z' }
     const tree = buildTree('team/repo', [issue, { ...issue, id: 2, number: 2, milestone: null }, { ...issue, id: 3, number: 3, milestone: later }, { ...issue, id: 4, number: 4, updated_at: '2026-11-10T00:00:00Z' }], [project], [milestone, later], all)
     expect(tree[0].children!.map(m => m.milestoneId)).toEqual([10, 11, 0])
     expect(tree[0].children![0].children!.map(i => i.issueNumber)).toEqual([4, 1])
+  })
+  it('里程碑内的工作内容按自身截止时间排序，无效或未设置的日期置后', () => {
+    const items = [null, '2026-12-09T23:00:00-08:00', '2026-11-30', '0001-01-01', '2026-11-30', '2026-02-30']
+      .map((due_date, i) => ({ ...issue, number: i + 1, due_date }))
+    const leaves = buildTree('team/repo', items, [project], [milestone], all)[0].children![0].children!
+    expect(leaves.map(node => node.issueNumber)).toEqual([5, 3, 2, 6, 4, 1])
+    expect(leaves.map(node => node.dueDate)).toEqual(['2026-11-30', '2026-11-30', '2026-12-09', '', '', ''])
   })
   it('没有截止日期时使用里程碑名称中的日期，未分配里程碑不着色', () => {
     const named = { ...milestone, due_on: '0001-01-01T00:00:00Z', title: '2026-11-06' }

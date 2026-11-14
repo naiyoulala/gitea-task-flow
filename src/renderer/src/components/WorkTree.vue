@@ -6,11 +6,13 @@ import { Folder, Flag, Plus, SetUp, User as UserIcon } from '@element-plus/icons
 import type { IssueChange, TreeNode } from '../../../shared/types'
 import type { ProjectOption } from '../../../shared/tree'
 import { milestoneTiming } from '../../../shared/milestones'
+import { localDay } from '../../../shared/dates'
+import IssueDeadline from './IssueDeadline.vue'
 import { useWorkspace } from '../store'
 import { labelStyle } from '../labelColors'
 import { textSearchKeys, matchesText } from '../textSearch'
 
-const props = defineProps<{ tree: TreeNode[]; projects: ProjectOption[]; projectKeys: string[]; pending: boolean; active?: boolean }>()
+const props = defineProps<{ tree: TreeNode[]; today: Date; projects: ProjectOption[]; projectKeys: string[]; pending: boolean; active?: boolean }>()
 const emit = defineEmits<{
   'update:projectKeys': [value: string[]]
   select: [node: TreeNode]
@@ -28,9 +30,7 @@ function changeTitle(node: TreeNode): string {
   const value = change(node)
   return [value?.kind === 'new' ? '新增工作内容' : '', value?.body ? '正文已修改' : '', value?.comments ? '评论数增加' : ''].filter(Boolean).join('；')
 }
-const today = ref(new Date())
-let dayTimer: ReturnType<typeof setInterval> | undefined
-function updateDay(): void { today.value = new Date() }
+const todayDate = computed(() => localDay(props.today))
 const treeRef = ref<TreeInstance | TreeV2Instance>()
 const virtualized = computed(() => Object.values(store.workspaces).reduce((sum, workspace) => sum + workspace.snapshot.issues.length, 0) > 300)
 const virtualTree = () => treeRef.value as TreeV2Instance | undefined
@@ -176,8 +176,6 @@ watch(() => props.tree, closeMenu)
 onMounted(() => {
   resizeObserver = new ResizeObserver(entries => { treeHeight.value = Math.max(42, Math.floor(entries[0].contentRect.height)) })
   if (treeScroll.value) resizeObserver.observe(treeScroll.value)
-  dayTimer = setInterval(updateDay, 60000)
-  window.addEventListener('focus', updateDay)
   document.addEventListener('pointerdown', outside)
   document.addEventListener('keydown', keydown)
   window.addEventListener('resize', closeMenu)
@@ -185,8 +183,6 @@ onMounted(() => {
 })
 onBeforeUnmount(() => {
   resizeObserver?.disconnect()
-  clearInterval(dayTimer)
-  window.removeEventListener('focus', updateDay)
   document.removeEventListener('pointerdown', outside)
   document.removeEventListener('keydown', keydown)
   window.removeEventListener('resize', closeMenu)
@@ -222,6 +218,7 @@ onBeforeUnmount(() => {
             <div v-if="data.kind === 'issue'" class="tree-issue-content">
               <div class="tree-issue-heading"><span class="tree-node-text"><small>#{{ data.issueNumber }}</small>{{ data.label }}</span><span v-if="change(data)" class="issue-change-badge" :class="change(data)?.kind" :title="changeTitle(data)" :aria-label="changeTitle(data)">{{ change(data)?.kind === 'new' ? '新增' : '有变更' }}</span></div>
               <div class="tree-issue-meta">
+                <IssueDeadline v-if="data.dueDate" class="tree-deadline" :day="data.dueDate" :state="data.state" :today="todayDate"/>
                 <span class="tree-assignees" :title="`负责人：${assignees(data)}`"><el-icon><UserIcon/></el-icon>{{ assignees(data) }}</span>
                 <span v-for="label in data.labels?.slice(0, 2)" :key="label.id" class="tree-label gitea-label" :style="labelStyle(label.color)" :title="label.name">{{ label.name }}</span>
                 <span v-if="data.labels?.length > 2" class="tree-label-more" :title="data.labels.slice(2).map((label: { name: string }) => label.name).join('、')">+{{ data.labels.length - 2 }}</span>
@@ -276,6 +273,14 @@ onBeforeUnmount(() => {
 .tree-assignees .el-icon { flex-shrink: 0; }
 .tree-label { min-width: 0; max-width: 28%; padding: 0 4px; border-radius: 3px; background: var(--tf-accent-soft); color: var(--tf-accent-text); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; line-height: 15px; }
 .tree-label-more { flex-shrink: 0; }
+.tree-scroll :deep(.el-tree-node > .el-tree-node__content:has(.tree-deadline[data-tone])) {
+  background-color: var(--deadline-bg);
+  box-shadow: inset 3px 0 var(--deadline-accent);
+}
+.tree-scroll :deep(.el-tree-node:is(.is-current, :focus-visible) > .el-tree-node__content:has(.tree-deadline[data-tone])) {
+  outline: 1px solid var(--el-color-primary);
+  outline-offset: -1px;
+}
 .tree-no-label { color: var(--tf-faint); }
 .tree-context-menu { position: fixed; z-index: 3000; width: 180px; padding: 4px; border: 1px solid var(--tf-border); border-radius: 6px; background: var(--tf-surface); box-shadow: 0 4px 16px #0002; }
 .tree-context-menu button { display: block; width: 100%; border: 0; border-radius: 3px; padding: 7px 10px; background: transparent; color: var(--tf-text); text-align: left; font: inherit; font-size: 13px; cursor: pointer; }

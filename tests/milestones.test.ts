@@ -1,5 +1,6 @@
 import { expect, it } from 'vitest'
-import { fridayMilestone, milestoneDate, milestoneTiming } from '../src/shared/milestones'
+import { fridayMilestone, milestoneTiming } from '../src/shared/milestones'
+import { calendarDate } from '../src/shared/dates'
 
 it('按本地周一至周日判断当周，过期优先红色，今天仍为绿色', () => {
   const now = new Date(2026, 10, 11, 12)
@@ -14,8 +15,8 @@ it('按本地周一至周日判断当周，过期优先红色，今天仍为绿�
 })
 it('跨年周及无效日期不发生时区偏移', () => {
   expect(milestoneTiming('2027-01-03', new Date(2026, 11, 30))).toBe('this-week')
-  expect(milestoneDate('2026-11-13T23:00:00-08:00')).toBe('2026-11-13')
-  expect(milestoneDate('2026-02-30')).toBe('')
+  expect(calendarDate('2026-11-13T23:00:00-08:00')).toBe('2026-11-13')
+  expect(calendarDate('2026-02-30')).toBe('')
   expect(milestoneTiming('0001-01-01T00:00:00Z')).toBe('')
   expect(milestoneTiming(null)).toBe('')
 })

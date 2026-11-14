@@ -13,11 +13,20 @@ const projects = [{ id: 1, title: '平台建设' }, { id: 2, title: '交付协�
 const milestones = [{ id: 1, title: '需求梳理' }, { id: 2, title: '开发与联调' }, { id: 3, title: '交付验收' }]
 const labels = [{ id: 1, name: '紧急', color: 'e53935' }, { id: 2, name: '协作', color: '27845f' }, { id: 3, name: '完整显示的第三个标签', color: '456fc3' }]
 const titles = ['整理需求清单并确认本周交付范围', '完成接口联调与异常场景验证', '同步项目进展与待解决问题', '检查跨仓库协作流程与权限', '汇总验收结果并补充操作说明', '这是一条需要完整展示的长标题：确认所有负责人和标签都能显示，并检查连续字符ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789不会超出卡片']
+const today = new Date()
+today.setHours(12, 0, 0, 0)
+function dueIn(days) {
+  return new Date(Date.UTC(today.getFullYear(), today.getMonth(), today.getDate() + days)).toISOString()
+}
+const deadlines = { 1: dueIn(-1), 2: dueIn(6), 4: dueIn(7), 7: dueIn(-3) }
 function snapshot(repository, size = 24) {
   return { repository, projects, milestones, labels, assignees: [user, reviewer], localChanges: { revision: 1, items: { 1: { kind: 'new', body: false, comments: false }, 2: { kind: 'changed', body: true, comments: true } } },
     issues: Array.from({ length: size }, (_, index) => ({ id: index + 1, number: index + 1, title: `${repository.name} · ${titles[index % titles.length]}`, body: '模拟工作说明', project_id: index < size / 2 ? 1 : 2, milestone: milestones[index % 3], state: index % 7 === 6 ? 'closed' : 'open', assignees: index % 4 ? index % 4 === 1 ? [reviewer] : [user, reviewer] : [], labels: index % 2 ? labels : [], user, comments: 0, created_at: new Date().toISOString(), updated_at: new Date().toISOString(), html_url: 'https://example.test' })) }
 }
 const snapshots = Object.fromEntries(repositories.map(repo => [repo.full_name, snapshot(repo)]))
+for (const workspace of Object.values(snapshots)) {
+  for (const issue of workspace.issues) issue.due_date = deadlines[issue.number] ?? null
+}
 const errors = [], requests = []
 let vite, browser, page
 try {
@@ -26,6 +35,7 @@ try {
   await vite.listen()
   browser = await chromium.launch({ channel: 'msedge', headless: true })
   page = await browser.newPage({ viewport: { width: 1440, height: 960 } })
+  await page.clock.setFixedTime(today)
   page.on('pageerror', error => errors.push(error.message))
   await page.route('**/__taskflow', async route => {
     const { method, args } = route.request().postDataJSON()
@@ -43,6 +53,14 @@ try {
   await page.locator('.tree-node.issue').first().waitFor()
   const toggle = page.getByRole('button', { name: '数据看板', exact: true })
   const cards = page.locator('.dashboard-issue')
+  const card = number => page.locator(`.dashboard-issue[data-repo="test/alpha"][data-issue-number="${number}"]`)
+  const treeColors = {}
+  for (const dark of [false, true]) {
+    await page.evaluate(dark => document.documentElement.classList.toggle('dark', dark), dark)
+    treeColors[dark] = await Promise.all([1, 2].map(number => page.locator(`.tree-node.issue[data-repo="test/alpha"][data-issue-number="${number}"]`)
+      .evaluate(node => getComputedStyle(node.closest('.el-tree-node__content')).backgroundColor)))
+    assert.notEqual(...treeColors[dark])
+  }
   const waitCount = count => page.waitForFunction(count => document.querySelectorAll('.dashboard-issue').length === count, count)
   const checkSelectionColors = async (selector, dark) => {
     const colors = await page.locator(selector).evaluateAll(nodes => nodes.map(node => {
@@ -77,6 +95,13 @@ try {
   assert.equal((await toggle.innerText()).trim(), '')
   assert.ok((await toggle.boundingBox()).x < (await page.getByRole('button', { name: '刷新', exact: true }).boundingBox()).x)
   assert.equal(await page.locator('.dashboard-change').count(), 4)
+  assert.deepEqual(await card(1).locator('xpath=ancestor::ul').locator('button').evaluateAll(nodes => nodes.map(node => Number(node.dataset.issueNumber))), [1, 4, 10])
+  assert.equal(await card(1).locator('time').innerText(), `${deadlines[1].slice(0, 10)} · 已逾期 1 天`)
+  assert.equal(await card(2).locator('time').innerText(), `${deadlines[2].slice(0, 10)} · 剩余 6 天`)
+  assert.equal(await card(2).locator('time').getAttribute('data-tone'), 'soon')
+  assert.equal(await card(4).locator('time').innerText(), `${deadlines[4].slice(0, 10)} 截止`)
+  assert.equal(await card(4).locator('time').getAttribute('data-tone'), null)
+  assert.equal(await card(10).locator('time').count(), 0)
   assert.ok(await page.locator('.dashboard-labels').getByText(labels[2].name, { exact: true }).count() > 0)
   // Settings stay centered in either view, including narrow windows and display zoom.
   for (const dashboard of [true, false]) {
@@ -106,6 +131,11 @@ try {
   // Both themes retain full-content JPEG export despite the bounded dashboard viewport.
   for (const dark of [false, true]) {
     await page.evaluate(dark => document.documentElement.classList.toggle('dark', dark), dark)
+    for (const number of [1, 2]) {
+      await card(number).hover()
+      assert.equal(await card(number).evaluate(node => getComputedStyle(node).backgroundColor), treeColors[dark][number - 1])
+    }
+    await page.mouse.move(10, 10)
     await page.screenshot({ path: resolve(`test-results/dashboard-${dark ? 'dark' : 'light'}.png`), fullPage: true, animations: 'disabled' })
     const downloadPromise = page.waitForEvent('download')
     await page.getByRole('button', { name: '导出 JPEG', exact: true }).click()
@@ -245,6 +275,8 @@ try {
   await page.getByRole('option', { name: '全部状态', exact: true }).click()
   await waitCount(48)
   assert.equal(await page.locator('.dashboard-issue.closed').count(), 6)
+  assert.equal(await card(7).locator('time').innerText(), `${deadlines[7].slice(0, 10)} 截止`)
+  assert.equal(await card(7).locator('time').getAttribute('data-tone'), null)
   await page.locator('.state-select').click()
   await page.getByRole('option', { name: '未关闭', exact: true }).click()
   await waitCount(openIssues.length)

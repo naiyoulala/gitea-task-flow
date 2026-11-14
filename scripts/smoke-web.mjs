@@ -18,7 +18,7 @@ issue.labels = [{ id: 1, name: '待验收', color: 'abcdef' }, { id: 2, name: '�
 const labels = [...issue.labels, { id: 4, name: '已验证', color: '00aa00' }]
 issue.due_date = '2026-12-01T00:00:00Z'
 const otherProject = { ...project, id: 2, title: '另一个项目' }
-const otherIssue = { ...issue, id: 2, number: 2, title: '右键操作目标', project_id: 2 }
+const otherIssue = { ...issue, id: 2, number: 2, title: '右键操作目标', project_id: 2, due_date: '2026-11-10T00:00:00Z' }
 const issues = [issue, otherIssue, { ...issue, id: 3, number: 3, title: '未分配工作', project_id: 0, milestone: pastMilestone, assignees: null, labels: [] }]
 const secondIssue = { ...issue, title: '第二仓库同编号工作', html_url: 'https://example.test/team/other/issues/1' }
 const comments = []
@@ -238,7 +238,13 @@ try {
   await page.waitForFunction(() => document.querySelectorAll('.tree-node.issue').length === 3)
   assert.equal(await page.locator('.label-row .gitea-label').first().evaluate(el => getComputedStyle(el).backgroundColor), 'rgb(171, 205, 239)')
   assert.equal(await firstIssue.locator('.tree-label').first().evaluate(el => getComputedStyle(el).backgroundColor), 'rgb(171, 205, 239)')
-  assert.equal(await page.locator('.metadata-grid').getByText('截止日期', { exact: true }).count(), 0)
+  const detailDeadline = page.locator('.metadata-grid > div').filter({ has: page.getByText('截止时间', { exact: true }) })
+  await detailDeadline.getByText('2026-12-01', { exact: true }).waitFor()
+  await firstIssue.getByText('2026-12-01 截止', { exact: true }).waitFor()
+  const overdue = page.locator('.tree-node.issue[data-issue-number="2"] .tree-deadline')
+  await overdue.filter({ hasText: '已逾期 1 天' }).waitFor()
+  const rowBackground = locator => locator.evaluate(el => getComputedStyle(el.closest('.el-tree-node__content')).backgroundColor)
+  assert.equal(await rowBackground(overdue), 'rgb(112, 37, 48)')
   await page.locator('.tree-node.milestone.this-week').first().waitFor()
   await page.locator('.tree-node.milestone.overdue[title="2026-11-06"]').waitFor()
   assert.equal(await page.getByRole('button', { name: '连接设置', exact: true }).innerText(), '')
@@ -354,7 +360,10 @@ try {
   await page.keyboard.press('Escape')
   assert.match(await create.locator('.el-select').nth(0).innerText(), /另一个项目/)
   assert.match(await create.locator('.el-select').nth(1).innerText(), /2026-11-20/)
-  assert.equal(await create.getByText('截止日期', { exact: true }).count(), 0)
+  const newDeadline = create.getByPlaceholder('选择截止日期')
+  assert.equal(await newDeadline.inputValue(), '')
+  await newDeadline.fill('2026-11-13')
+  await newDeadline.press('Enter')
   for (const [name, query, option] of [
     ['项目', 'webtsxm', project.title],
     ['里程碑', '1120', milestone.title],
@@ -380,6 +389,12 @@ try {
   assert.equal(issues.at(-1).project_id, 2)
   assert.equal(issues.at(-1).milestone.id, 1)
   assert.deepEqual(issues.at(-1).labels.map(label => label.id), [4])
+  assert.equal(issues.at(-1).due_date, '2026-11-13T00:00:00Z')
+  await detailDeadline.getByText('2026-11-13', { exact: true }).waitFor()
+  const soon = page.locator(`.tree-node.issue[data-issue-number="${issues.at(-1).number}"] .tree-deadline`)
+  await soon.filter({ hasText: '剩余 2 天' }).waitFor()
+  assert.equal(await rowBackground(soon), 'rgb(73, 52, 31)')
+  await page.screenshot({ path: resolve('test-results/issue-deadlines-dark.png'), animations: 'disabled' })
   await projectFilter.hover()
   await projectFilter.locator('.el-select__clear').click()
   await firstIssue.click()
@@ -404,10 +419,11 @@ try {
   await firstIssue.waitFor()
   assert.equal(issue.state, 'open')
   assert.equal(writes, 6)
-  // Editing labels replaces the full set; dates remain untouched when the field is absent.
+  // Editing only labels preserves the deadline.
   await page.getByRole('button', { name: '编辑', exact: true }).click()
   const labelSelect = edit.locator('.el-select').nth(3)
-  assert.equal(await edit.getByText('截止日期', { exact: true }).count(), 0)
+  const editDeadline = edit.getByPlaceholder('选择截止日期')
+  assert.equal(await editDeadline.inputValue(), '2026-12-01')
   assert.match(await labelSelect.innerText(), /待验收/)
   await labelSelect.hover()
   await labelSelect.locator('.el-select__clear').click()
@@ -417,6 +433,8 @@ try {
   assert.deepEqual(issue.labels, [])
   assert.equal(issue.due_date, '2026-12-01T00:00:00Z')
   await page.getByRole('button', { name: '编辑', exact: true }).click()
+  await editDeadline.fill('2026-11-15')
+  await editDeadline.press('Enter')
   await labelSelect.click()
   await page.getByRole('option', { name: '已验证', exact: true }).click()
   await edit.locator('input').first().click()
@@ -425,7 +443,16 @@ try {
   await edit.waitFor({ state: 'hidden' })
   await firstIssue.locator('.tree-label').getByText('已验证', { exact: true }).waitFor()
   assert.deepEqual(issue.labels.map(label => label.id), [4])
-  assert.equal(issue.due_date, '2026-12-01T00:00:00Z')
+  assert.equal(issue.due_date, '2026-11-15T00:00:00Z')
+  await firstIssue.getByText('剩余 4 天', { exact: true }).waitFor()
+  await page.getByRole('button', { name: '编辑', exact: true }).click()
+  await editDeadline.hover()
+  await edit.locator('.el-date-editor .clear-icon').click()
+  await edit.getByRole('button', { name: '保存', exact: true }).click()
+  await edit.waitFor({ state: 'hidden' })
+  await detailDeadline.getByText('未设置', { exact: true }).waitFor()
+  assert.equal(issue.due_date, null)
+  assert.equal(await firstIssue.locator('.tree-deadline').count(), 0)
   await page.getByRole('button', { name: '编辑', exact: true }).click()
   await labelSelect.click()
   await page.getByRole('option', { name: '待验收', exact: true }).click()

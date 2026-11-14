@@ -1,5 +1,6 @@
 import type { Attachment, AttachmentUpload, Comment, ConnectionInput, GroupInput, ImageUpload, Issue, IssueInput, IssueDateRange, IssueState, Label, LabelInput, Milestone, Project, Repository, Snapshot, User } from '../shared/types'
 import { recentIssueRange } from '../shared/issueRange'
+import { calendarDate } from '../shared/dates'
 import { IMAGE_MIME_TYPES, MAX_IMAGE_BYTES, imageMime } from '../shared/images'
 import { MAX_ATTACHMENT_BYTES } from '../shared/attachments'
 import type { IssueDetail, TimelineEvent } from '../shared/types'
@@ -17,11 +18,11 @@ export function assertTitle(value: unknown): asserts value is string {
 }
 export function dateValue(value: string): string | undefined {
   if (!value) return undefined
-  if (!/^\d{4}-\d{2}-\d{2}$/.test(value) || new Date(`${value}T00:00:00Z`).toISOString().slice(0, 10) !== value) throw new ApiError('VALIDATION', '日期格式应为 YYYY-MM-DD。')
+  if (calendarDate(value) !== value) throw new ApiError('VALIDATION', '日期格式应为 YYYY-MM-DD。')
   return `${value}T00:00:00Z`
 }
 function issueComparable(i: Issue): string {
-  return JSON.stringify([i.title, i.body || '', i.state, i.project_id || 0, i.milestone?.id || 0, (i.assignees || []).map(a => a.login).sort(), i.due_date?.slice(0, 10) || '', labelIds(i.labels)])
+  return JSON.stringify([i.title, i.body || '', i.state, i.project_id || 0, i.milestone?.id || 0, (i.assignees || []).map(a => a.login).sort(), calendarDate(i.due_date), labelIds(i.labels)])
 }
 function labelIds(labels: Label[] | null | undefined): number[] { return (labels || []).map(label => label.id).sort((a, b) => a - b) }
 export function issuePayload(input: IssueInput, original?: Issue): Record<string, unknown> {
@@ -30,8 +31,7 @@ export function issuePayload(input: IssueInput, original?: Issue): Record<string
   const payload: Record<string, unknown> = { title: input.title.trim(), body: input.body, project: input.project, milestone: input.milestone, assignees: input.assignees }
   if (!Array.isArray(input.labels) || input.labels.some(id => !Number.isSafeInteger(id) || id <= 0)) throw new ApiError('VALIDATION', '标签参数无效，请重新选择标签。')
   if (!original) payload.labels = [...new Set(input.labels)]
-  // Omitted dates are preserved; the editor no longer exposes a date field.
-  if (input.dueDate !== undefined) {
+  if (input.dueDate !== undefined && input.dueDate !== calendarDate(original?.due_date)) {
     if (typeof input.dueDate !== 'string') throw new ApiError('VALIDATION', '日期参数无效。')
     const date = dateValue(input.dueDate)
     if (date) payload.due_date = date

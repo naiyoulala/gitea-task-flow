@@ -3,6 +3,7 @@ import { computed, nextTick, reactive, ref, watch } from 'vue'
 import { ElMessage, ElMessageBox, type InputInstance } from 'element-plus'
 import { useWorkspace, plain, unwrap, UiError } from '../store'
 import type { Issue, IssueInput } from '../../../shared/types'
+import { calendarDate } from '../../../shared/dates'
 import { readAttachment, validateFiles } from '../attachmentFiles'
 import AttachmentButton from './AttachmentButton.vue'
 import { DraftImages } from '../draftImages'
@@ -53,6 +54,7 @@ function fill(issue?: Issue): void {
   projectQuery.value = milestoneQuery.value = labelQuery.value = ''
   baseline.value = issue ? plain(issue) : undefined
   Object.assign(form, { title: issue?.title || '', body: issue?.body || '', project: issue ? issue.project_id || 0 : store.snapshot?.projects.some(p => p.id === props.projectId && !p.is_closed) ? props.projectId! : 0, milestone: issue ? issue.milestone?.id || 0 : openMilestones.value.some(m => m.id === props.milestoneId) ? props.milestoneId : 0, assignees: issue?.assignees?.map(a => a.login) || [], labels: issue?.labels?.map(label => label.id) || [] })
+  form.dueDate = calendarDate(issue?.due_date)
   initial.value = JSON.stringify(form)
 }
 watch(() => props.modelValue, value => { if (value) { images.clear(); createdPending.value = false; fill(props.original); conflict.value = false; partialSave.value = false; preservedDraft.value = '' } else { images.clear(); emit('dirty', false) } })
@@ -137,6 +139,7 @@ async function reload(): Promise<void> {
           <template #tag="{ data, deleteTag, selectDisabled }"><div v-for="item in data" :key="item.value" class="el-select__selected-item"><el-tag class="gitea-label" :style="labelStyle(labels.find(label => label.id === item.value)?.color)" :closable="!selectDisabled && !item.isDisabled" disable-transitions @close="deleteTag($event, item)"><span class="el-select__tags-text">{{ item.currentLabel }}</span></el-tag></div></template>
           <el-option v-for="{ label, keys } in labelIndex" v-show="matchesText(keys, labelQuery)" :key="label.id" :label="label.name + (label.is_archived ? '（已归档）' : '')" :value="label.id" :disabled="label.is_archived && !form.labels.includes(label.id)"><span class="gitea-label label-chip" :style="labelStyle(label.color)">{{ label.name }}{{ label.is_archived ? '（已归档）' : '' }}</span></el-option>
         </el-select></el-form-item>
+        <el-form-item label="截止时间"><el-date-picker v-model="form.dueDate" type="date" format="YYYY-MM-DD" value-format="YYYY-MM-DD" value-on-clear="" placeholder="选择截止日期" aria-label="截止时间"/></el-form-item>
       </div>
       <el-form-item label="工作说明 · Markdown"><el-input ref="bodyInput" v-model="form.body" class="issue-body-editor" type="textarea" :rows="10" placeholder="目标、实施说明、验收标准…（可粘贴或拖入附件）" @paste="pasteImage" @dragover.prevent @drop="dropFiles"/><div class="attachment-toolbar"><AttachmentButton :disabled="saving || !store.canWrite" @files="addFiles"/><span class="image-draft-hint">{{ pendingImages ? `${pendingImages} 个附件待上传，保存时上传到 Gitea` : '支持选择、拖入或粘贴文件（单个 ≤10 MB），保存时上传' }}</span></div></el-form-item>
       <el-collapse v-if="preservedDraft"><el-collapse-item title="冲突前的草稿（供复制和合并）" name="draft"><el-input :model-value="preservedDraft" type="textarea" :rows="8" readonly /></el-collapse-item></el-collapse>

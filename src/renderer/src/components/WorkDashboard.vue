@@ -5,17 +5,20 @@ import { ArrowLeft, Download, Folder, Flag, User as UserIcon } from '@element-pl
 import type { TreeNode } from '../../../shared/types'
 import type { ProjectOption } from '../../../shared/tree'
 import { milestoneTiming } from '../../../shared/milestones'
+import { localDay } from '../../../shared/dates'
+import IssueDeadline from './IssueDeadline.vue'
 import { labelStyle } from '../labelColors'
 import { useWorkspace, unwrap } from '../store'
 import { dashboardJpeg } from '../dashboardImage'
 
-const props = defineProps<{ tree: TreeNode[]; projects: ProjectOption[]; projectKeys: string[]; pending: boolean }>()
+const props = defineProps<{ tree: TreeNode[]; today: Date; projects: ProjectOption[]; projectKeys: string[]; pending: boolean }>()
 const emit = defineEmits<{
   'update:projectKeys': [value: string[]]
   select: [node: TreeNode]
   back: []
 }>()
 const store = useWorkspace()
+const todayDate = computed(() => localDay(props.today))
 const dashboardElement = ref<HTMLElement>()
 const exporting = ref(false)
 async function exportImage(): Promise<void> {
@@ -67,13 +70,14 @@ function projectChanged(value: unknown): void {
           <h2><el-icon><Folder/></el-icon>{{ project.label }}<span>{{ project.count }} 项</span></h2>
         </header>
         <section v-for="milestone in project.children" :key="milestone.key" class="dashboard-milestone">
-          <h3 :class="milestoneTiming(milestone.dueDate)"><el-icon><Flag/></el-icon>{{ milestone.label }}<span>{{ milestone.count }} 项</span></h3>
+          <h3 :class="milestoneTiming(milestone.dueDate, today)"><el-icon><Flag/></el-icon>{{ milestone.label }}<span>{{ milestone.count }} 项</span></h3>
           <ul class="dashboard-issues">
             <li v-for="node in milestone.children" :key="node.key">
               <button class="dashboard-issue" :class="[change(node) ? `change-${change(node)?.kind}` : '', { closed: node.state === 'closed' }]" :data-repo="node.repo || store.context?.repo" :data-issue-number="node.issueNumber" :disabled="pending" @click="emit('select', node)">
                 <span class="dashboard-issue-title"><span class="dashboard-number">#{{ node.issueNumber }}</span>{{ node.label }}</span>
                 <span class="dashboard-issue-meta">
                   <span class="dashboard-state"><i class="task-dot" :class="{ complete: node.state === 'closed' }"></i>{{ node.state === 'closed' ? '已关闭' : '未关闭' }}</span>
+                  <IssueDeadline v-if="node.dueDate" :day="node.dueDate" :state="node.state" :today="todayDate" show-date/>
                   <span class="dashboard-assignees"><el-icon><UserIcon/></el-icon>{{ node.assignees?.map(user => user.full_name || user.login).join('、') || '未指派' }}</span>
                   <span v-if="change(node)" class="dashboard-change">{{ change(node)?.kind === 'new' ? '新增' : '有变更' }}</span>
                 </span>
@@ -130,7 +134,11 @@ function projectChanged(value: unknown): void {
 .dashboard-issue.change-new:hover { background: var(--tf-new-hover); }
 .dashboard-issue.change-changed:hover { background: var(--tf-changed-hover); }
 .dashboard-change { border: 1px solid currentColor; border-radius: 3px; padding: 0 4px; }
-.change-new .dashboard-change { color: var(--tf-new-text); }
-.change-changed .dashboard-change { color: var(--tf-changed-text); }
+.change-new .dashboard-change { color: var(--tf-new-text); background-color: var(--tf-new-badge); }
+.change-changed .dashboard-change { color: var(--tf-changed-text); background-color: var(--tf-changed-badge); }
+.dashboard-issue:has(.issue-deadline[data-tone]) {
+  background-color: var(--deadline-bg);
+  box-shadow: inset 3px 0 var(--deadline-accent);
+}
 @media (max-width: 700px) { .work-dashboard { padding: 10px 6px; } }
 </style>

@@ -10,7 +10,7 @@ import { labelStyle } from './labelColors'
 import { assigneeSearchKeys, matchesAssignee } from './assigneeSearch'
 import { textSearchKeys, matchesText } from './textSearch'
 import { inIssueRange, issueDateRange, recentIssueRange } from '../../shared/issueRange'
-import { milestoneDate } from '../../shared/milestones'
+import { calendarDate, localDay } from '../../shared/dates'
 import ConnectionDialog from './components/ConnectionDialog.vue'
 import IssueEditor from './components/IssueEditor.vue'
 import GroupManager from './components/GroupManager.vue'
@@ -40,6 +40,12 @@ sessionEvents.onmessage = event => {
   }
 }
 const dashboard = ref(false)
+const today = ref(new Date())
+let dayTimer: ReturnType<typeof setInterval>
+function updateDay(): void {
+  const now = new Date()
+  if (localDay(now) !== localDay(today.value)) today.value = now
+}
 watch(() => store.user, () => { dashboard.value = false })
 const workTree = ref<InstanceType<typeof WorkTree>>()
 const panels = ref<HTMLElement>()
@@ -122,7 +128,7 @@ const filterMilestones = computed(() => {
   const options = new Map((store.snapshot?.milestones || []).map(m => [m.id, m]))
   for (const item of store.snapshot?.issues || []) if (item.milestone && !options.has(item.milestone.id)) options.set(item.milestone.id, item.milestone)
   return [...options.values()].sort((a, b) => {
-    const da = milestoneDate(a.due_on) || milestoneDate(a.title), db = milestoneDate(b.due_on) || milestoneDate(b.title)
+    const da = calendarDate(a.due_on) || calendarDate(a.title), db = calendarDate(b.due_on) || calendarDate(b.title)
     return (da && db ? db.localeCompare(da) : da ? -1 : db ? 1 : 0) || a.title.localeCompare(b.title, 'zh-CN')
   })
 })
@@ -297,6 +303,8 @@ async function copyIssueUrl(url: string): Promise<void> {
   } catch (error) { report(error) }
 }
 onMounted(async () => {
+  dayTimer = setInterval(updateDay, 60000)
+  window.addEventListener('focus', updateDay)
   window.addEventListener('keydown', refreshShortcut)
   try {
     store.config = unwrap(await window.taskflow.config())
@@ -311,7 +319,12 @@ onMounted(async () => {
   }
   finally { booting.value = false }
 })
-onBeforeUnmount(() => { window.removeEventListener('keydown', refreshShortcut); sessionEvents.close() })
+onBeforeUnmount(() => {
+  clearInterval(dayTimer)
+  window.removeEventListener('focus', updateDay)
+  window.removeEventListener('keydown', refreshShortcut)
+  sessionEvents.close()
+})
 </script>
 
 <template>
@@ -365,9 +378,9 @@ onBeforeUnmount(() => { window.removeEventListener('keydown', refreshShortcut); 
       <el-alert v-if="store.stale" title="刷新失败，当前显示上次完整数据。请检查网络后重试。" type="warning" :closable="false"/>
       <el-alert v-if="store.changeWarning" :title="store.changeWarning" type="warning" :closable="false"/>
       <el-alert v-if="store.snapshot?.repository.archived" title="仓库已归档，当前为只读模式。" type="info" :closable="false"/>
-      <WorkDashboard v-if="dashboard" :tree="tree" :projects="projects" v-model:project-keys="projectKeys" :pending="pending" @select="selectDashboardNode" @back="dashboard = false"/>
+      <WorkDashboard v-if="dashboard" :tree="tree" :today="today" :projects="projects" v-model:project-keys="projectKeys" :pending="pending" @select="selectDashboardNode" @back="dashboard = false"/>
       <section v-show="!dashboard" ref="panels" class="workspace-panels" :style="detached ? undefined : panelResize.panelStyle.value" :class="{ resizable: !detached, 'detached-panel': detached, 'is-resizing': panelResize.dragging.value }">
-        <WorkTree v-if="!detached" ref="workTree" :active="!dashboard" :tree="tree" :projects="projects" v-model:project-keys="projectKeys" :pending="pending" @select="selectNode" @create="treeCreate" @change-state="treeChangeState" @copy-link="treeCopyLink" @open-window="treeOpenWindow" @manage="manager = true"/>
+        <WorkTree v-if="!detached" ref="workTree" :active="!dashboard" :tree="tree" :today="today" :projects="projects" v-model:project-keys="projectKeys" :pending="pending" @select="selectNode" @create="treeCreate" @change-state="treeChangeState" @copy-link="treeCopyLink" @open-window="treeOpenWindow" @manage="manager = true"/>
         <div v-if="!detached" class="workspace-divider" role="separator" tabindex="0" aria-label="调整工作目录宽度" aria-orientation="vertical"
           :aria-valuemin="Math.round(panelResize.minimum.value)" :aria-valuemax="Math.round(panelResize.maximum.value)" :aria-valuenow="panelResize.width.value" :aria-valuetext="`${panelResize.width.value} 像素`"
           title="拖动调整目录宽度，双击恢复默认" @pointerdown="panelResize.pointerDown" @pointermove="panelResize.pointerMove" @pointerup="panelResize.pointerUp" @pointercancel="panelResize.pointerCancel" @lostpointercapture="panelResize.finish()" @dblclick="panelResize.reset" @keydown="panelResize.keydown"/>
@@ -380,7 +393,13 @@ onBeforeUnmount(() => { window.removeEventListener('keydown', refreshShortcut); 
               <div class="issue-title-row"><el-tag :type="store.issue.state === 'open' ? 'success' : 'info'" effect="light">{{ store.issue.state === 'open' ? '未关闭' : '已关闭' }}</el-tag><span class="issue-id">工作内容 #{{ store.issue.number }}</span></div>
               <h2>{{ store.issue.title }}</h2>
               <div class="issue-byline"><span>{{ store.issue.user.full_name || store.issue.user.login }} 创建于 {{ date(store.issue.created_at) }}</span><div><el-button size="small" type="success" plain :icon="Edit" :disabled="pending || !store.canWrite" @click="editIssue">编辑</el-button><el-button size="small" :type="store.issue.state === 'open' ? 'danger' : 'success'" plain :icon="store.issue.state === 'open' ? CircleClose : Refresh" :disabled="pending || !store.canWrite" @click="changeState()">{{ store.issue.state === 'open' ? '关闭' : '重新打开' }}</el-button></div></div>
-              <div class="metadata-grid"><div><label>负责人</label><span>{{ store.issue.assignees?.map(u => u.full_name || u.login).join('、') || '未指派' }}</span></div><div><label>所属项目</label><span>{{ projectName }}</span></div><div><label>里程碑</label><span>{{ store.issue.milestone?.title || '未分配里程碑' }}</span></div><div class="label-row"><label>标签</label><div class="metadata-labels"><span v-if="!store.issue.labels?.length" class="muted">暂无标签</span><el-tag v-for="label in store.issue.labels" :key="label.id" class="gitea-label" :style="labelStyle(label.color)" size="small">{{ label.name }}</el-tag></div></div></div>
+              <div class="metadata-grid">
+                <div><label>负责人</label><span>{{ store.issue.assignees?.map(u => u.full_name || u.login).join('、') || '未指派' }}</span></div>
+                <div><label>所属项目</label><span>{{ projectName }}</span></div>
+                <div><label>里程碑</label><span>{{ store.issue.milestone?.title || '未分配里程碑' }}</span></div>
+                <div><label>截止时间</label><span>{{ calendarDate(store.issue.due_date) || '未设置' }}</span></div>
+                <div class="label-row"><label>标签</label><div class="metadata-labels"><span v-if="!store.issue.labels?.length" class="muted">暂无标签</span><el-tag v-for="label in store.issue.labels" :key="label.id" class="gitea-label" :style="labelStyle(label.color)" size="small">{{ label.name }}</el-tag></div></div>
+              </div>
               <div class="section-label">工作说明</div><MarkdownBody v-if="store.issue.body" :text="store.issue.body" :base-url="store.issue.html_url" :issue-number="store.issue.number"/><p v-else class="empty-description">暂无工作说明，点击编辑补充目标与实施细节。</p>
               <div class="comments-heading"><strong>讨论与进展 <span>{{ store.comments.length }} 条讨论 · {{ store.changes.length }} 条变更</span></strong><span>更新于 {{ date(store.issue.updated_at) }}</span></div>
               <IssueTimeline :issue="store.issue" :comments="store.comments" :changes="store.changes" :projects="store.snapshot?.projects || []" :warning="store.timelineWarning"/>

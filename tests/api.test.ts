@@ -70,6 +70,10 @@ describe('Gitea API', () => {
   it('新建和编辑字段转换，清除关联和日期并带上正文版本', async () => {
     expect(issuePayload({ ...input, project: 0, milestone: 0, assignees: [], dueDate: '' }, issue)).toMatchObject({ project: 0, milestone: 0, assignees: [], unset_due_date: true, content_version: 2 })
     expect(issuePayload(input).due_date).toBe('2026-11-13T00:00:00Z')
+    expect(issuePayload({ ...input, dueDate: '2026-11-14' }, issue).due_date).toBe('2026-11-14T00:00:00Z')
+    expect(issuePayload(input, issue)).not.toHaveProperty('due_date')
+    expect(issuePayload({ ...input, dueDate: '' }, { ...issue, due_date: null })).not.toHaveProperty('unset_due_date')
+    expect(() => issuePayload({ ...input, dueDate: '2026-13-01' })).toThrow('日期格式')
     const { client, fetcher } = clientWith([response(issue, 201), response(issue), response({ ...issue, project_id: 2 }, 201)])
     await client.saveIssue('team/repo', input)
     await client.saveIssue('team/repo', { ...input, project: 2 }, issue)
