@@ -26,13 +26,14 @@ try {
     page.on('pageerror', error => errors.push(error.message))
     const snapshots = Object.fromEntries(repositories.map(repository => [repository.full_name, { repository, projects, milestones: [], assignees: [user], labels: [],
       issues: Array.from({ length: size }, (_, index) => ({ id: index + 1, number: index + 1, title: `${repository.name} 工作 ${index + 1}`, body: '正文', project_id: [0, 2, 1, 99][index % 4], milestone: null, state: 'open', assignees: [user], labels: [], user, comments: 0, created_at: '2026-11-13T00:00:00Z', updated_at: '2026-11-13T00:00:00Z', due_date: null, html_url: `https://example.test/${repository.full_name}/issues/${index + 1}` })) }]))
-    await page.route('**/__taskflow', async route => {
+    await page.context().route('**/__taskflow', async route => {
       const { method, args } = route.request().postDataJSON()
       let data
       if (method === 'config') data = config
       else if (method === 'connect') data = { config, user, repositories }
       else if (method === 'selectRepository') data = { context: { generation: 1, repo: args[0] }, snapshot: snapshots[args[0]] }
       else if (method === 'refresh') data = snapshots[args[0].repo]
+      else if (method === 'issueWindowMetadata') { const { issues, ...metadata } = snapshots[args[0].repo]; data = metadata }
       else if (method === 'detail') data = { issue: snapshots[args[0].repo].issues.find(issue => issue.number === args[1]), comments: [], changes: [] }
       else throw new Error(`Unexpected method: ${method}`)
       await route.fulfill({ json: { ok: true, data } })
@@ -70,6 +71,18 @@ try {
     const targetNumber = Number(await target.getAttribute('data-issue-number'))
     const targetUrl = `https://example.test/test/beta/issues/${targetNumber}`
     const heading = await page.locator('.detail-panel h2').innerText()
+    await target.click({ button: 'right' })
+    const opened = page.context().waitForEvent('page')
+    await page.getByRole('menuitem', { name: '独立窗口打开', exact: true }).click()
+    const child = await opened
+    await child.getByRole('heading', { name: `beta 工作 ${targetNumber}`, exact: true }).waitFor()
+    assert.equal(await child.locator('.tree-panel').count(), 0)
+    assert.equal(await child.evaluate(() => window.opener === null), true)
+    await child.reload()
+    await child.getByRole('heading', { name: `beta 工作 ${targetNumber}`, exact: true }).waitFor()
+    await child.close()
+    assert.equal(await page.locator('.detail-panel h2').innerText(), heading)
+    assert.equal(await page.locator('.comment-editor textarea').inputValue(), '保留这份评论草稿')
     for (const zoom of [50, 150]) {
       await page.evaluate(async zoom => { const { useZoom } = await import('/src/zoom.ts'); await useZoom().setZoom(zoom) }, zoom)
       await target.evaluate(node => node.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, clientX: 1208, clientY: 869, button: 2 })))

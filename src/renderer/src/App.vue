@@ -3,6 +3,7 @@ import { computed, nextTick, onMounted, onBeforeUnmount, reactive, ref, watch } 
 import { ElMessage, ElMessageBox, type InputInstance } from 'element-plus'
 import { Plus, Refresh, Search, Setting, Folder, Flag, Document, ArrowRight, Connection, SwitchButton, Link, CopyDocument, Edit, CircleCheck, CircleClose, ChatDotRound, DataBoard } from '@element-plus/icons-vue'
 import { buildTree, filterIssues, projectOptions } from '../../shared/tree'
+import { readIssueWindow } from '../../shared/issueWindow'
 import type { Issue, IssueFilter, TreeNode } from '../../shared/types'
 import { useWorkspace, plain, unwrap } from './store'
 import { labelStyle } from './labelColors'
@@ -24,6 +25,20 @@ import AttachmentButton from './components/AttachmentButton.vue'
 import OverflowToolbar from './components/OverflowToolbar.vue'
 
 const store = useWorkspace()
+const detached = readIssueWindow(location.hash)
+const windowError = ref('')
+const sessionEvents = new BroadcastChannel('taskflow-session')
+let expired = false
+sessionEvents.onmessage = event => {
+  if (detached && event.data === 'logout') {
+    expired = true
+    store.clear()
+    editor.value = false
+    commentDraft.value = ''
+    windowError.value = '登录已退出，请从工作目录重新打开。'
+    document.title = '工作内容'
+  }
+}
 const dashboard = ref(false)
 watch(() => store.user, () => { dashboard.value = false })
 const workTree = ref<InstanceType<typeof WorkTree>>()
@@ -167,7 +182,27 @@ async function afterConnect(): Promise<void> {
   catch (error) { report(error) }
 }
 let refreshing = false
+async function loadDetachedIssue(): Promise<void> {
+  if (!detached || expired) return
+  windowError.value = ''
+  store.context = detached.context
+  try {
+    const metadata = unwrap(await window.taskflow.issueWindowMetadata(detached.context))
+    if (expired) return
+    store.snapshot = { ...metadata, issues: [] }
+    await store.selectIssue(detached.number)
+    if (store.issue) document.title = `#${detached.number} ${store.issue.title} · ${detached.context.repo}`
+  } catch (error) {
+    if (!expired) { store.clearDetail(); windowError.value = (error as Error).message || '工作内容加载失败。' }
+  }
+}
 async function refresh(): Promise<void> {
+  if (detached) {
+    if (refreshing || pending.value) return
+    refreshing = true
+    try { await loadDetachedIssue() } finally { refreshing = false }
+    return
+  }
   if (refreshing || pending.value || !store.user || !activeRepository.value) return
   refreshing = true
   try {
@@ -198,7 +233,7 @@ async function selectDashboardNode(node: TreeNode): Promise<void> {
 async function openSettings(): Promise<void> { if (await guardComment()) settings.value = true }
 async function logout(): Promise<void> {
   if (!await guardComment()) return
-  try { unwrap(await window.taskflow.logout()); store.clear(); store.user = undefined; store.repositories = []; store.config = unwrap(await window.taskflow.config()); ElMessage.success('已退出登录') }
+  try { unwrap(await window.taskflow.logout()); sessionEvents.postMessage('logout'); store.clear(); store.user = undefined; store.repositories = []; store.config = unwrap(await window.taskflow.config()); ElMessage.success('已退出登录') }
   catch (error) { report(error) }
 }
 async function createAt(node?: TreeNode): Promise<void> {
@@ -219,7 +254,7 @@ async function treeCreate(node?: TreeNode): Promise<void> {
 async function editIssue(): Promise<void> { if (!store.issue || !await guardComment()) return; editOriginal.value = plain(store.issue); editor.value = true }
 async function afterSave(issue: Issue): Promise<void> {
   store.acceptIssue(issue)
-  try { await store.refresh(); await store.selectIssue(issue.number) } catch (error) { ElMessage.warning(`已保存，但刷新失败：${(error as Error).message}`) }
+  try { if (!detached) await store.refresh(); await store.selectIssue(issue.number) } catch (error) { ElMessage.warning(`已保存，但刷新失败：${(error as Error).message}`) }
   if (store.issue?.number === issue.number) await workTree.value?.revealIssue(issue.number)
 }
 async function changeState(target = store.issue): Promise<void> {
@@ -230,7 +265,7 @@ async function changeState(target = store.issue): Promise<void> {
   try {
     const issue = unwrap(await window.taskflow.setIssueState(plain(store.context), original, original.state === 'open' ? 'closed' : 'open'))
     store.acceptIssue(issue, false); ElMessage.success(issue.state === 'closed' ? '工作内容已关闭' : '工作内容已重新打开')
-    try { await store.refresh(); if (store.issue?.number === issue.number) await store.selectIssue(issue.number) } catch (error) { ElMessage.warning(`状态已保存，但刷新失败：${(error as Error).message}`) }
+    try { if (!detached) await store.refresh(); if (store.issue?.number === issue.number) await store.selectIssue(issue.number) } catch (error) { ElMessage.warning(`状态已保存，但刷新失败：${(error as Error).message}`) }
   } catch (error) { report(error) }
   finally { mutating.value = false }
 }
@@ -250,6 +285,11 @@ async function treeCopyLink(node: TreeNode): Promise<void> {
   if (!issue) { ElMessage.warning('工作内容已不在当前目录中，请刷新后重试。'); return }
   await copyIssueUrl(issue.html_url)
 }
+async function treeOpenWindow(node: TreeNode): Promise<void> {
+  const context = node.repo ? store.workspaces[node.repo]?.context : store.context
+  if (!context || !node.issueNumber) return
+  try { unwrap(await window.taskflow.openIssueWindow(plain(context), node.issueNumber)) } catch (error) { report(error) }
+}
 async function copyIssueUrl(url: string): Promise<void> {
   try {
     unwrap(await window.taskflow.copyIssueLink(url))
@@ -260,19 +300,23 @@ onMounted(async () => {
   window.addEventListener('keydown', refreshShortcut)
   try {
     store.config = unwrap(await window.taskflow.config())
+    if (detached) { await loadDetachedIssue(); return }
     if (store.config.hasPassword) {
       const data = unwrap(await window.taskflow.connect()); store.user = data.user; store.repositories = data.repositories; store.config = data.config
       await afterConnect()
     }
-  } catch (error) { report(error); settings.value = true }
+  } catch (error) {
+    if (detached) windowError.value = (error as Error).message
+    else { report(error); settings.value = true }
+  }
   finally { booting.value = false }
 })
-onBeforeUnmount(() => window.removeEventListener('keydown', refreshShortcut))
+onBeforeUnmount(() => { window.removeEventListener('keydown', refreshShortcut); sessionEvents.close() })
 </script>
 
 <template>
   <div class="app-shell" :class="{ 'dashboard-mode': dashboard && store.user }">
-    <header class="app-header" :class="{ 'with-workspace': store.user, 'has-date-range': store.user && store.issueState !== 'open' }">
+    <header v-if="!detached" class="app-header" :class="{ 'with-workspace': store.user, 'has-date-range': store.user && store.issueState !== 'open' }">
       <div class="brand"><img class="brand-icon" src="/icon.svg" alt=""/><div><strong>Gitea工作管理</strong><span>GITEA TASK FLOW</span></div></div>
       <div class="header-separator"></div>
       <OverflowToolbar v-if="store.user" :items="toolbarItems">
@@ -312,7 +356,7 @@ onBeforeUnmount(() => window.removeEventListener('keydown', refreshShortcut))
       </div>
     </header>
 
-    <main v-if="!store.user" class="welcome" v-loading="booting">
+    <main v-if="!detached && !store.user" class="welcome" v-loading="booting">
       <div class="welcome-copy"><span class="eyebrow">从项目到每一项工作</span><h1>让团队工作<br/>清晰、有序。</h1><p>将 Gitea 仓库里的项目、里程碑和工作内容<br/>整合到一个专注的桌面工作空间。</p><el-button type="primary" size="large" :icon="Connection" @click="settings = true">连接 Gitea 仓库</el-button><small>项目视图 · 工作协作 · 进度跟踪</small></div>
       <div class="welcome-preview"><div class="preview-top"><span class="preview-dot"></span>工作空间 <span class="preview-badge">三级视图</span></div><div class="preview-project"><el-icon><Folder/></el-icon>项目</div><div class="preview-milestone"><el-icon><Flag/></el-icon>里程碑</div><div class="preview-task"><span class="task-dot"></span>梳理需求与实施计划 <span>进行中</span></div><div class="preview-task"><span class="task-dot"></span>协作推进与交付验收 <span>进行中</span></div><div class="preview-bottom"><el-icon><CircleCheck/></el-icon> 每一项工作，都有清晰的归属</div></div>
     </main>
@@ -322,16 +366,17 @@ onBeforeUnmount(() => window.removeEventListener('keydown', refreshShortcut))
       <el-alert v-if="store.changeWarning" :title="store.changeWarning" type="warning" :closable="false"/>
       <el-alert v-if="store.snapshot?.repository.archived" title="仓库已归档，当前为只读模式。" type="info" :closable="false"/>
       <WorkDashboard v-if="dashboard" :tree="tree" :projects="projects" v-model:project-keys="projectKeys" :pending="pending" @select="selectDashboardNode" @back="dashboard = false"/>
-      <section v-show="!dashboard" ref="panels" class="workspace-panels resizable" :style="panelResize.panelStyle.value" :class="{ 'is-resizing': panelResize.dragging.value }">
-        <WorkTree ref="workTree" :active="!dashboard" :tree="tree" :projects="projects" v-model:project-keys="projectKeys" :pending="pending" @select="selectNode" @create="treeCreate" @change-state="treeChangeState" @copy-link="treeCopyLink" @manage="manager = true"/>
-        <div class="workspace-divider" role="separator" tabindex="0" aria-label="调整工作目录宽度" aria-orientation="vertical"
+      <section v-show="!dashboard" ref="panels" class="workspace-panels" :style="detached ? undefined : panelResize.panelStyle.value" :class="{ resizable: !detached, 'detached-panel': detached, 'is-resizing': panelResize.dragging.value }">
+        <WorkTree v-if="!detached" ref="workTree" :active="!dashboard" :tree="tree" :projects="projects" v-model:project-keys="projectKeys" :pending="pending" @select="selectNode" @create="treeCreate" @change-state="treeChangeState" @copy-link="treeCopyLink" @open-window="treeOpenWindow" @manage="manager = true"/>
+        <div v-if="!detached" class="workspace-divider" role="separator" tabindex="0" aria-label="调整工作目录宽度" aria-orientation="vertical"
           :aria-valuemin="Math.round(panelResize.minimum.value)" :aria-valuemax="Math.round(panelResize.maximum.value)" :aria-valuenow="panelResize.width.value" :aria-valuetext="`${panelResize.width.value} 像素`"
           title="拖动调整目录宽度，双击恢复默认" @pointerdown="panelResize.pointerDown" @pointermove="panelResize.pointerMove" @pointerup="panelResize.pointerUp" @pointercancel="panelResize.pointerCancel" @lostpointercapture="panelResize.finish()" @dblclick="panelResize.reset" @keydown="panelResize.keydown"/>
-        <section class="detail-panel" v-loading="store.detailLoading">
+        <section class="detail-panel" v-loading="store.detailLoading || (detached && booting)">
+          <div v-if="detached" class="detached-toolbar"><strong>{{ detached.context.repo }} · #{{ detached.number }}</strong><el-button text :icon="Refresh" :disabled="pending || expired" @click="refresh">刷新</el-button></div>
           <template v-if="store.issue">
             <div class="detail-breadcrumb"><template v-if="Object.keys(store.workspaces).length > 1">{{ store.context?.repo }}<el-icon><ArrowRight/></el-icon></template>{{ projectName }}<el-icon><ArrowRight/></el-icon>{{ store.issue.milestone?.title || '未分配里程碑' }}<el-icon><ArrowRight/></el-icon>#{{ store.issue.number }}<div class="detail-link-actions"><el-button text :icon="CopyDocument" class="external-button" @click="copyIssueLink">复制 Gitea 链接地址</el-button><el-button text :icon="Link" class="external-button" @click="openExternal">在 Gitea 中打开</el-button></div></div>
             <div class="detail-scroll">
-              <el-alert v-if="!selectedVisible" title="此工作内容不符合当前筛选条件，已从左侧目录隐藏。" type="info" :closable="false"/>
+              <el-alert v-if="!detached && !selectedVisible" title="此工作内容不符合当前筛选条件，已从左侧目录隐藏。" type="info" :closable="false"/>
               <div class="issue-title-row"><el-tag :type="store.issue.state === 'open' ? 'success' : 'info'" effect="light">{{ store.issue.state === 'open' ? '未关闭' : '已关闭' }}</el-tag><span class="issue-id">工作内容 #{{ store.issue.number }}</span></div>
               <h2>{{ store.issue.title }}</h2>
               <div class="issue-byline"><span>{{ store.issue.user.full_name || store.issue.user.login }} 创建于 {{ date(store.issue.created_at) }}</span><div><el-button size="small" type="success" plain :icon="Edit" :disabled="pending || !store.canWrite" @click="editIssue">编辑</el-button><el-button size="small" :type="store.issue.state === 'open' ? 'danger' : 'success'" plain :icon="store.issue.state === 'open' ? CircleClose : Refresh" :disabled="pending || !store.canWrite" @click="changeState()">{{ store.issue.state === 'open' ? '关闭' : '重新打开' }}</el-button></div></div>
@@ -342,7 +387,8 @@ onBeforeUnmount(() => window.removeEventListener('keydown', refreshShortcut))
               <div class="comment-editor"><el-input ref="commentInput" @paste="commentImages.paste" @dragover.prevent @drop="commentImages.drop" v-model="commentDraft" type="textarea" :autosize="{ minRows: 2, maxRows: 6 }" placeholder="记录进展、提出问题或补充说明…（可粘贴或拖入附件）" :disabled="pending || !store.canWrite"/><div><div class="attachment-toolbar"><AttachmentButton :disabled="pending || !store.canWrite" :loading="commentImages.uploading.value" @files="commentImages.upload($event, commentInput?.textarea)"/><span>{{ commentImages.uploading.value ? '正在上传附件…' : '支持 Markdown · 附件单个 ≤10 MB' }}</span></div><el-button size="small" type="primary" plain :icon="ChatDotRound" :loading="mutating" :disabled="pending || !store.canWrite || !commentDraft.trim()" @click="postComment">评论</el-button></div></div>
             </div>
           </template>
-          <div v-else class="detail-placeholder"><div class="placeholder-icon"><Document/></div><h2>{{ selectedNode ? selectedNode.label : '从左侧选择一项工作' }}</h2><p>{{ selectedNode ? `当前分组包含 ${selectedNode.count} 项工作内容，展开目录查看详情。` : '按项目和里程碑浏览，在这里查看详情、更新进展。' }}</p><el-button v-if="selectedNode" type="primary" plain :disabled="pending || !store.canWrite" :icon="Plus" @click="newIssue">在此分组新建工作内容</el-button><div class="placeholder-path"><span>项目</span><el-icon><ArrowRight/></el-icon><span>里程碑</span><el-icon><ArrowRight/></el-icon><span>工作内容</span></div></div>
+          <el-alert v-else-if="detached && windowError" :title="windowError" type="error" :closable="false"/>
+          <div v-else-if="!detached" class="detail-placeholder"><div class="placeholder-icon"><Document/></div><h2>{{ selectedNode ? selectedNode.label : '从左侧选择一项工作' }}</h2><p>{{ selectedNode ? `当前分组包含 ${selectedNode.count} 项工作内容，展开目录查看详情。` : '按项目和里程碑浏览，在这里查看详情、更新进展。' }}</p><el-button v-if="selectedNode" type="primary" plain :disabled="pending || !store.canWrite" :icon="Plus" @click="newIssue">在此分组新建工作内容</el-button><div class="placeholder-path"><span>项目</span><el-icon><ArrowRight/></el-icon><span>里程碑</span><el-icon><ArrowRight/></el-icon><span>工作内容</span></div></div>
         </section>
       </section>
     </main>
@@ -353,6 +399,8 @@ onBeforeUnmount(() => window.removeEventListener('keydown', refreshShortcut))
 </template>
 
 <style scoped>
+.workspace-panels.detached-panel { grid-template-columns: minmax(0, 1fr); }
+.detached-toolbar { display: flex; align-items: center; justify-content: space-between; padding: 4px 12px; border-bottom: 1px solid var(--tf-divider); }
 .dashboard-mode > .workspace { overflow: auto; overscroll-behavior: contain; }
 .dashboard-mode > .workspace > .work-dashboard { flex-shrink: 0; }
 .filter-label { padding: 0 3px; border-radius: 3px; }

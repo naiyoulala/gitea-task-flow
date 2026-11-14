@@ -1,6 +1,8 @@
 import { contextBridge, ipcRenderer } from 'electron'
 import type { TaskFlowApi } from '../shared/types'
 const api: TaskFlowApi = {
+  openIssueWindow: (context, number) => ipcRenderer.invoke('taskflow:openIssueWindow', context, number),
+  issueWindowMetadata: context => ipcRenderer.invoke('taskflow:issueWindowMetadata', context),
   saveDashboardImage: dataUrl => ipcRenderer.invoke('taskflow:saveDashboardImage', dataUrl),
   setZoom: percent => ipcRenderer.invoke('taskflow:setZoom', percent),
   config: () => ipcRenderer.invoke('taskflow:config'),

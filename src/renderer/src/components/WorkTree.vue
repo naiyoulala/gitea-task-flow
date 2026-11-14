@@ -17,6 +17,7 @@ const emit = defineEmits<{
   create: [node?: TreeNode]
   changeState: [node: TreeNode]
   copyLink: [node: TreeNode]
+  openWindow: [node: TreeNode]
   manage: []
 }>()
 const store = useWorkspace()
@@ -144,10 +145,12 @@ async function openMenu(event: MouseEvent, node: TreeNode): Promise<void> {
   menu.value.y = Math.max(4, Math.min(menu.value.y, window.innerHeight / scale - menuRef.value.offsetHeight - 4))
   menuRef.value?.focus({ preventScroll: true })
 }
-function copyMenuLink(): void {
+function issueMenuAction(action: 'copy' | 'open'): void {
   const node = menu.value?.node
   closeMenu()
-  if (node?.kind === 'issue') emit('copyLink', node)
+  if (node?.kind !== 'issue') return
+  if (action === 'open') emit('openWindow', node)
+  else emit('copyLink', node)
 }
 function focusMenuItem(direction: number): void {
   const items = [...(menuRef.value?.querySelectorAll<HTMLButtonElement>('button:not(:disabled)') || [])]
@@ -236,7 +239,10 @@ onBeforeUnmount(() => {
   </aside>
   <Teleport to="body">
     <div v-if="menu" ref="menuRef" class="tree-context-menu" role="menu" aria-label="目录操作" tabindex="-1" :style="{ left: `${menu.x}px`, top: `${menu.y}px` }" @keydown.down.prevent="focusMenuItem(1)" @keydown.up.prevent="focusMenuItem(-1)">
-      <button v-if="menu.node.kind === 'issue'" role="menuitem" @click="copyMenuLink">复制Gitea链接地址</button>
+      <template v-if="menu.node.kind === 'issue'">
+        <button role="menuitem" @click="issueMenuAction('copy')">复制Gitea链接地址</button>
+        <button role="menuitem" @click="issueMenuAction('open')">独立窗口打开</button>
+      </template>
       <button role="menuitem" :disabled="pending || !store.canWrite" @click="runMenu">{{ menu.node.kind === 'milestone' ? '新建工作内容' : menu.node.state === 'open' ? '关闭工作内容' : '重新打开工作内容' }}</button>
     </div>
   </Teleport>

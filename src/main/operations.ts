@@ -72,6 +72,7 @@ async function loadSnapshot(context: Context, state: IssueState, range?: IssueDa
   } finally { if (snapshotClient === next) snapshotClient = undefined }
 }
 const methods = {
+  issueWindowMetadata: (context: Context) => scoped(context, client => client.repositoryMetadata(context.repo)),
   config: () => config.public(),
   testConnection: async (input: ConnectionInput) => {
     const candidate = new GiteaClient(connection(input))

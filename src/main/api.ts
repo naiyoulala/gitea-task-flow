@@ -158,14 +158,18 @@ export class GiteaClient {
       timeQuery = `&since=${encodeURIComponent(selected.since)}&before=${encodeURIComponent(selected.before)}`
     }
     const path = this.repoPath(repo)
-    if (metadata) {
-      const issues = await this.list<Issue>(`${path}/issues?state=${state}&type=issues${timeQuery}`)
-      return { ...metadata, issues: issues.filter(issue => !issue.pull_request) }
-    }
-    const [repository, projects, milestones, issues, assignees, labels] = await Promise.all([
-      this.request<Repository>(path), this.list<Project>(`${path}/projects?state=all`), this.list<Milestone>(`${path}/milestones?state=all`), this.list<Issue>(`${path}/issues?state=${state}&type=issues${timeQuery}`), this.request<User[]>(`${path}/assignees`), this.list<Label>(`${path}/labels`)
+    const [fields, issues] = await Promise.all([
+      metadata ?? this.repositoryMetadata(repo), this.list<Issue>(`${path}/issues?state=${state}&type=issues${timeQuery}`)
     ])
-    return { repository: repository.data, projects, milestones, issues: issues.filter(i => !i.pull_request), assignees: assignees.data, labels }
+    return { ...fields, issues: issues.filter(issue => !issue.pull_request) }
+  }
+  async repositoryMetadata(repo: string): Promise<Omit<Snapshot, 'issues'>> {
+    const path = this.repoPath(repo)
+    const [repository, projects, milestones, assignees, labels] = await Promise.all([
+      this.request<Repository>(path), this.list<Project>(`${path}/projects?state=all`), this.list<Milestone>(`${path}/milestones?state=all`),
+      this.request<User[]>(`${path}/assignees`), this.list<Label>(`${path}/labels`)
+    ])
+    return { repository: repository.data, projects, milestones, assignees: assignees.data, labels }
   }
   async detail(repo: string, number: number): Promise<IssueDetail> {
     const path = `${this.repoPath(repo)}/issues/${number}`

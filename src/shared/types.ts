@@ -37,6 +37,8 @@ export type Result<T> = { ok: true; data: T } | { ok: false; error: Fault }
 export interface Context { generation: number; repo: string }
 export interface Workspace { context: Context; snapshot: Snapshot }
 export interface TaskFlowApi {
+  openIssueWindow(context: Context, number: number): Promise<Result<void>>
+  issueWindowMetadata(context: Context): Promise<Result<Omit<Snapshot, 'issues'>>>
   saveDashboardImage(dataUrl: string): Promise<Result<boolean>>
   setZoom(percent: number): Promise<Result<void>>
   config(): Promise<Result<PublicConfig>>
