@@ -114,5 +114,8 @@ html.dark .el-button--primary:not(.is-plain):not(.is-text):not(.is-link) {
 html.dark .locked-connection .el-input.is-disabled .el-input__wrapper,
 html.dark .locked-connection .el-select__wrapper.is-disabled,
 html.dark .assignee-select .el-select__wrapper.is-disabled { background-color: rgba(64, 158, 255, .22); }
-html.dark .locked-connection .el-select__wrapper.is-disabled .el-tag { background-color: transparent; }
-html.dark .assignee-picker .el-tag { background-color: rgba(64, 158, 255, .22); color: #8e9db4; }
+/* Include collapsed selections and their teleported tooltip; keep Gitea label colors. */
+html.dark .el-select__selected-item > .el-tag:not(.gitea-label) {
+  background-color: rgba(64, 158, 255, .22);
+  color: #8e9db4;
+}

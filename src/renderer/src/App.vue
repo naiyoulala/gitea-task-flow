@@ -242,9 +242,17 @@ async function treeChangeState(node: TreeNode): Promise<void> {
 }
 async function openExternal(): Promise<void> { if (store.issue) { try { unwrap(await window.taskflow.openExternal(store.issue.html_url)) } catch (error) { report(error) } } }
 async function copyIssueLink(): Promise<void> {
-  if (!store.issue) return
+  if (store.issue) await copyIssueUrl(store.issue.html_url)
+}
+async function treeCopyLink(node: TreeNode): Promise<void> {
+  const snapshot = node.repo ? store.workspaces[node.repo]?.snapshot : store.snapshot
+  const issue = snapshot?.issues.find(item => item.number === node.issueNumber)
+  if (!issue) { ElMessage.warning('工作内容已不在当前目录中，请刷新后重试。'); return }
+  await copyIssueUrl(issue.html_url)
+}
+async function copyIssueUrl(url: string): Promise<void> {
   try {
-    unwrap(await window.taskflow.copyIssueLink(store.issue.html_url))
+    unwrap(await window.taskflow.copyIssueLink(url))
     ElMessage.success('Gitea 链接已复制')
   } catch (error) { report(error) }
 }
@@ -315,7 +323,7 @@ onBeforeUnmount(() => window.removeEventListener('keydown', refreshShortcut))
       <el-alert v-if="store.snapshot?.repository.archived" title="仓库已归档，当前为只读模式。" type="info" :closable="false"/>
       <WorkDashboard v-if="dashboard" :tree="tree" :projects="projects" v-model:project-keys="projectKeys" :pending="pending" @select="selectDashboardNode" @back="dashboard = false"/>
       <section v-show="!dashboard" ref="panels" class="workspace-panels resizable" :style="panelResize.panelStyle.value" :class="{ 'is-resizing': panelResize.dragging.value }">
-        <WorkTree ref="workTree" :active="!dashboard" :tree="tree" :projects="projects" v-model:project-keys="projectKeys" :pending="pending" @select="selectNode" @create="treeCreate" @change-state="treeChangeState" @manage="manager = true"/>
+        <WorkTree ref="workTree" :active="!dashboard" :tree="tree" :projects="projects" v-model:project-keys="projectKeys" :pending="pending" @select="selectNode" @create="treeCreate" @change-state="treeChangeState" @copy-link="treeCopyLink" @manage="manager = true"/>
         <div class="workspace-divider" role="separator" tabindex="0" aria-label="调整工作目录宽度" aria-orientation="vertical"
           :aria-valuemin="Math.round(panelResize.minimum.value)" :aria-valuemax="Math.round(panelResize.maximum.value)" :aria-valuenow="panelResize.width.value" :aria-valuetext="`${panelResize.width.value} 像素`"
           title="拖动调整目录宽度，双击恢复默认" @pointerdown="panelResize.pointerDown" @pointermove="panelResize.pointerMove" @pointerup="panelResize.pointerUp" @pointercancel="panelResize.pointerCancel" @lostpointercapture="panelResize.finish()" @dblclick="panelResize.reset" @keydown="panelResize.keydown"/>

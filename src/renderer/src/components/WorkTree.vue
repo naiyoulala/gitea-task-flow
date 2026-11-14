@@ -16,6 +16,7 @@ const emit = defineEmits<{
   select: [node: TreeNode]
   create: [node?: TreeNode]
   changeState: [node: TreeNode]
+  copyLink: [node: TreeNode]
   manage: []
 }>()
 const store = useWorkspace()
@@ -138,7 +139,21 @@ async function openMenu(event: MouseEvent, node: TreeNode): Promise<void> {
   const scale = webZoomFactor()
   menu.value = { node, x: Math.max(4, Math.min(event.clientX / scale, window.innerWidth / scale - 188)), y: Math.max(4, Math.min(event.clientY / scale, window.innerHeight / scale - 48)) }
   await nextTick()
+  if (!menu.value || !menuRef.value) return
+  menu.value.x = Math.max(4, Math.min(menu.value.x, window.innerWidth / scale - menuRef.value.offsetWidth - 4))
+  menu.value.y = Math.max(4, Math.min(menu.value.y, window.innerHeight / scale - menuRef.value.offsetHeight - 4))
   menuRef.value?.focus({ preventScroll: true })
+}
+function copyMenuLink(): void {
+  const node = menu.value?.node
+  closeMenu()
+  if (node?.kind === 'issue') emit('copyLink', node)
+}
+function focusMenuItem(direction: number): void {
+  const items = [...(menuRef.value?.querySelectorAll<HTMLButtonElement>('button:not(:disabled)') || [])]
+  if (!items.length) return
+  const index = items.indexOf(document.activeElement as HTMLButtonElement)
+  items[index < 0 ? direction > 0 ? 0 : items.length - 1 : (index + direction + items.length) % items.length]?.focus()
 }
 function runMenu(): void {
   const node = menu.value?.node
@@ -220,7 +235,8 @@ onBeforeUnmount(() => {
     <div class="tree-footer"><span class="sync-dot" :class="{ stale: store.stale }"></span>{{ store.syncedAt ? `更新于 ${store.syncedAt}` : '等待同步' }}<span>Gitea API</span></div>
   </aside>
   <Teleport to="body">
-    <div v-if="menu" ref="menuRef" class="tree-context-menu" role="menu" aria-label="目录操作" tabindex="-1" :style="{ left: `${menu.x}px`, top: `${menu.y}px` }" @keydown.down.prevent="menuRef?.querySelector('button')?.focus()" @keydown.up.prevent="menuRef?.querySelector('button')?.focus()">
+    <div v-if="menu" ref="menuRef" class="tree-context-menu" role="menu" aria-label="目录操作" tabindex="-1" :style="{ left: `${menu.x}px`, top: `${menu.y}px` }" @keydown.down.prevent="focusMenuItem(1)" @keydown.up.prevent="focusMenuItem(-1)">
+      <button v-if="menu.node.kind === 'issue'" role="menuitem" @click="copyMenuLink">复制Gitea链接地址</button>
       <button role="menuitem" :disabled="pending || !store.canWrite" @click="runMenu">{{ menu.node.kind === 'milestone' ? '新建工作内容' : menu.node.state === 'open' ? '关闭工作内容' : '重新打开工作内容' }}</button>
     </div>
   </Teleport>

@@ -44,6 +44,17 @@ try {
   const toggle = page.getByRole('button', { name: '数据看板', exact: true })
   const cards = page.locator('.dashboard-issue')
   const waitCount = count => page.waitForFunction(count => document.querySelectorAll('.dashboard-issue').length === count, count)
+  const checkSelectionColors = async (selector, dark) => {
+    const colors = await page.locator(selector).evaluateAll(nodes => nodes.map(node => {
+      const style = getComputedStyle(node)
+      return { background: style.backgroundColor, color: style.color }
+    }))
+    assert.ok(colors.length > 0, selector)
+    for (const color of colors) {
+      if (dark) assert.deepEqual(color, { background: 'rgba(64, 158, 255, 0.22)', color: 'rgb(142, 157, 180)' })
+      else assert.notEqual(color.background, 'rgba(64, 158, 255, 0.22)')
+    }
+  }
   const openIssues = Object.values(snapshots).flatMap(s => s.issues).filter(issue => issue.state === 'open')
   const treeKeys = await page.locator('.tree-node.issue').evaluateAll(nodes => nodes.map(node => `${node.dataset.repo}:${node.dataset.issueNumber}`).sort())
   await page.getByRole('button', { name: '一键折叠', exact: true }).click()
@@ -71,6 +82,10 @@ try {
   for (const dashboard of [true, false]) {
     if (!dashboard) await toggle.click()
     await page.getByRole('button', { name: '连接设置', exact: true }).click()
+    for (const dark of [true, false]) {
+      await page.evaluate(dark => document.documentElement.classList.toggle('dark', dark), dark)
+      await checkSelectionColors('.locked-connection .el-select__selected-item > .el-tag', dark)
+    }
     for (const width of [1651, 675]) for (const zoom of [50, 100, 150]) {
       await page.setViewportSize({ width, height: 871 })
       await page.evaluate(zoom => window.taskflow.setZoom(zoom), zoom)
@@ -155,7 +170,13 @@ try {
   assert.deepEqual(await cards.evaluateAll(nodes => nodes.map(node => `${node.dataset.repo}:${node.dataset.issueNumber}`).sort()), projectExpected)
   await page.getByRole('button', { name: '返回工作目录', exact: true }).click()
   assert.equal(await page.locator('.tree-project-filter .el-tag').count(), 2) // one label plus the collapsed count
+  await checkSelectionColors('.tree-project-filter .el-select__selected-item > .el-tag', true)
   await toggle.click()
+  await checkSelectionColors('.dashboard-actions .el-select__selected-item > .el-tag', true)
+  await page.locator('.dashboard-actions .el-select__collapse-item').hover()
+  await page.locator('.el-tag.in-tooltip:visible').first().waitFor()
+  await checkSelectionColors('.el-tag.in-tooltip:visible', true)
+  await page.mouse.move(10, 10)
   await clearSelect('.dashboard-actions .el-select')
   await waitCount(openIssues.length)
   await chooseMany('.milestone-select', ['需求梳理', '开发与联调'])
@@ -170,10 +191,12 @@ try {
   await page.locator('.only-mine-filter').click()
   await waitCount(labelExpected.filter(issue => issue.assignees.some(person => person.login === user.login)).length)
   assert.equal(await page.locator('.assignee-select input').isDisabled(), true)
+  await checkSelectionColors('.assignee-select .el-select__selected-item > .el-tag', true)
   await page.locator('.only-mine-filter').click()
   await waitCount(labelExpected.filter(issue => issue.assignees.length).length)
   for (const dark of [false, true]) {
     await page.evaluate(dark => document.documentElement.classList.toggle('dark', dark), dark)
+    await checkSelectionColors('.header-filters .el-select__selected-item > .el-tag', dark)
     await page.screenshot({ path: resolve(`test-results/multi-select-${dark ? 'dark' : 'light'}.png`), animations: 'disabled' })
   }
   for (const selector of ['.assignee-select', '.label-select', '.milestone-select']) await clearSelect(selector)

@@ -14,14 +14,18 @@ let vite, browser
 const errors = []
 try {
   await mkdir('test-results', { recursive: true })
-  vite = await createServer({ configFile: resolve('vite.web.config.ts'), server: { port: 0, open: false }, logLevel: 'error' })
-  await vite.listen()
+  let previewUrl = 'http://127.0.0.1:51173'
+  if (!process.argv.includes('--local-preview')) {
+    vite = await createServer({ configFile: resolve('vite.web.config.ts'), server: { port: 0, open: false }, logLevel: 'error' })
+    await vite.listen()
+    previewUrl = `http://127.0.0.1:${vite.httpServer.address().port}`
+  }
   browser = await chromium.launch({ channel: 'msedge', headless: true })
   for (const size of [4, 160]) {
     const page = await browser.newPage({ viewport: { width: 1210, height: 871 } })
     page.on('pageerror', error => errors.push(error.message))
     const snapshots = Object.fromEntries(repositories.map(repository => [repository.full_name, { repository, projects, milestones: [], assignees: [user], labels: [],
-      issues: Array.from({ length: size }, (_, index) => ({ id: index + 1, number: index + 1, title: `${repository.name} 工作 ${index + 1}`, body: '正文', project_id: [0, 2, 1, 99][index % 4], milestone: null, state: 'open', assignees: [user], labels: [], user, comments: 0, created_at: '2026-11-13T00:00:00Z', updated_at: '2026-11-13T00:00:00Z', due_date: null, html_url: 'https://example.test' })) }]))
+      issues: Array.from({ length: size }, (_, index) => ({ id: index + 1, number: index + 1, title: `${repository.name} 工作 ${index + 1}`, body: '正文', project_id: [0, 2, 1, 99][index % 4], milestone: null, state: 'open', assignees: [user], labels: [], user, comments: 0, created_at: '2026-11-13T00:00:00Z', updated_at: '2026-11-13T00:00:00Z', due_date: null, html_url: `https://example.test/${repository.full_name}/issues/${index + 1}` })) }]))
     await page.route('**/__taskflow', async route => {
       const { method, args } = route.request().postDataJSON()
       let data
@@ -33,7 +37,7 @@ try {
       else throw new Error(`Unexpected method: ${method}`)
       await route.fulfill({ json: { ok: true, data } })
     })
-    await page.goto(`http://127.0.0.1:${vite.httpServer.address().port}`)
+    await page.goto(previewUrl)
     await page.locator('.tree-node.issue').first().waitFor()
     const picker = page.getByRole('combobox', { name: '筛选项目', exact: true })
     const wrapper = page.locator('.tree-project-filter .el-select')
@@ -58,6 +62,47 @@ try {
     await page.getByText('此工作内容不符合当前筛选条件，已从左侧目录隐藏。', { exact: true }).waitFor()
     const rows = await page.locator('.tree-node.issue').evaluateAll(elements => elements.map(element => element.dataset.repo))
     assert.ok(rows.length > 0 && rows.every(repo => repo === 'test/beta'))
+    // Copy the clicked repository's issue without changing the detail or its unsaved draft.
+    await page.evaluate(() => Object.defineProperty(navigator, 'clipboard', { configurable: true, value: {
+      writeText: async text => { if (window.rejectCopy) throw new Error('Clipboard denied'); window.copiedIssueUrl = text }
+    } }))
+    const target = page.locator('.tree-node.issue').first()
+    const targetNumber = Number(await target.getAttribute('data-issue-number'))
+    const targetUrl = `https://example.test/test/beta/issues/${targetNumber}`
+    const heading = await page.locator('.detail-panel h2').innerText()
+    for (const zoom of [50, 150]) {
+      await page.evaluate(async zoom => { const { useZoom } = await import('/src/zoom.ts'); await useZoom().setZoom(zoom) }, zoom)
+      await target.evaluate(node => node.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, clientX: 1208, clientY: 869, button: 2 })))
+      const menu = page.getByRole('menu', { name: '目录操作', exact: true })
+      await menu.waitFor()
+      await page.waitForFunction(() => {
+        const menu = document.querySelector('.tree-context-menu')
+        const rect = menu?.getBoundingClientRect()
+        return rect && rect.bottom <= innerHeight && rect.right <= innerWidth
+      }, undefined, { timeout: 5000 })
+      const bounds = await menu.boundingBox()
+      assert.ok(bounds.x >= 0 && bounds.y >= 0 && bounds.x + bounds.width <= 1210 && bounds.y + bounds.height <= 871, JSON.stringify({ zoom, bounds }))
+      assert.equal(await menu.getByRole('menuitem').first().innerText(), '复制Gitea链接地址')
+      await page.keyboard.press('ArrowDown')
+      assert.equal(await page.getByRole('menuitem', { name: '复制Gitea链接地址', exact: true }).evaluate(node => node === document.activeElement), true)
+      await page.keyboard.press('Enter')
+      await menu.waitFor({ state: 'hidden' })
+      assert.equal(await page.evaluate(() => window.copiedIssueUrl), targetUrl)
+    }
+    await page.evaluate(async () => { const { useZoom } = await import('/src/zoom.ts'); await useZoom().setZoom(100) })
+    assert.equal(await page.locator('.detail-panel h2').innerText(), heading)
+    assert.equal(await page.locator('.comment-editor textarea').inputValue(), '保留这份评论草稿')
+    await page.evaluate(() => { window.rejectCopy = true })
+    await target.click({ button: 'right' })
+    await page.getByRole('menuitem', { name: '复制Gitea链接地址', exact: true }).click()
+    await page.getByText('复制失败，请检查剪贴板权限后重试。', { exact: true }).waitFor()
+    await page.evaluate(() => { window.rejectCopy = false })
+    await target.click({ button: 'right' })
+    await page.screenshot({ path: resolve(`test-results/tree-copy-menu-${size}.png`), animations: 'disabled' })
+    await page.getByRole('menuitem', { name: '复制Gitea链接地址', exact: true }).click()
+    await page.locator('.tree-node.milestone').first().click({ button: 'right' })
+    assert.equal(await page.getByRole('menuitem', { name: '复制Gitea链接地址', exact: true }).count(), 0)
+    await page.keyboard.press('Escape')
     await page.locator('.comment-editor textarea').fill('')
     await page.locator('.tree-node.issue').first().click()
     await page.getByRole('heading', { name: /beta 工作/ }).waitFor()
