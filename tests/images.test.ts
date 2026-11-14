@@ -1,7 +1,6 @@
 import { expect, it, vi } from 'vitest'
 import { GiteaClient } from '../src/main/api'
 import { connection } from './fixtures'
-import { MAX_IMAGE_BYTES } from '../src/shared/images'
 
 const base64 = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jRZkAAAAASUVORK5CYII='
 const upload = { name: 'clipboard.png', mimeType: 'image/png', base64 }
@@ -22,16 +21,29 @@ it('图片上传使用 multipart 和主进程认证，返回附件链接', async
   expect(file.type).toBe('image/png')
   expect(Buffer.from(await file.arrayBuffer()).toString('base64')).toBe(base64)
 })
-it('拒绝伪造图片和超大输入，上传失败不自动重试', async () => {
+it('拒绝伪造图片，上传失败不自动重试', async () => {
   const fetcher = vi.fn<typeof fetch>()
   const client = new GiteaClient(connection, fetcher)
   await expect(client.uploadIssueImage('team/repo', 1, { ...upload, mimeType: 'image/svg+xml' })).rejects.toMatchObject({ code: 'VALIDATION' })
   await expect(client.uploadIssueImage('team/repo', 1, { ...upload, base64: Buffer.from('<script/>').toString('base64') })).rejects.toMatchObject({ code: 'VALIDATION' })
-  await expect(client.uploadIssueImage('team/repo', 1, { ...upload, base64: 'A'.repeat(Math.ceil(MAX_IMAGE_BYTES / 3) * 4 + 4) })).rejects.toMatchObject({ code: 'VALIDATION' })
   expect(fetcher).not.toHaveBeenCalled()
   fetcher.mockResolvedValue(json({}, 413))
   await expect(client.uploadIssueImage('team/repo', 1, upload)).rejects.toMatchObject({ status: 413 })
   expect(fetcher).toHaveBeenCalledTimes(1)
+})
+it('超过 10 MB 的图片可上传并通过归属校验后读取', async () => {
+  const bytes = Buffer.alloc(13 * 1024 * 1024)
+  Buffer.from(base64, 'base64').copy(bytes)
+  const encoded = bytes.toString('base64')
+  const fetcher = vi.fn<typeof fetch>()
+    .mockResolvedValueOnce(json(attachment, 201))
+    .mockResolvedValueOnce(json([attachment]))
+    .mockResolvedValueOnce(new Response(bytes, { headers: { 'content-length': String(bytes.length) } }))
+  const client = new GiteaClient(connection, fetcher)
+  await client.uploadIssueImage('team/repo', 1, { ...upload, base64: encoded })
+  const file = (fetcher.mock.calls[0][1]?.body as FormData).get('attachment') as File
+  expect(file.size).toBe(bytes.length)
+  expect(await client.issueImage('team/repo', 1, uuid)).toBe(`data:image/png;base64,${encoded}`)
 })
 it('下载前校验附件归属，仅向当前 Gitea 地址发送认证', async () => {
   const fetcher = vi.fn<typeof fetch>().mockResolvedValueOnce(json([attachment])).mockResolvedValueOnce(new Response(Buffer.from(base64, 'base64')))
@@ -96,12 +108,11 @@ it('普通附件保留文件名和字节，支持空文件及未知 MIME', async
     expect(file.type).toBe(mimeType || 'application/octet-stream')
   }
 })
-it('附件拒绝超限、无效 base64 和伪造图片，不自动重试服务端拒绝', async () => {
+it('附件拒绝无效 base64 和伪造图片，不自动重试服务端拒绝', async () => {
   const fetcher = vi.fn<typeof fetch>()
   const client = new GiteaClient(connection, fetcher)
   const file = { name: '文档.pdf', mimeType: 'application/pdf', base64: 'YQ==' }
   await expect(client.uploadIssueAttachment('team/repo', 1, { ...file, base64: '!' })).rejects.toMatchObject({ code: 'VALIDATION' })
-  await expect(client.uploadIssueAttachment('team/repo', 1, { ...file, base64: 'A'.repeat(Math.ceil(MAX_IMAGE_BYTES / 3) * 4 + 4) })).rejects.toMatchObject({ code: 'VALIDATION' })
   await expect(client.uploadIssueAttachment('team/repo', 1, { ...file, mimeType: 'image/png' })).rejects.toMatchObject({ code: 'VALIDATION' })
   expect(fetcher).not.toHaveBeenCalled()
   fetcher.mockResolvedValue(json({}, 413))

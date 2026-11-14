@@ -30,7 +30,7 @@ export async function checkRefreshShortcut(page, requestCount) {
   await editor.getByRole('button', { name: '取消', exact: true }).click()
   await editor.waitFor({ state: 'hidden' })
 
-  const comment = page.locator('.comment-editor textarea')
+  const comment = page.locator('.comment-editor .ProseMirror')
   await comment.fill('F5 快捷键保护的评论草稿')
   before = requestCount()
   await comment.press('F5')
@@ -40,11 +40,11 @@ export async function checkRefreshShortcut(page, requestCount) {
   assert.equal(await page.locator('.el-message-box:visible').count(), 1)
   await confirmation.locator('.el-message-box__headerbtn').click()
   await confirmation.waitFor({ state: 'hidden' })
-  assert.equal(await comment.inputValue(), 'F5 快捷键保护的评论草稿')
+  assert.equal(await comment.textContent(), 'F5 快捷键保护的评论草稿')
   assert.equal(requestCount(), before)
   await comment.press('F5')
   await confirmation.getByRole('button', { name: '放弃评论', exact: true }).click()
   await refreshed(before)
-  assert.equal(await comment.inputValue(), '')
+  assert.equal(await comment.textContent(), '')
   console.log('F5 refresh verified: no reload, selected detail retained, editor protected, draft confirmation and duplicate guard.')
 }

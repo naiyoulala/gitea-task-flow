@@ -1,10 +1,11 @@
 <script setup lang="ts">
 import { computed, nextTick, reactive, ref, watch } from 'vue'
-import { ElMessage, ElMessageBox, type InputInstance } from 'element-plus'
+import { ElMessage, ElMessageBox } from 'element-plus'
 import { useWorkspace, plain, unwrap, UiError } from '../store'
 import type { Issue, IssueInput } from '../../../shared/types'
 import { calendarDate } from '../../../shared/dates'
-import { readAttachment, validateFiles } from '../attachmentFiles'
+import { readAttachment } from '../attachmentFiles'
+import MarkdownEditor from './MarkdownEditor.vue'
 import AttachmentButton from './AttachmentButton.vue'
 import { DraftImages } from '../draftImages'
 import { labelStyle } from '../labelColors'
@@ -15,7 +16,7 @@ const emit = defineEmits<{ 'update:modelValue': [boolean]; saved: [Issue]; dirty
 const store = useWorkspace(), saving = ref(false), conflict = ref(false), partialSave = ref(false), preservedDraft = ref(''), baseline = ref<Issue>()
 const form = reactive<IssueInput>({ title: '', body: '', project: 0, milestone: 0, assignees: [], labels: [] })
 const images = new DraftImages(), createdPending = ref(false)
-const bodyInput = ref<InputInstance>()
+const bodyInput = ref<InstanceType<typeof MarkdownEditor>>()
 const pendingImages = computed(() => images.count(form.body))
 const initial = ref(''), dirty = computed(() => createdPending.value || JSON.stringify(form) !== initial.value)
 const openMilestones = computed(() => (store.snapshot?.milestones || []).filter(m => m.state === 'open'))
@@ -59,33 +60,19 @@ function fill(issue?: Issue): void {
 }
 watch(() => props.modelValue, value => { if (value) { images.clear(); createdPending.value = false; fill(props.original); conflict.value = false; partialSave.value = false; preservedDraft.value = '' } else { images.clear(); emit('dirty', false) } })
 watch(dirty, value => emit('dirty', props.modelValue && value))
-async function pasteImage(event: ClipboardEvent): Promise<void> {
-  const files = Array.from(event.clipboardData?.files || [])
-  if (!files.length) return
-  event.preventDefault()
-  await addFiles(files)
-}
-async function dropFiles(event: DragEvent): Promise<void> {
-  const files = Array.from(event.dataTransfer?.files || [])
-  if (!files.length) return
-  event.preventDefault()
-  await addFiles(files)
-}
 async function addFiles(files: File[]): Promise<void> {
-  if (saving.value || !store.canWrite) return
-  try { validateFiles(files) } catch (error) { ElMessage.error((error as Error).message); return }
-  const textarea = bodyInput.value?.textarea
-  let start = textarea?.selectionStart ?? form.body.length, end = textarea?.selectionEnd ?? start
+  const editor = bodyInput.value
+  const insert = editor?.attachmentInserter()
+  if (saving.value || !store.canWrite || !editor || !insert) return
   saving.value = true; emit('busy', true); emit('dirty', true)
   try {
     for (const file of files) {
       const markdown = images.add(await readAttachment(file))
-      form.body = form.body.slice(0, start) + markdown + form.body.slice(end)
-      start += markdown.length; end = start
+      insert(markdown)
     }
     ElMessage.info('附件已加入草稿，保存时上传。')
   } catch (error) { ElMessage.error((error as Error).message) }
-  finally { saving.value = false; emit('busy', false); emit('dirty', dirty.value); await nextTick(); if (textarea?.isConnected) { textarea.focus(); textarea.setSelectionRange(start, start) } }
+  finally { saving.value = false; emit('busy', false); emit('dirty', dirty.value); await nextTick(); editor.focus() }
 }
 async function save(): Promise<boolean> {
   if (saving.value || conflict.value || !store.context || !form.title.trim() || !store.canWrite) return false
@@ -125,7 +112,7 @@ async function reload(): Promise<void> {
 }
 </script>
 <template>
-  <el-dialog :model-value="modelValue" :title="original ? `编辑工作内容 #${original.number}` : '新建工作内容'" width="780px" :before-close="close" :close-on-click-modal="false" @update:model-value="emit('update:modelValue', $event)">
+  <el-dialog class="issue-editor-dialog" align-center :model-value="modelValue" :title="original ? `编辑工作内容 #${original.number}` : '新建工作内容'" width="780px" :before-close="close" :close-on-click-modal="false" @update:model-value="emit('update:modelValue', $event)">
     <p v-if="Object.keys(store.workspaces).length > 1" class="muted">Git 仓库：{{ store.context?.repo }}</p>
     <el-alert v-if="createdPending" :title="`工作内容 #${baseline?.number} 已创建，继续保存将补全附件和正文，不会重复新建。`" type="warning" :closable="false"/>
     <el-alert v-if="conflict" :title="partialSave ? '其他字段已保存，标签结果待核对。请加载最新版本；当前草稿已保留。' : '服务端内容发生变化，当前草稿已保留。'" type="warning" :closable="false"><el-button link type="primary" @click="reload">加载最新版本，保留旧草稿供合并</el-button></el-alert>
@@ -141,12 +128,22 @@ async function reload(): Promise<void> {
         </el-select></el-form-item>
         <el-form-item label="截止时间"><el-date-picker v-model="form.dueDate" type="date" format="YYYY-MM-DD" value-format="YYYY-MM-DD" value-on-clear="" placeholder="选择截止日期" aria-label="截止时间"/></el-form-item>
       </div>
-      <el-form-item label="工作说明 · Markdown"><el-input ref="bodyInput" v-model="form.body" class="issue-body-editor" type="textarea" :rows="10" placeholder="目标、实施说明、验收标准…（可粘贴或拖入附件）" @paste="pasteImage" @dragover.prevent @drop="dropFiles"/><div class="attachment-toolbar"><AttachmentButton :disabled="saving || !store.canWrite" @files="addFiles"/><span class="image-draft-hint">{{ pendingImages ? `${pendingImages} 个附件待上传，保存时上传到 Gitea` : '支持选择、拖入或粘贴文件（单个 ≤10 MB），保存时上传' }}</span></div></el-form-item>
+      <el-form-item label="工作说明 · Markdown"><MarkdownEditor v-if="modelValue" ref="bodyInput" v-model="form.body" class="issue-body-editor" label="工作说明" placeholder="目标、实施说明、验收标准…" :disabled="saving || !store.canWrite" @files="addFiles"/><div class="attachment-toolbar"><AttachmentButton :disabled="saving || !store.canWrite || !bodyInput?.ready" @files="addFiles"/><span class="image-draft-hint">{{ pendingImages ? `${pendingImages} 个附件待上传，保存时上传到 Gitea` : '支持选择、拖入或粘贴文件，保存时上传' }}</span></div></el-form-item>
       <el-collapse v-if="preservedDraft"><el-collapse-item title="冲突前的草稿（供复制和合并）" name="draft"><el-input :model-value="preservedDraft" type="textarea" :rows="8" readonly /></el-collapse-item></el-collapse>
     </el-form>
     <template #footer><el-button :disabled="saving" @click="close(() => emit('update:modelValue', false))">取消</el-button><el-button class="issue-save-button" type="primary" :loading="saving" :disabled="!form.title.trim() || conflict" @click="save">保存</el-button></template>
   </el-dialog>
 </template>
 <style scoped>
+:global(.issue-editor-dialog.el-dialog) {
+  display: flex;
+  flex-direction: column;
+  max-height: calc(100% - 24px);
+}
+:global(.issue-editor-dialog > .el-dialog__body) {
+  min-height: 0;
+  overflow-y: auto;
+  overscroll-behavior-y: contain;
+}
 .image-draft-hint{font-size:12px;color:var(--el-text-color-secondary);line-height:1.6;margin-top:5px}
 </style>

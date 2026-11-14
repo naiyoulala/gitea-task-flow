@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, nextTick, onMounted, onBeforeUnmount, reactive, ref, watch } from 'vue'
-import { ElMessage, ElMessageBox, type InputInstance } from 'element-plus'
+import { ElMessage, ElMessageBox } from 'element-plus'
 import { Plus, Refresh, Search, Setting, Folder, Flag, Document, ArrowRight, Connection, SwitchButton, Link, CopyDocument, Edit, CircleCheck, CircleClose, ChatDotRound, DataBoard } from '@element-plus/icons-vue'
 import { buildTree, filterIssues, projectOptions } from '../../shared/tree'
 import { readIssueWindow } from '../../shared/issueWindow'
@@ -14,6 +14,7 @@ import { calendarDate, localDay } from '../../shared/dates'
 import ConnectionDialog from './components/ConnectionDialog.vue'
 import IssueEditor from './components/IssueEditor.vue'
 import GroupManager from './components/GroupManager.vue'
+import MarkdownEditor from './components/MarkdownEditor.vue'
 import MarkdownBody from './components/MarkdownBody.vue'
 import IssueTimeline from './components/IssueTimeline.vue'
 import ThemeSwitch from './components/ThemeSwitch.vue'
@@ -59,8 +60,8 @@ const panels = ref<HTMLElement>()
 const panelResize = usePanelResize(panels)
 const settings = ref(false), manager = ref(false), editor = ref(false), mutating = ref(false), booting = ref(true)
 const editorDirty = ref(false), managerDirty = ref(false), settingsDirty = ref(false), commentDraft = ref('')
-const commentImages = useCommentImages(commentDraft, mutating)
-const commentInput = ref<InputInstance>()
+const commentInput = ref<InstanceType<typeof MarkdownEditor>>()
+const commentImages = useCommentImages(commentInput, mutating)
 const editOriginal = ref<Issue>(), selectedNode = ref<TreeNode>()
 const creationTarget = ref<{ projectId?: number; milestoneId?: number }>({})
 const displayName = computed(() => store.user?.full_name?.trim() || store.user?.login || '')
@@ -410,7 +411,7 @@ onBeforeUnmount(() => {
               <div class="section-label">工作说明</div><MarkdownBody v-if="store.issue.body" :text="store.issue.body" :base-url="store.issue.html_url" :issue-number="store.issue.number"/><p v-else class="empty-description">暂无工作说明，点击编辑补充目标与实施细节。</p>
               <div class="comments-heading"><strong>讨论与进展 <span>{{ store.comments.length }} 条讨论 · {{ store.changes.length }} 条变更</span></strong><span>更新于 {{ date(store.issue.updated_at) }}</span></div>
               <IssueTimeline :issue="store.issue" :comments="store.comments" :changes="store.changes" :projects="store.snapshot?.projects || []" :warning="store.timelineWarning"/>
-              <div class="comment-editor"><el-input ref="commentInput" @paste="commentImages.paste" @dragover.prevent @drop="commentImages.drop" v-model="commentDraft" type="textarea" :autosize="{ minRows: 2, maxRows: 6 }" placeholder="记录进展、提出问题或补充说明…（可粘贴或拖入附件）" :disabled="pending || !store.canWrite"/><div><div class="attachment-toolbar"><AttachmentButton :disabled="pending || !store.canWrite" :loading="commentImages.uploading.value" @files="commentImages.upload($event, commentInput?.textarea)"/><span>{{ commentImages.uploading.value ? '正在上传附件…' : '支持 Markdown · 附件单个 ≤10 MB' }}</span></div><el-button size="small" type="primary" plain :icon="ChatDotRound" :loading="mutating" :disabled="pending || !store.canWrite || !commentDraft.trim()" @click="postComment">评论</el-button></div></div>
+              <div class="comment-editor"><MarkdownEditor :key="JSON.stringify([store.context?.generation, store.context?.repo, store.issue.number])" ref="commentInput" v-model="commentDraft" label="评论" placeholder="记录进展、提出问题或补充说明…" :disabled="pending || !store.canWrite" @files="commentImages.upload"/><div><div class="attachment-toolbar"><AttachmentButton :disabled="pending || !store.canWrite || !commentInput?.ready" :loading="commentImages.uploading.value" @files="commentImages.upload"/><span>{{ commentImages.uploading.value ? '正在上传附件…' : '支持 Markdown · 可粘贴或拖入附件' }}</span></div><el-button size="small" type="primary" :icon="ChatDotRound" :loading="mutating" :disabled="pending || !store.canWrite || !commentDraft.trim()" @click="postComment">评论</el-button></div></div>
             </div>
           </template>
           <el-alert v-else-if="detached && windowError" :title="windowError" type="error" :closable="false"/>

@@ -1,8 +1,7 @@
 import type { Attachment, AttachmentUpload, Comment, ConnectionInput, GroupInput, ImageUpload, Issue, IssueInput, IssueDateRange, IssueState, Label, LabelInput, Milestone, Project, Repository, Snapshot, User } from '../shared/types'
 import { recentIssueRange } from '../shared/issueRange'
 import { calendarDate } from '../shared/dates'
-import { IMAGE_MIME_TYPES, MAX_IMAGE_BYTES, imageMime } from '../shared/images'
-import { MAX_ATTACHMENT_BYTES } from '../shared/attachments'
+import { IMAGE_MIME_TYPES, imageMime } from '../shared/images'
 import type { IssueDetail, TimelineEvent } from '../shared/types'
 
 export class ApiError extends Error {
@@ -60,23 +59,13 @@ export class GiteaClient {
         body: multipart ? body : body === undefined ? undefined : JSON.stringify(body)
       })
       if (!response.ok) {
-        if (response.status === 413) throw new ApiError('HTTP', '图片超过 Gitea 允许的上传大小，请缩小图片后重试。', 413)
+        if (response.status === 413) throw new ApiError('HTTP', '提交内容超过服务器允许的大小。', 413)
         const messages: Record<number, string> = { 401: '账号或密码不正确，请检查连接配置。', 403: '没有执行此操作的权限，或登录已失效。', 404: '目标不存在或当前账号无权访问。', 409: '内容已被其他人修改，请加载最新内容后重新编辑；当前草稿已保留。', 412: '当前数据状态不允许此操作。', 422: '提交的数据未通过 Gitea 校验，请检查字段。', 423: '仓库已归档或内容已锁定，无法修改。', 429: '请求过于频繁，请稍后重试。' }
         throw new ApiError(response.status === 409 ? 'CONFLICT' : 'HTTP', messages[response.status] || `Gitea 请求失败（${response.status}）。`, response.status)
       }
       if (image) {
-        if (Number(response.headers.get('content-length')) > MAX_IMAGE_BYTES) throw new ApiError('VALIDATION', '图片超过 10 MB 显示限制。')
-        const reader = response.body?.getReader()
-        if (!reader) throw new ApiError('FORMAT', '图片内容为空。')
-        const chunks: Uint8Array[] = []; let size = 0
-        while (true) {
-          const { done, value } = await reader.read()
-          if (done) break
-          size += value.byteLength
-          if (size > MAX_IMAGE_BYTES) { await reader.cancel(); throw new ApiError('VALIDATION', '图片超过 10 MB 显示限制。') }
-          chunks.push(value)
-        }
-        const bytes = Buffer.concat(chunks), mime = imageMime(bytes)
+        const bytes = Buffer.from(await response.arrayBuffer())
+        const mime = imageMime(bytes)
         if (!mime) throw new ApiError('FORMAT', '附件不是支持的图片格式。')
         return { data: `data:${mime};base64,${bytes.toString('base64')}` as T, headers: response.headers }
       }
@@ -218,19 +207,15 @@ export class GiteaClient {
     return (await this.request<Comment>(`${this.repoPath(repo)}/issues/${number}/comments`, 'POST', { body })).data
   }
   async uploadIssueImage(repo: string, number: number, input: ImageUpload): Promise<Attachment> {
-    if (!input || typeof input.name !== 'string' || typeof input.base64 !== 'string' || !IMAGE_MIME_TYPES.includes(input.mimeType)
-      || input.base64.length > Math.ceil(MAX_IMAGE_BYTES / 3) * 4 || !/^[A-Za-z0-9+/]+={0,2}$/.test(input.base64)) throw new ApiError('VALIDATION', '请选择不超过 10 MB 的 PNG、JPEG、GIF 或 WebP 图片。')
-    const bytes = Buffer.from(input.base64, 'base64')
-    if (!bytes.length || bytes.length > MAX_IMAGE_BYTES || imageMime(bytes) !== input.mimeType) throw new ApiError('VALIDATION', '图片内容或格式无效。')
+    if (!input || typeof input.name !== 'string' || !IMAGE_MIME_TYPES.includes(input.mimeType)) throw new ApiError('VALIDATION', '请选择 PNG、JPEG、GIF 或 WebP 图片。')
     const extension = { 'image/png': 'png', 'image/jpeg': 'jpg', 'image/gif': 'gif', 'image/webp': 'webp' }[input.mimeType]!
     const name = (input.name.replace(/[^\p{L}\p{N}._-]/gu, '_').slice(0, 100).replace(/\.[^.]*$/, '') || 'clipboard') + '.' + extension
     return this.uploadIssueAttachment(repo, number, { ...input, name })
   }
   async uploadIssueAttachment(repo: string, number: number, input: AttachmentUpload): Promise<Attachment> {
-    if (!input || typeof input.name !== 'string' || !input.name.trim() || typeof input.mimeType !== 'string' || typeof input.base64 !== 'string'
-      || input.base64.length > Math.ceil(MAX_ATTACHMENT_BYTES / 3) * 4 || !/^[A-Za-z0-9+/]*={0,2}$/.test(input.base64)) throw new ApiError('VALIDATION', '请选择不超过 10 MB 的附件。')
+    if (!input || typeof input.name !== 'string' || !input.name.trim() || typeof input.mimeType !== 'string' || typeof input.base64 !== 'string') throw new ApiError('VALIDATION', '请选择有效的附件。')
     const bytes = Buffer.from(input.base64, 'base64')
-    if (bytes.length > MAX_ATTACHMENT_BYTES || bytes.toString('base64') !== input.base64) throw new ApiError('VALIDATION', '附件内容无效或超过 10 MB。')
+    if (bytes.toString('base64') !== input.base64) throw new ApiError('VALIDATION', '附件内容无效。')
     const mimeType = /^[a-z\d.+-]+\/[a-z\d.+-]+$/i.test(input.mimeType) ? input.mimeType.toLowerCase() : 'application/octet-stream'
     if (IMAGE_MIME_TYPES.includes(mimeType) && imageMime(bytes) !== mimeType) throw new ApiError('VALIDATION', '图片内容或格式无效。')
     const name = input.name.replace(/[<>:"/\\|?*\x00-\x1f]/g, '_').replace(/[. ]+$/, '').slice(-180) || 'attachment'

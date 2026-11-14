@@ -1,6 +1,6 @@
 {
   "name": "gitea-task-flow",
-  "version": "1.5.0",
+  "version": "1.6.0",
   "description": "基于 Gitea 的工作管理工具",
   "author": "倪加奇",
   "private": true,
@@ -23,6 +23,7 @@
   },
   "dependencies": {
     "@element-plus/icons-vue": "^2.3.2",
+    "@milkdown/kit": "^7.23.0",
     "dompurify": "^3.2.7",
     "element-plus": "2.14.8",
     "marked": "^16.4.1",

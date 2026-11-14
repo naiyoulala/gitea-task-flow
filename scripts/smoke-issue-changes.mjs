@@ -198,7 +198,7 @@ try {
   await row(1).click(); await badge(1).waitFor({ state: 'detached' })
   await page.getByRole('button', { name: '编辑', exact: true }).click()
   let editor = page.getByRole('dialog', { name: '编辑工作内容 #1', exact: true })
-  await editor.locator('textarea').first().fill('应用内保存的新正文')
+  await editor.getByRole('textbox', { name: '工作说明', exact: true }).fill('应用内保存的新正文')
   await editor.getByRole('button', { name: '保存', exact: true }).click()
   await editor.waitFor({ state: 'hidden' }); await idle()
   await refresh(); assert.equal(await badge(1).count(), 0)
@@ -210,7 +210,7 @@ try {
   await page.getByRole('heading', { name: '应用内新建不应提示', exact: true }).waitFor(); await idle()
   const created = issues.at(-1)
   assert.equal(await badge(created.number).count(), 0)
-  await page.locator('.comment-editor textarea').fill('应用内自己的评论')
+  await page.locator('.comment-editor .ProseMirror').fill('应用内自己的评论')
   const synced = page.waitForResponse(response => response.url().endsWith('/__taskflow') && response.request().postDataJSON()?.method === 'issueChanges')
   await page.getByRole('button', { name: '评论', exact: true }).click(); await synced
   await refresh(); assert.equal(await badge(created.number).count(), 0)

@@ -1,4 +1,3 @@
-export const MAX_IMAGE_BYTES = 10 * 1024 * 1024
 export const IMAGE_MIME_TYPES = ['image/png', 'image/jpeg', 'image/gif', 'image/webp']
 export function imageMime(bytes: Uint8Array): string | undefined {
   const starts = (signature: number[]) => signature.every((value, index) => bytes[index] === value)

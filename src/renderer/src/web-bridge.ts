@@ -20,7 +20,10 @@ async function request<T>(method: string, args: unknown[], sealedPassword?: stri
       ElMessage.warning('无法读取本地变更记录，请检查浏览器存储权限。')
       return undefined
     }) : undefined
-    const response = await fetch('/__taskflow', { method: 'POST', headers: { 'Content-Type': 'application/json', 'X-Taskflow-Client': 'web' }, body: JSON.stringify({ method, args, baseline, revisions, view, sealedPassword, rememberWithoutWebCrypto: method === 'connect' && !crypto.subtle }) })
+    const headers = new Headers({ 'Content-Type': 'application/json', 'X-Taskflow-Client': 'web' })
+    if (method === 'uploadIssueImage' || method === 'uploadIssueAttachment') headers.set('X-Taskflow-Upload', method)
+    const response = await fetch('/__taskflow', { method: 'POST', headers, body: JSON.stringify({ method, args, baseline, revisions, view, sealedPassword, rememberWithoutWebCrypto: method === 'connect' && !crypto.subtle }) })
+    if (response.status === 413) return { ok: false, error: { code: 'HTTP', status: 413, message: '提交内容超过服务器允许的大小。' } }
     const result = await response.json() as Result<T> & { scopes?: Record<string, string>; updates?: Record<string, ChangeState>; sealedPassword?: string }
     if (result.ok && result.scopes) { scopes = result.scopes; revisions = {} }
     if (result.ok && result.updates && Object.keys(result.updates).length) {

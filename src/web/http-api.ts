@@ -35,13 +35,13 @@ function newSession(baseUrl: string) {
   return { config, changes, backend, scopes: {} as Record<string, string>, lastUse: Date.now(), active: 0 }
 }
 
-async function readRequest(request: IncomingMessage) {
+async function readRequest(request: IncomingMessage, maxBytes: number) {
   const chunks: Buffer[] = []
   let size = 0
   for await (const chunk of request) {
     size += chunk.length
-    if (size > 16 * 1024 * 1024) throw new ApiError('VALIDATION', '提交内容超出限制。', 413)
-    chunks.push(Buffer.from(chunk))
+    if (size > maxBytes) throw new ApiError('VALIDATION', '提交内容超出限制。', 413)
+    chunks.push(chunk)
   }
   try { return JSON.parse(Buffer.concat(chunks).toString('utf8')) }
   catch { throw new ApiError('VALIDATION', '请求格式无效。', 400) }
@@ -68,15 +68,18 @@ export function createWebApi(options: { publicOrigin?: string; allowedUrls: stri
           || (options.development && !options.publicOrigin && !['127.0.0.1', 'localhost', '[::1]'].includes(new URL(origin).hostname))) {
           throw new ApiError('FORBIDDEN', '仅允许同源工作页面调用此接口。', 403)
         }
-        const { method, args, baseline, revisions = {}, view = '', rememberWithoutWebCrypto, sealedPassword } = await readRequest(request)
-        if (typeof method !== 'string' || !Array.isArray(args)) throw new ApiError('VALIDATION', '业务方法无效。')
-        if (typeof view !== 'string' || view.length > 64) throw new ApiError('VALIDATION', '页面标识无效。')
         const site = new URL(origin)
         const cookieName = `taskflow-session-${site.port || 'default'}`
         const cookies = request.headers.cookie?.split(';').map(item => item.trim()) || []
         const getCookie = (name: string) => cookies.find(item => item.startsWith(name + '='))?.slice(name.length + 1)
         const id = getCookie(cookieName)
         const keyName = `taskflow-remember-${site.port || 'default'}`
+        const upload = request.headers['x-taskflow-upload']
+        if (upload !== undefined && upload !== 'uploadIssueImage' && upload !== 'uploadIssueAttachment') throw new ApiError('VALIDATION', '附件上传方法无效。')
+        if (upload && (!id || !sessions.has(id))) throw new ApiError('AUTH', '会话已结束，请刷新页面重新连接。', 401)
+        const { method, args, baseline, revisions = {}, view = '', rememberWithoutWebCrypto, sealedPassword } = await readRequest(request, upload ? Infinity : 16 * 1024 * 1024)
+        if (typeof method !== 'string' || !Array.isArray(args) || (upload && method !== upload)) throw new ApiError('VALIDATION', '业务方法无效。')
+        if (typeof view !== 'string' || view.length > 64) throw new ApiError('VALIDATION', '页面标识无效。')
         const existing = id ? sessions.get(id) : undefined
         const cookie = (name: string, value: string) => {
           const path = name === keyName ? '/__taskflow' : '/'

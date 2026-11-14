@@ -3,18 +3,20 @@ import { attachmentMarkdown } from '../../shared/attachments'
 
 /** Attachment bytes stay in memory; only final Gitea URLs reach the body API. */
 export class DraftImages {
-  private images = new Map<string, { image: ImageUpload; markdown: string; url?: string }>()
+  private images = new Map<string, { image: ImageUpload; url?: string }>()
   add(image: ImageUpload): string {
     const token = `taskflow-image:${crypto.getRandomValues(new Uint32Array(4)).join('-')}`
     const markdown = attachmentMarkdown(image.name, image.mimeType, token)
-    this.images.set(token, { image, markdown })
+    this.images.set(token, { image })
     return `\n${markdown}\n`
   }
   count(body: string): number { return [...this.images.keys()].filter(token => body.includes(token)).length }
   withoutPending(body: string): string {
-    for (const entry of this.images.values()) body = body.replaceAll(entry.markdown, '')
-    // Also remove tokens if the surrounding Markdown was edited.
-    for (const token of this.images.keys()) body = body.replaceAll(token, '')
+    for (const token of this.images.keys()) {
+      // Milkdown may escape the label and remove angle brackets around the URL.
+      const link = new RegExp(String.raw`!?\[(?:\\.|[^\]\\\n])*\]\(<?${token}>?\)`, 'g')
+      body = body.replace(link, '').replaceAll(token, '')
+    }
     return body
   }
   async upload(getBody: () => string, setBody: (body: string) => void, send: (image: ImageUpload) => Promise<Attachment>): Promise<void> {
