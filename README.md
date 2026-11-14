@@ -1,6 +1,6 @@
 # Gitea工作管理
 
-Windows 桌面应用，使用 Electron、Vue 3、Element Plus、Pinia 和 **TypeScript 5.9.3**，通过 Gitea API 管理项目、里程碑和工作内容。
+桌面版和可独立部署的 Web 版共用 Vue 3 界面与 Gitea API 业务逻辑，支持管理项目、里程碑和工作内容。
 
 ## 快速使用
 
@@ -31,15 +31,31 @@ npm ci --offline=false
 npm run dev
 ```
 
-只调试 Web 页面时运行：
+本地开发 Web 版：
 
 ```powershell
 npm run dev-web
 ```
 
-浏览器打开 **http://127.0.0.1:5173**。该模式支持 Vue 热更新，并通过同源的本地 API 转发层复用桌面端的 Gitea 业务逻辑；无需浏览器跨域配置。支持真实数据的读写操作，按界面正常登录和选择仓库即可。
+浏览器打开 **http://127.0.0.1:51173**。本地开发支持 Vue 热更新，登录和存储流程与部署版相同。
 
-Web 调试服务仅监听回环地址。账号密码、仓库选择只保存在开发进程内存，停止服务后清除；不会读取或修改桌面版加密配置，也不会写入浏览器本地存储。浏览器刷新可恢复当前开发会话；多个标签页共享同一个开发会话。请使用上述 `127.0.0.1` 地址，接口会验证同源来源。
+### 部署多人 Web 版
+
+在项目根目录执行 `npm run build:web`，将整个 `out/web/` 目录复制到装有 Node.js 22 的服务器。该目录包含网页和同源 API 服务，可以独立运行。以下是在部署目录中使用 PowerShell 的示例，将两个 URL 换成实际地址。
+
+```powershell
+$env:TASKFLOW_PUBLIC_ORIGIN = 'https://work.example.com'
+$env:TASKFLOW_GITEA_URLS = 'http://gitea.internal:3000'
+node server.mjs
+```
+
+Web 服务默认监听 `0.0.0.0:18000`，可通过 `HOST` 和 `PORT` 覆盖。直接启动时，本机访问 `http://127.0.0.1:18000`，局域网其他设备访问 `http://服务器局域网IP:18000`。
+
+使用上面的 HTTPS 配置时，将站点根路径 `/` 的请求（包括 `/__taskflow`）反向代理到 `http://127.0.0.1:18000`，浏览器访问 `TASKFLOW_PUBLIC_ORIGIN`。Web 服务通过 `TASKFLOW_GITEA_URLS` 中的地址访问 Gitea。多个允许的 Gitea 地址用英文逗号分隔，列表首项为登录页默认地址。保留仓库目录时也可执行 `npm run start:web`。生产部署运行单个 Node 进程承载多个用户。
+
+每份浏览器配置文件通过独立的 HttpOnly 会话 Cookie 使用自己的 Gitea 身份。同一浏览器配置文件中的同站点标签页共享登录。连接地址、账号、所选仓库和按账号及仓库区分的变更记录保存在浏览器 IndexedDB，界面偏好保存在本地存储。
+
+勾选“记住密码”后，同一浏览器下次打开相同站点或 Web 服务重启时可以自动重连。HTTPS 和 localhost 使用浏览器 Web Crypto 加密。通过普通 HTTP 访问局域网站点时，Web 服务使用 AES-GCM 加密，浏览器分别将密文保存到 IndexedDB、密钥保存到有效期一年的 HttpOnly Cookie。退出登录会清除记忆信息，未勾选时仅在当前会话中登录。HTTP 传输本身没有加密，HTTPS 可保护登录请求和 Cookie 的网络传输。
 
 如果网络通过 `HTTP_PROXY` / `HTTPS_PROXY` 环境变量配置代理，安装前可执行 `$env:NODE_USE_ENV_PROXY='1'`，让 Electron 下载器使用该代理。若宿主设置过 `ELECTRON_RUN_AS_NODE`，启动开发应用前移除该环境变量。
 
@@ -146,7 +162,7 @@ node scripts/smoke.mjs --live
 
 桌面版支持原生右键菜单：选中文字后右键“复制”，右键已加载的图片选择“复制图片”，可将图片本身粘贴到其他应用。输入框还支持剪切、粘贴和全选。打包后可运行 `node scripts/smoke-copy.mjs` 验证文字、图片及输入框复制，测试结束恢复剪贴板。
 
-“复制 Gitea 链接地址”在桌面版通过受限 IPC 调用系统剪贴板，无需浏览器剪贴板权限；仅接受无内嵌账号密码的 HTTP/HTTPS 链接。Web 调试版仍使用浏览器剪贴板接口。
+“复制 Gitea 链接地址”在桌面版通过受限 IPC 调用系统剪贴板，无需浏览器剪贴板权限；仅接受无内嵌账号密码的 HTTP/HTTPS 链接。Web 版使用浏览器剪贴板接口。
 
 连接设置底部默认显示‘关于’，包含程序名称、版本号、作者和简介。元信息读取 package.json，重新构建后自动同步到 Web 和桌面版。
 

@@ -29,14 +29,21 @@ const detached = readIssueWindow(location.hash)
 const windowError = ref('')
 const sessionEvents = new BroadcastChannel('taskflow-session')
 let expired = false
-sessionEvents.onmessage = event => {
-  if (detached && event.data === 'logout') {
-    expired = true
+sessionEvents.onmessage = async event => {
+  if (event.data === 'logout' && (detached || __WEB_APP__)) {
+    expired = !!detached
     store.clear()
+    store.user = undefined
+    store.repositories = []
     editor.value = false
     commentDraft.value = ''
-    windowError.value = '登录已退出，请从工作目录重新打开。'
-    document.title = '工作内容'
+    if (detached) {
+      windowError.value = '登录已退出，请从工作目录重新打开。'
+      document.title = '工作内容'
+    } else {
+      const config = await window.taskflow.config()
+      if (config.ok) store.config = config.data
+    }
   }
 }
 const dashboard = ref(false)

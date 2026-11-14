@@ -1,14 +1,80 @@
-import type { Result, TaskFlowApi } from '../../shared/types'
+import type { ConnectionInput, PublicConfig, Result, TaskFlowApi } from '../../shared/types'
+import type { ChangeState } from '../../main/issueChanges'
+import { readBaseline, readProfile, saveBaselines, savedPassword, saveProfile } from '../../web/browser-storage'
 import { isZoomPercent } from '../../shared/zoom'
 import { applyWebZoom } from './zoom'
 import { issueWindowHash } from '../../shared/issueWindow'
 import { dashboardImageName, dashboardJpegBytes } from '../../shared/dashboardExport'
+import { ElMessage } from 'element-plus'
 
+let scopes: Record<string, string> = {}
+let revisions: Record<string, number> = {}
+const view = crypto.getRandomValues(new Uint32Array(4)).join('-')
 async function call<T>(method: string, ...args: unknown[]): Promise<Result<T>> {
+  return request<T>(method, args)
+}
+async function request<T>(method: string, args: unknown[], sealedPassword?: string): Promise<Result<T> & { sealedPassword?: string }> {
   try {
-    const response = await fetch('/__taskflow', { method: 'POST', headers: { 'Content-Type': 'application/json', 'X-Taskflow-Client': 'web-dev' }, body: JSON.stringify({ method, args }) })
-    return await response.json() as Result<T>
-  } catch { return { ok: false, error: { code: 'NETWORK', message: '开发 API 服务不可用，请确认 npm run dev-web 仍在运行。提交结果未知时请先刷新核对。' } } }
+    const key = method === 'selectRepository' ? scopes[String(args[0])] : undefined
+    const baseline = key ? await readBaseline(key).catch(() => {
+      ElMessage.warning('无法读取本地变更记录，请检查浏览器存储权限。')
+      return undefined
+    }) : undefined
+    const response = await fetch('/__taskflow', { method: 'POST', headers: { 'Content-Type': 'application/json', 'X-Taskflow-Client': 'web' }, body: JSON.stringify({ method, args, baseline, revisions, view, sealedPassword, rememberWithoutWebCrypto: method === 'connect' && !crypto.subtle }) })
+    const result = await response.json() as Result<T> & { scopes?: Record<string, string>; updates?: Record<string, ChangeState>; sealedPassword?: string }
+    if (result.ok && result.scopes) { scopes = result.scopes; revisions = {} }
+    if (result.ok && result.updates && Object.keys(result.updates).length) {
+      // The Gitea operation already succeeded. A local storage failure must never invite a duplicate submission.
+      try {
+        await saveBaselines(result.updates)
+        for (const [key, state] of Object.entries(result.updates)) revisions[key] = Math.max(revisions[key] || 0, state.revision)
+      } catch {
+        ElMessage.warning('浏览器未能保存本地变更记录，刷新后将重试。')
+      }
+    }
+    return result
+  } catch { return { ok: false, error: { code: 'NETWORK', message: '无法访问 Web 服务或浏览器存储。提交结果未知时请先刷新核对。' } } }
+}
+async function connectionConfig(): ReturnType<TaskFlowApi['config']> {
+  const active = await call<PublicConfig>('config')
+  if (!active.ok || active.data.hasPassword) return active
+  const profile = await readProfile().catch(() => undefined)
+  return profile ? { ok: true, data: profile.config } : active
+}
+async function connectionInput(input?: ConnectionInput): Promise<{ credentials?: ConnectionInput; sealedPassword?: string }> {
+  if (input?.password) return { credentials: input }
+  const profile = await readProfile().catch(() => undefined)
+  if ((!profile?.secret && !profile?.sealedPassword) || (input && (input.username !== profile.config.username || input.baseUrl.replace(/\/+$/, '') !== profile.config.baseUrl))) return { credentials: input }
+  return { credentials: { ...(input || profile.config), password: await savedPassword(profile).catch(() => '') }, sealedPassword: profile.sealedPassword }
+}
+async function connect(input?: ConnectionInput): ReturnType<TaskFlowApi['connect']> {
+  if (!input) {
+    const active = await call<PublicConfig>('config')
+    if (!active.ok) return active
+    if (active.data.hasPassword) return call('connect')
+  }
+  const { credentials, sealedPassword } = await connectionInput(input)
+  if (!credentials) return { ok: false, error: { code: 'AUTH', message: '请重新登录 Gitea。' } }
+  const result = await request<Extract<Awaited<ReturnType<TaskFlowApi['connect']>>, { ok: true }>['data']>('connect', [credentials], sealedPassword)
+  if (result.ok) {
+    try { await saveProfile(result.data.config, credentials.remember ? credentials.password : '', credentials.remember ? result.sealedPassword || sealedPassword : undefined) }
+    catch {
+      result.data.config.remember = false
+      try {
+        await saveProfile(result.data.config)
+        result.data.warning = '已连接，浏览器未能加密保存密码。下次打开时请重新登录。'
+      } catch { result.data.warning = '已连接，但浏览器无法保存连接配置，请检查站点存储权限。' }
+    }
+  } else if (result.error.code === 'REMEMBER_EXPIRED' && !input) {
+    const profile = await readProfile()
+    if (profile && profile.sealedPassword === sealedPassword) await saveProfile(profile.config)
+  }
+  return result
+}
+// Serialize login/profile replacement and logout across tabs of the same browser.
+async function changeConnection<T>(work: () => Promise<T>): Promise<T> {
+  if (!navigator.locks) return work()
+  return await navigator.locks.request('gitea-task-flow.connection', work)
 }
 let dirty = false
 window.addEventListener('beforeunload', event => { if (dirty) { event.preventDefault(); event.returnValue = '' } })
@@ -42,10 +108,21 @@ const api: TaskFlowApi = {
     applyWebZoom(percent)
     return { ok: true, data: undefined }
   },
-  config: () => call('config'),
-  testConnection: input => call('testConnection', input),
-  connect: input => call('connect', input),
-  logout: () => call('logout'),
+  config: connectionConfig,
+  testConnection: async input => {
+    const { credentials, sealedPassword } = await connectionInput(input)
+    return request('testConnection', [credentials], sealedPassword)
+  },
+  connect: input => changeConnection(() => connect(input)),
+  logout: () => changeConnection(async () => {
+    try {
+      const profile = await readProfile()
+      if (profile) await saveProfile(profile.config)
+    } catch { return { ok: false as const, error: { code: 'STORAGE', message: '无法清除浏览器保存的登录信息，请检查站点存储权限或清除站点数据。' } } }
+    const result = await call<void>('logout')
+    if (result.ok) { scopes = {}; revisions = {} }
+    return result
+  }),
   selectRepository: (repo, state, range) => call('selectRepository', repo, state, range),
   refresh: (context, state, range, issuesOnly) => call('refresh', context, state, range, issuesOnly),
   detail: (context, number) => call('detail', context, number),
@@ -70,7 +147,21 @@ const api: TaskFlowApi = {
   },
   copyIssueLink: async value => {
     try {
-      await navigator.clipboard.writeText(value)
+      if (navigator.clipboard) await navigator.clipboard.writeText(value)
+      else {
+        // Plain HTTP exposes synchronous copy during a user gesture.
+        let copied = false
+        const onCopy = (event: ClipboardEvent) => {
+          if (!event.clipboardData) return
+          event.clipboardData.setData('text/plain', value)
+          event.preventDefault()
+          copied = true
+        }
+        document.addEventListener('copy', onCopy)
+        try {
+          if (!document.execCommand('copy') || !copied) throw new Error('Clipboard unavailable')
+        } finally { document.removeEventListener('copy', onCopy) }
+      }
       return { ok: true, data: undefined }
     } catch { return { ok: false, error: { code: 'CLIPBOARD', message: '复制失败，请检查剪贴板权限后重试。' } } }
   },

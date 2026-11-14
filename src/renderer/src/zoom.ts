@@ -5,7 +5,7 @@ const percent = ref(100)
 const changing = ref(false)
 
 // CSS zoom is the Web preview equivalent of Electron's native page zoom.
-export function webZoomFactor(): number { return __WEB_DEV__ ? percent.value / 100 : 1 }
+export function webZoomFactor(): number { return __WEB_APP__ ? percent.value / 100 : 1 }
 export function applyWebZoom(value: number): void {
   document.documentElement.style.zoom = String(value / 100)
   document.documentElement.style.setProperty('--app-viewport-height', `calc(100vh / ${value / 100})`)

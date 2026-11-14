@@ -1,12 +1,20 @@
 import { defineConfig } from 'vite'
 import vue from '@vitejs/plugin-vue'
 import { resolve } from 'node:path'
-import { devApi } from './src/web/dev-api'
+import { createWebApi } from './src/web/http-api'
 
 export default defineConfig({
   root: resolve(__dirname, 'src/renderer'),
-  plugins: [vue(), devApi()],
-  define: { __WEB_DEV__: 'true' },
+  plugins: [vue(), {
+    name: 'taskflow-web-api',
+    configureServer(server) {
+      const api = createWebApi({ allowedUrls: [], development: true })
+      server.httpServer?.once('close', () => api.close())
+      server.middlewares.use('/__taskflow', (request, response) => { void api.handle(request, response) })
+    }
+  }],
+  build: { outDir: resolve(__dirname, 'out/web/public'), emptyOutDir: true },
+  define: { __WEB_APP__: 'true' },
   server: { host: '127.0.0.1', port: 51173, strictPort: true },
   clearScreen: false
 })

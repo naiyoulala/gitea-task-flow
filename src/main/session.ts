@@ -2,7 +2,7 @@ import { ApiError } from './api'
 import type { Context } from '../shared/types'
 
 export class SessionGuard {
-  generation = 0
+  constructor(public generation = 0) {}
   repo = ''
   private busy = false
   private allowed = new Set<string>()

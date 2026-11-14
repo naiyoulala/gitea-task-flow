@@ -5,6 +5,7 @@ import { mkdir, readFile, mkdtemp } from 'node:fs/promises'
 import { join, resolve } from 'node:path'
 import assert from 'node:assert/strict'
 import { checkRefreshShortcut } from './refresh-shortcut-check.mjs'
+import { captureElectronWindow } from './electron-screenshot.mjs'
 
 // All writes in this script target only this in-process mock server.
 // Live mode explicitly blocks non-GET requests in the Electron main process.
@@ -98,7 +99,7 @@ try {
   await page.getByRole('button', { name: '连接 Gitea 仓库' }).waitFor()
   const security = await application.evaluate(({ BrowserWindow }) => { const p = BrowserWindow.getAllWindows()[0].webContents.getLastWebPreferences(); return { sandbox: p.sandbox, contextIsolation: p.contextIsolation, nodeIntegration: p.nodeIntegration } })
   assert.deepEqual(security, { sandbox: true, contextIsolation: true, nodeIntegration: false })
-  await page.screenshot({ path: join(output, 'welcome.png') })
+  await captureElectronWindow(application, join(output, 'welcome.png'))
   await page.getByRole('button', { name: '连接 Gitea 仓库' }).click()
   const dialog = page.getByRole('dialog', { name: '连接 Gitea' })
   await dialog.locator('input').nth(0).fill(baseUrl)
@@ -112,7 +113,7 @@ try {
   await page.locator('.tree-node.issue').first().click()
   await page.locator('.detail-scroll h2').waitFor()
   console.log('Connected and loaded work tree')
-  await page.screenshot({ path: join(output, live ? 'live-workspace.png' : 'workspace.png') })
+  await captureElectronWindow(application, join(output, live ? 'live-workspace.png' : 'workspace.png'))
   const summary = { visibleIssues: await page.locator('.tree-node.issue').count(), visibleProjects: await page.locator('.tree-node.project').count() }
   assert.equal(await page.locator('body').evaluate(el => el.scrollWidth <= innerWidth), true)
   assert.equal(await page.evaluate(() => typeof window.require), 'undefined')
@@ -120,6 +121,19 @@ try {
   assert.equal(external.ok, false)
   if (!live) {
     assert.equal(summary.visibleIssues, 8)
+    // Keep the native dialog unattended while exercising the real JPEG renderer, IPC and file write.
+    const jpegPath = join(userData, 'dashboard.jpg')
+    await application.evaluate(({ dialog }, filePath) => {
+      dialog.showSaveDialog = async () => ({ canceled: false, filePath })
+    }, jpegPath)
+    await page.getByRole('button', { name: '数据看板', exact: true }).click()
+    assert.equal(await page.locator('.dashboard-issue').count(), issues.length)
+    await page.getByRole('button', { name: '导出 JPEG', exact: true }).click()
+    await page.getByText('看板图片已保存', { exact: true }).waitFor()
+    const jpeg = await readFile(jpegPath)
+    assert.equal(jpeg.readUInt16BE(0), 0xffd8)
+    assert.equal(jpeg.readUInt16BE(jpeg.length - 2), 0xffd9)
+    await page.getByRole('button', { name: '返回工作目录', exact: true }).click()
     const target = page.locator('.tree-node.issue').nth(1)
     const number = Number(await target.getAttribute('data-issue-number'))
     const targetTitle = issues.find(issue => issue.number === number).title
@@ -194,6 +208,26 @@ try {
     await manager.locator('input').last().fill('自动化验证项目')
     await manager.getByRole('button', { name: '保存', exact: true }).click()
     await manager.getByText('自动化验证项目', { exact: true }).waitFor()
+    const groupIssues = issues.map(issue => issue.state)
+    async function editAndReopen(group) {
+      const row = manager.getByRole('row').filter({ has: page.getByRole('cell', { name: group.title, exact: true }) })
+      await row.getByRole('button', { name: '编辑', exact: true }).click()
+      const description = '已通过配置窗口更新描述'
+      await manager.getByRole('textbox', { name: '配置描述' }).fill(description)
+      await manager.getByRole('button', { name: '保存', exact: true }).click()
+      await row.getByRole('button', { name: '关闭', exact: true }).click()
+      await row.getByRole('button', { name: '重新打开', exact: true }).waitFor()
+      assert.equal(group.description, description)
+      const closed = () => 'is_closed' in group ? group.is_closed : group.state === 'closed'
+      assert.equal(closed(), true)
+      assert.deepEqual(issues.map(issue => issue.state), groupIssues)
+      await row.getByRole('button', { name: '重新打开', exact: true }).click()
+      await row.getByRole('button', { name: '关闭', exact: true }).waitFor()
+      assert.equal(closed(), false)
+    }
+    await editAndReopen(projects.at(-1))
+    await manager.getByText('里程碑', { exact: true }).first().click()
+    await editAndReopen(milestones[0])
     await manager.locator('.el-dialog__headerbtn').click()
     console.log('Project creation verified')
     await page.getByRole('button', { name: '新建工作内容', exact: true }).click()
@@ -233,8 +267,7 @@ try {
   console.log(JSON.stringify({ mode: live ? 'live-read-only' : 'mock', summary, mockWrites: writes, security, rendererErrors: errors, restartVerified: !live, screenshots: output }, null, 2))
 } catch (error) {
   if (application) {
-    const page = await application.firstWindow().catch(() => undefined)
-    if (page) await page.screenshot({ path: join(output, 'failure.png') }).catch(() => {})
+    await captureElectronWindow(application, join(output, 'failure.png')).catch(() => {})
   }
   console.error('Renderer errors:', errors)
   throw error

@@ -5,7 +5,7 @@ import { attachmentMarkdown } from '../../shared/attachments'
 export class DraftImages {
   private images = new Map<string, { image: ImageUpload; markdown: string; url?: string }>()
   add(image: ImageUpload): string {
-    const token = `taskflow-image:${crypto.randomUUID()}`
+    const token = `taskflow-image:${crypto.getRandomValues(new Uint32Array(4)).join('-')}`
     const markdown = attachmentMarkdown(image.name, image.mimeType, token)
     this.images.set(token, { image, markdown })
     return `\n${markdown}\n`

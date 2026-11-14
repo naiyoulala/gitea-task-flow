@@ -2,7 +2,7 @@ import { createServer as createHttpServer } from 'node:http'
 import { createServer as createViteServer } from 'vite'
 import { chromium } from 'playwright'
 import { resolve } from 'node:path'
-import { mkdir, mkdtemp } from 'node:fs/promises'
+import { mkdir } from 'node:fs/promises'
 import assert from 'node:assert/strict'
 
 // All traffic goes to this mock server; snapshots use a fresh, isolated directory.
@@ -58,11 +58,12 @@ let vite, browser, page
 const errors = []
 try {
   await mkdir('test-results', { recursive: true })
-  process.env.TASKFLOW_CHANGE_DATA = await mkdtemp(resolve('test-results/issue-changes-'))
+  let port = 0
   await new Promise(resolve => mock.listen(0, '127.0.0.1', resolve))
   const start = async () => {
-    vite = await createViteServer({ configFile: resolve('vite.web.config.ts'), server: { port: 0, open: false }, logLevel: 'error' })
+    vite = await createViteServer({ configFile: resolve('vite.web.config.ts'), server: { port, open: false }, logLevel: 'error' })
     await vite.listen()
+    port = vite.httpServer.address().port
     await page.goto(`http://127.0.0.1:${vite.httpServer.address().port}`)
     await page.getByRole('button', { name: '连接 Gitea 仓库' }).waitFor()
     const result = await page.evaluate(input => window.taskflow.connect(input), { baseUrl: `http://127.0.0.1:${mock.address().port}`, username: user.login, password: 'mock-password', remember: false, selectedRepositories: [repo.full_name] })

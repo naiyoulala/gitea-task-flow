@@ -27,7 +27,7 @@ async function exportImage(): Promise<void> {
   try {
     const dataUrl = await dashboardJpeg(dashboardElement.value)
     const saved = unwrap(await window.taskflow.saveDashboardImage(dataUrl))
-    if (saved) ElMessage.success(__WEB_DEV__ ? '看板图片已生成，请在浏览器下载中查看。' : '看板图片已保存')
+    if (saved) ElMessage.success(__WEB_APP__ ? '看板图片已生成，请在浏览器下载中查看。' : '看板图片已保存')
   } catch (error) { ElMessage.error((error as Error).message || '导出失败，请重试。') }
   finally { exporting.value = false }
 }

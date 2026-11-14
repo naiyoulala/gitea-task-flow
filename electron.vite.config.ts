@@ -4,5 +4,5 @@ import vue from '@vitejs/plugin-vue'
 export default defineConfig({
   main: {},
   preload: {},
-  renderer: { plugins: [vue()], define: { __WEB_DEV__: 'false' } }
+  renderer: { plugins: [vue()], define: { __WEB_APP__: 'false' } }
 })

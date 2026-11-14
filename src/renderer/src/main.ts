@@ -11,7 +11,7 @@ import './style.css'
 import './theme.css'
 async function bootstrap(): Promise<void> {
   initializeTheme()
-  if (__WEB_DEV__) await import('./web-bridge')
+  if (__WEB_APP__) await import('./web-bridge')
   await initializeZoom()
   createApp(App).use(createPinia()).use(ElementPlus, { locale: zhCn }).mount('#app')
 }

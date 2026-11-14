@@ -1,10 +1,14 @@
 import { createServer as createHttpServer } from 'node:http'
 import { createServer as createViteServer } from 'vite'
-import { chromium } from 'playwright'
+import { chromium, _electron as electron } from 'playwright'
+import electronPath from 'electron'
+import { spawn } from 'node:child_process'
+import { once } from 'node:events'
 import { resolve } from 'node:path'
-import { mkdir, readFile, mkdtemp } from 'node:fs/promises'
+import { mkdir, mkdtemp, readFile } from 'node:fs/promises'
 import assert from 'node:assert/strict'
 import { checkRefreshShortcut } from './refresh-shortcut-check.mjs'
+import { captureElectronWindow } from './electron-screenshot.mjs'
 
 const user = { id: 1, login: 'webtester', full_name: 'Web 调试用户' }
 const pinyinUser = { id: 2, login: 'fixture-person', full_name: '倪加奇' }
@@ -145,22 +149,59 @@ const mock = createHttpServer(async (req, res) => {
   if (target) return send(target)
   return send(repo)
 })
-let vite, browser, page
+const desktop = process.argv.includes('--electron')
+const plainHttp = process.argv.includes('--http')
+const mode = desktop ? 'electron' : plainHttp ? 'production-http' : 'web-dev'
+let vite, server, application, browser, page
+const output = resolve('test-results', mode === 'web-dev' ? '' : mode)
+async function screenshot(name) {
+  const path = resolve(output, name)
+  if (application) await captureElectronWindow(application, path)
+  else await page.screenshot({ path, animations: 'disabled' })
+}
 try {
   await new Promise(resolve => mock.listen(0, '127.0.0.1', resolve))
-  await mkdir('test-results', { recursive: true })
-  process.env.TASKFLOW_CHANGE_DATA = await mkdtemp(resolve('test-results/web-changes-'))
-  vite = await createViteServer({ configFile: resolve('vite.web.config.ts'), server: { port: 0, open: false }, logLevel: 'error' })
-  await vite.listen()
-  const url = `http://127.0.0.1:${vite.httpServer.address().port}`
-  const forbidden = await fetch(url + '/__taskflow', { method: 'POST', headers: { 'Content-Type': 'application/json', Origin: 'https://other.example', 'X-Taskflow-Client': 'web-dev' }, body: JSON.stringify({ method: 'config', args: [] }) })
-  assert.equal(forbidden.status, 403)
-  browser = await chromium.launch({ channel: 'msedge', headless: true })
-  page = await browser.newPage({ viewport: { width: 1460, height: 950 } }); page.setDefaultTimeout(20000)
+  await mkdir(output, { recursive: true })
+  let url
+  if (desktop) {
+    const env = { ...process.env, TASKFLOW_USER_DATA: await mkdtemp(resolve('test-results/electron-workflows-')), TASKFLOW_TEST_HIDE: '1' }
+    delete env.ELECTRON_RUN_AS_NODE
+    delete env.ELECTRON_RENDERER_URL
+    application = await electron.launch({ executablePath: electronPath, args: ['.'], env })
+    page = await application.firstWindow()
+    await page.setViewportSize({ width: 1460, height: 950 })
+  } else {
+    let port
+    if (plainHttp) {
+      const reservation = createHttpServer()
+      await new Promise(resolve => reservation.listen(0, '127.0.0.1', resolve))
+      port = reservation.address().port
+      await new Promise(resolve => reservation.close(resolve))
+      server = spawn(process.execPath, ['out/web/server.mjs'], { windowsHide: true, stdio: ['ignore', 'pipe', 'inherit'], env: {
+        ...process.env, HOST: '127.0.0.1', PORT: String(port), TASKFLOW_PUBLIC_ORIGIN: `http://work.test:${port}`,
+        TASKFLOW_GITEA_URLS: `http://127.0.0.1:${mock.address().port}`
+      } })
+      await Promise.race([once(server.stdout, 'data'), once(server, 'exit').then(() => { throw new Error('Web 服务提前退出') })])
+    } else {
+      vite = await createViteServer({ configFile: resolve('vite.web.config.ts'), server: { port: 0, open: false }, logLevel: 'error' })
+      await vite.listen()
+      port = vite.httpServer.address().port
+    }
+    url = `http://${plainHttp ? 'work.test' : '127.0.0.1'}:${port}`
+    const forbidden = await fetch(`http://127.0.0.1:${port}/__taskflow`, { method: 'POST', headers: { 'Content-Type': 'application/json', Origin: 'https://other.example', 'X-Taskflow-Client': 'web' }, body: JSON.stringify({ method: 'config', args: [] }) })
+    assert.equal(forbidden.status, 403)
+    browser = await chromium.launch({ channel: 'msedge', headless: true, args: plainHttp ? ['--host-resolver-rules=MAP work.test 127.0.0.1', '--no-proxy-server'] : [] })
+    page = await browser.newPage({ viewport: { width: 1460, height: 950 } })
+  }
+  page.setDefaultTimeout(20000)
   await page.clock.setFixedTime(new Date('2026-11-11T12:00:00+08:00'))
   const errors = []; page.on('pageerror', e => errors.push(e.message))
   await page.emulateMedia({ colorScheme: 'light' })
-  await page.goto(url)
+  if (desktop) {
+    await page.getByRole('button', { name: '连接 Gitea 仓库' }).waitFor()
+    await page.reload()
+  } else await page.goto(url)
+  if (plainHttp) assert.equal(await page.evaluate(() => window.isSecureContext), false)
   const expectTheme = async theme => page.locator(`html[data-theme="${theme}"]`).waitFor()
   const chooseTheme = async label => {
     await page.getByRole('button', { name: '主题切换', exact: true }).click()
@@ -174,13 +215,13 @@ try {
   await dialog.locator('input').nth(0).fill(`http://127.0.0.1:${mock.address().port}`)
   await dialog.locator('input').nth(1).fill('webtester')
   await dialog.locator('input[type=password]').fill('web-fixture-secret')
-  assert.equal(await dialog.getByRole('checkbox').count(), 0)
+  assert.equal(await dialog.getByRole('checkbox', { name: /记住密码/ }).isChecked(), false)
   await dialog.getByRole('button', { name: '测试连接' }).click()
   await dialog.getByText(/连接成功/).waitFor()
   assert.equal(await dialog.getByRole('button', { name: '保存并连接' }).isDisabled(), true)
   await dialog.locator('.el-select').click()
   await page.getByRole('option', { name: 'team/web', exact: true }).click()
-  await mkdir('test-results', { recursive: true }); await page.screenshot({ path: resolve('test-results/login-repository.png') })
+  await screenshot('login-repository.png')
   await dialog.getByRole('button', { name: '保存并连接' }).click()
   const firstIssue = page.locator('.tree-node.issue[data-issue-number="1"]')
   await firstIssue.click()
@@ -190,9 +231,9 @@ try {
   await page.locator('.issue-timeline').getByText(/添加里程碑/).waitFor()
   await page.locator('.issue-timeline').getByText(/指派负责人「倪加奇」/).waitFor()
   await page.locator('.issue-timeline').getByText(/将工作内容添加到「Web 调试项目」项目/).waitFor()
-  await page.screenshot({ path: resolve('test-results/timeline-dark.png'), animations: 'disabled' })
+  await screenshot('timeline-dark.png')
   await chooseTheme('亮色')
-  await page.screenshot({ path: resolve('test-results/timeline-light.png'), animations: 'disabled' })
+  await screenshot('timeline-light.png')
   await chooseTheme('暗色')
   failTimeline = true
   await firstIssue.click()
@@ -280,16 +321,22 @@ try {
   await page.getByRole('button', { name: '连接设置', exact: true }).click()
   await dialog.locator('.el-select__wrapper.is-disabled').waitFor()
   await dialog.getByRole('button', { name: '完成', exact: true }).click()
-  await page.evaluate(() => {
-    window.copiedIssueLink = ''
-    Object.defineProperty(navigator, 'clipboard', { configurable: true, value: { writeText: async text => { window.copiedIssueLink = text } } })
-  })
-  await page.getByRole('button', { name: '复制 Gitea 链接地址', exact: true }).click()
-  assert.equal(await page.evaluate(() => window.copiedIssueLink), issue.html_url)
-  await page.getByText('Gitea 链接已复制', { exact: true }).waitFor()
-  await page.evaluate(() => { navigator.clipboard.writeText = async () => { throw new Error('denied') } })
-  await page.getByRole('button', { name: '复制 Gitea 链接地址', exact: true }).click()
-  await page.getByText('复制失败，请检查剪贴板权限后重试。', { exact: true }).waitFor()
+  if (!desktop) {
+    await page.evaluate(() => {
+      window.copiedIssueLink = ''
+      if (!navigator.clipboard) {
+        window.addEventListener('copy', event => { window.copiedIssueLink = event.clipboardData.getData('text/plain') }, { once: true })
+      } else {
+        Object.defineProperty(navigator, 'clipboard', { configurable: true, value: { writeText: async text => { window.copiedIssueLink = text } } })
+      }
+    })
+    await page.getByRole('button', { name: '复制 Gitea 链接地址', exact: true }).click()
+    await page.getByText('Gitea 链接已复制', { exact: true }).waitFor()
+    assert.equal(await page.evaluate(() => window.copiedIssueLink), issue.html_url)
+    await page.evaluate(() => { Object.defineProperty(navigator, 'clipboard', { configurable: true, value: { writeText: async () => { throw new Error('denied') } } }) })
+    await page.getByRole('button', { name: '复制 Gitea 链接地址', exact: true }).click()
+    await page.getByText('复制失败，请检查剪贴板权限后重试。', { exact: true }).waitFor()
+  }
   await page.getByRole('button', { name: '编辑', exact: true }).click()
   const edit = page.getByRole('dialog', { name: /编辑工作内容/ })
   const checkEditorPinyin = async dialog => {
@@ -394,7 +441,7 @@ try {
   const soon = page.locator(`.tree-node.issue[data-issue-number="${issues.at(-1).number}"] .tree-deadline`)
   await soon.filter({ hasText: '剩余 2 天' }).waitFor()
   assert.equal(await rowBackground(soon), 'rgb(73, 52, 31)')
-  await page.screenshot({ path: resolve('test-results/issue-deadlines-dark.png'), animations: 'disabled' })
+  await screenshot('issue-deadlines-dark.png')
   await projectFilter.hover()
   await projectFilter.locator('.el-select__clear').click()
   await firstIssue.click()
@@ -438,7 +485,7 @@ try {
   await labelSelect.click()
   await page.getByRole('option', { name: '已验证', exact: true }).click()
   await edit.locator('input').first().click()
-  await page.screenshot({ path: resolve('test-results/issue-labels.png') })
+  await screenshot('issue-labels.png')
   await edit.getByRole('button', { name: '保存' }).click()
   await edit.waitFor({ state: 'hidden' })
   await firstIssue.locator('.tree-label').getByText('已验证', { exact: true }).waitFor()
@@ -581,7 +628,7 @@ try {
     return images.length === 2 && images.every(img => img.src.startsWith('data:image/png') && img.complete && img.naturalWidth > 0)
   })
   await page.locator('.comment[data-event-id="9001"]').scrollIntoViewIfNeeded()
-  await page.screenshot({ path: resolve('test-results/comment-attachment-images.png'), animations: 'disabled' })
+  await screenshot('comment-attachment-images.png')
   // Repository label definitions are managed from the project configuration dialog.
   await page.getByRole('button', { name: '项目配置', exact: true }).click()
   const manager = page.getByRole('dialog', { name: '项目配置' })
@@ -618,7 +665,7 @@ try {
   await manager.getByRole('button', { name: '保存', exact: true }).click()
   await manager.getByRole('row').filter({ hasText: '已验收' }).waitFor()
   await page.locator('.el-message').last().waitFor({ state: 'hidden' })
-  await page.screenshot({ path: resolve('test-results/label-manager-dark.png'), animations: 'disabled' })
+  await screenshot('label-manager-dark.png')
   await manager.locator('.el-dialog__headerbtn').click()
   await manager.waitFor({ state: 'hidden' })
   await firstIssue.locator('.tree-label').getByText('已验收', { exact: true }).waitFor()
@@ -709,7 +756,7 @@ try {
   await friday.click()
   await manager.locator('.milestone-preview').getByText('2026-11-13', { exact: true }).waitFor()
   await manager.locator('.milestone-preview').getByText('2026-11-15', { exact: true }).waitFor()
-  await page.screenshot({ path: resolve('test-results/friday-milestone.png'), animations: 'disabled' })
+  await screenshot('friday-milestone.png')
   await manager.getByRole('button', { name: '保存', exact: true }).click()
   await manager.getByRole('row').filter({ has: page.getByRole('cell', { name: '2026-11-13', exact: true }) }).filter({ hasText: '2026-11-15' }).waitFor()
   assert.deepEqual(milestones.at(-1), { id: 3, title: '2026-11-13', description: '', due_on: '2026-11-15T00:00:00Z', state: 'open' })
@@ -752,11 +799,11 @@ try {
   assert.equal(await page.evaluate(() => !!(document.querySelector('[data-filter=milestone]').compareDocumentPosition(document.querySelector('[data-filter=label]')) & Node.DOCUMENT_POSITION_FOLLOWING)), true)
   assert.equal(await page.getByRole('button', { name: '刷新', exact: true }).innerText(), '')
   assert.equal(await page.locator('.connected-user>span').textContent(), user.full_name)
-  await page.screenshot({ path: resolve('test-results/header-date-range-dark.png'), animations: 'disabled' })
+  await screenshot('header-date-range-dark.png')
   await chooseTheme('亮色'); await expectTheme('light')
   await page.setViewportSize({ width: 1651, height: 871 })
   assert.equal(await page.evaluate(() => document.querySelector('.header-right').getBoundingClientRect().right <= window.innerWidth), true)
-  await page.screenshot({ path: resolve('test-results/header-date-range-light.png'), animations: 'disabled' })
+  await screenshot('header-date-range-light.png')
   await chooseTheme('暗色'); await expectTheme('dark')
   await page.setViewportSize({ width: 1460, height: 950 })
   await rangePicker.locator('input').first().fill('2026-05-01')
@@ -778,10 +825,10 @@ try {
   assert.equal(await page.locator('.tree-node.issue').count(), issues.filter(item => item.state === 'open').length)
   await page.locator('.comment-editor textarea').fill('')
   await page.locator('.el-message').last().waitFor({ state: 'hidden' })
-  await mkdir('test-results', { recursive: true }); await page.screenshot({ path: resolve('test-results/web-workspace-dark.png') })
+  await screenshot('web-workspace-dark.png')
   await chooseTheme('亮色'); await expectTheme('light')
   await page.emulateMedia({ colorScheme: 'dark' }); await expectTheme('light')
-  await page.screenshot({ path: resolve('test-results/web-workspace.png'), animations: 'disabled' })
+  await screenshot('web-workspace.png')
   await chooseTheme('跟随系统'); await expectTheme('dark')
   await page.emulateMedia({ colorScheme: 'light' }); await expectTheme('light')
   await chooseTheme('暗色'); await expectTheme('dark')
@@ -839,7 +886,7 @@ try {
   assert.equal((await commentEditor.locator('textarea').inputValue()).includes('!['), false)
   await commentEditor.getByRole('button', { name: '评论', exact: true }).click()
   await page.locator('.comment').getByRole('link', { name: '评论.zip', exact: true }).waitFor()
-  await page.screenshot({ path: resolve('test-results/general-attachments.png'), animations: 'disabled' })
+  await screenshot('general-attachments.png')
   await page.getByRole('button', { name: '退出登录', exact: true }).click()
   await page.getByRole('button', { name: '连接 Gitea 仓库' }).waitFor()
   // Multiple repositories may contain identical project, milestone and issue IDs.
@@ -867,7 +914,7 @@ try {
   await page.getByRole('heading', { name: issue.title, exact: true }).waitFor()
   await page.reload()
   await page.waitForFunction(() => document.querySelectorAll('.tree-node.repository').length === 2)
-  await page.screenshot({ path: resolve('test-results/multi-repository.png') })
+  await screenshot('multi-repository.png')
   const onlyMine = page.getByRole('checkbox', { name: '指派给我', exact: true })
   await page.locator('.only-mine-filter').click()
   const mineCount = [...issues, secondIssue].filter(item => item.state === 'open' && item.assignees?.some(person => person.login === user.login)).length
@@ -883,7 +930,7 @@ try {
   assert.equal(lockedAssigneeBackground, await lockedSettings.locator('.locked-connection .el-select__wrapper.is-disabled').evaluate(element => getComputedStyle(element).backgroundColor))
   await lockedSettings.getByRole('button', { name: '完成', exact: true }).click()
   await lockedSettings.waitFor({ state: 'hidden' })
-  await page.screenshot({ path: resolve('test-results/assignee-readonly-dark.png'), animations: 'disabled' })
+  await screenshot('assignee-readonly-dark.png')
   await chooseTheme('亮色')
   assert.notEqual(await assigneeBackground(), lockedAssigneeBackground)
   await chooseTheme('暗色')
@@ -901,8 +948,24 @@ try {
   assert.equal(await onlyMine.isChecked(), false)
   assert.equal(await page.evaluate(() => document.body.scrollWidth <= window.innerWidth), true)
   assert.deepEqual(errors, [])
-  console.log(JSON.stringify({ mode: 'web-dev', login: true, repositorySelectionBeforeLogin: true, repositoryLockedAfterLogin: true, tree: { expandCollapse: true, projectFilter: true, assigneesAndLabels: true, milestoneCreate: true, contextClose: true, otherDetailDraftPreserved: true }, editing: true, comments: true, reload: true, logout: true, crossOriginBlocked: true, credentialsInBrowserStorage: false, themes: { light: true, dark: true, followsSystemChanges: true, manualOverridesSystem: true, restoredAfterReload: true }, rendererErrors: errors }, null, 2))
-} catch (error) { await page?.screenshot({ path: resolve('test-results/smoke-web-failure.png') }).catch(() => {}); throw error } finally { await browser?.close(); await vite?.close(); await new Promise(resolve => mock.close(resolve)) }
+  console.log(JSON.stringify({ mode, login: true, repositorySelectionBeforeLogin: true, repositoryLockedAfterLogin: true, tree: { expandCollapse: true, projectFilter: true, assigneesAndLabels: true, milestoneCreate: true, contextClose: true, otherDetailDraftPreserved: true }, editing: true, comments: true, attachments: true, deadlines: true, reload: true, logout: true, rendererErrors: errors }, null, 2))
+} catch (error) {
+  if (page) await screenshot(`smoke-${mode}-failure.png`).catch(() => {})
+  throw error
+} finally {
+  if (application) {
+    await application.evaluate(({ BrowserWindow }) => { for (const window of BrowserWindow.getAllWindows()) window.destroy() }).catch(() => {})
+    await application.close().catch(() => {})
+  }
+  await browser?.close()
+  await vite?.close()
+  if (server && server.exitCode === null && !server.signalCode) {
+    const stopped = once(server, 'exit')
+    server.kill()
+    await stopped
+  }
+  await new Promise(resolve => mock.close(resolve))
+}
 
 
 

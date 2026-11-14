@@ -27,7 +27,7 @@ export class MemoryChangeStorage implements ChangeStorage {
   async save(key: string, state: ChangeState, check: () => void) { check(); this.states.set(key, structuredClone(state)) }
 }
 
-function validState(value: unknown): value is ChangeState {
+export function validState(value: unknown): value is ChangeState {
   if (!value || typeof value !== 'object') return false
   const state = value as ChangeState
   if (state.schema !== 1 || typeof state.initialized !== 'boolean' || !Number.isSafeInteger(state.revision) || state.revision < 0 || !state.entries || typeof state.entries !== 'object' || Array.isArray(state.entries)) return false
