@@ -148,11 +148,17 @@ describe('应用内写入同步基线', () => {
   it('本人评论只增加一条基线，保留并发评论及正文变化', async () => {
     const tracker = new IssueChangeTracker()
     await observe(tracker, [item()])
-    await tracker.addLocalComment(key, issue.number, async () => ({ id: 10 }), check)
+    await tracker.changeLocalCommentCount(key, issue.number, 1, async () => ({ id: 10 }), check)
     expect((await observe(tracker, [item({ comments: 2 })])).items).toEqual({})
-    await tracker.addLocalComment(key, issue.number, async () => ({ id: 11 }), check)
+    await tracker.changeLocalCommentCount(key, issue.number, 1, async () => ({ id: 11 }), check)
     const value = await observe(tracker, [item({ body: '同时被别人修改', comments: 4 })])
     expect(value.items[issue.id]).toEqual({ kind: 'changed', body: true, comments: true })
+  })
+  it('删除一条评论后仍能发现同时新增的评论', async () => {
+    const tracker = new IssueChangeTracker()
+    await observe(tracker, [item()])
+    await tracker.changeLocalCommentCount(key, issue.number, -1, async () => {}, check)
+    expect((await observe(tracker, [item()])).items[issue.id]?.comments).toBe(true)
   })
   it('保存正文不能吞掉并发评论，改标题不能清除既有未读正文', async () => {
     const tracker = new IssueChangeTracker()
@@ -169,7 +175,7 @@ describe('应用内写入同步基线', () => {
     const tracker = new IssueChangeTracker()
     await observe(tracker, [])
     await observe(tracker, [item()])
-    await tracker.addLocalComment(key, issue.number, async () => true, check)
+    await tracker.changeLocalCommentCount(key, issue.number, 1, async () => true, check)
     expect((await observe(tracker, [item({ comments: 2 })])).items[issue.id].kind).toBe('new')
   })
   it('旧列表在本地新建后返回，不移除基线或重新标为新增', async () => {
@@ -183,7 +189,7 @@ describe('应用内写入同步基线', () => {
     const tracker = new IssueChangeTracker()
     const started = (await observe(tracker, [item()])).revision
     let finish!: () => void
-    const posted = tracker.addLocalComment(key, issue.number, () => new Promise<void>(resolve => { finish = resolve }), check)
+    const posted = tracker.changeLocalCommentCount(key, issue.number, 1, () => new Promise<void>(resolve => { finish = resolve }), check)
     // Wait until the transaction enters its remote write.
     await new Promise(resolve => setTimeout(resolve, 0))
     const refreshed = tracker.observe(key, [item({ comments: 2 })], started, check)
@@ -196,7 +202,7 @@ describe('应用内写入同步基线', () => {
     const before = await observe(tracker, [item()])
     const fail = async (): Promise<never> => { throw new Error('network') }
     await expect(tracker.saveLocalIssue(key, fail, item(), check)).rejects.toThrow('network')
-    await expect(tracker.addLocalComment(key, issue.number, fail, check)).rejects.toThrow('network')
+    await expect(tracker.changeLocalCommentCount(key, issue.number, 1, fail, check)).rejects.toThrow('network')
     expect(await tracker.read(key, check)).toEqual(before)
     expect((await observe(tracker, [item({ comments: 2 })])).items[issue.id].comments).toBe(true)
   })
@@ -211,7 +217,7 @@ describe('应用内写入同步基线', () => {
     const tracker = new IssueChangeTracker(), other = changeScope('https://gitea.test', 1, 2)
     await observe(tracker, [item()]); await observe(tracker, [item()], other)
     const token = tracker.receipt(key, item(), await tracker.capture(key, issue.number, check))
-    await tracker.addLocalComment(key, issue.number, async () => true, check)
+    await tracker.changeLocalCommentCount(key, issue.number, 1, async () => true, check)
     await tracker.acknowledge(key, issue.number, token, check)
     expect((await observe(tracker, [item({ comments: 2 })])).items).toEqual({})
     expect((await observe(tracker, [item({ comments: 2 })], other)).items[issue.id].comments).toBe(true)

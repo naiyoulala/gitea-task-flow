@@ -61,6 +61,7 @@ const panelResize = usePanelResize(panels)
 const settings = ref(false), manager = ref(false), editor = ref(false), mutating = ref(false), booting = ref(true)
 const editorDirty = ref(false), managerDirty = ref(false), settingsDirty = ref(false), commentDraft = ref('')
 const commentInput = ref<InstanceType<typeof MarkdownEditor>>()
+const editingComment = ref(false), commentEditDirty = ref(false)
 const commentImages = useCommentImages(commentInput, mutating)
 const editOriginal = ref<Issue>(), selectedNode = ref<TreeNode>()
 const creationTarget = ref<{ projectId?: number; milestoneId?: number }>({})
@@ -160,7 +161,7 @@ function activateNode(node?: TreeNode): void {
   }
 }
 const pending = computed(() => booting.value || mutating.value || store.busy)
-const dirty = computed(() => editorDirty.value || managerDirty.value || settingsDirty.value || commentImages.uploading.value || !!commentDraft.value.trim())
+const dirty = computed(() => editorDirty.value || managerDirty.value || settingsDirty.value || commentEditDirty.value || commentImages.uploading.value || !!commentDraft.value.trim())
 watch(dirty, value => window.taskflow.setDirty(value))
 const selectedVisible = computed(() => {
   if (!store.issue) return true
@@ -229,7 +230,7 @@ async function refresh(): Promise<void> {
 function refreshShortcut(event: KeyboardEvent): void {
   if (event.key !== 'F5' || event.ctrlKey || event.altKey || event.metaKey || event.shiftKey) return
   event.preventDefault()
-  if (event.repeat || settings.value || manager.value || editor.value) return
+  if (event.repeat || settings.value || manager.value || editor.value || editingComment.value) return
   void refresh()
 }
 async function selectNode(node: TreeNode): Promise<void> {
@@ -410,7 +411,7 @@ onBeforeUnmount(() => {
               </div>
               <div class="section-label">工作说明</div><MarkdownBody v-if="store.issue.body" :text="store.issue.body" :base-url="store.issue.html_url" :issue-number="store.issue.number"/><p v-else class="empty-description">暂无工作说明，点击编辑补充目标与实施细节。</p>
               <div class="comments-heading"><strong>讨论与进展 <span>{{ store.comments.length }} 条讨论 · {{ store.changes.length }} 条变更</span></strong><span>更新于 {{ date(store.issue.updated_at) }}</span></div>
-              <IssueTimeline :issue="store.issue" :comments="store.comments" :changes="store.changes" :projects="store.snapshot?.projects || []" :warning="store.timelineWarning"/>
+              <IssueTimeline :issue="store.issue" :comments="store.comments" :changes="store.changes" :projects="store.snapshot?.projects || []" :warning="store.timelineWarning" :writable="store.canWrite" :disabled="pending" @dirty="commentEditDirty = $event" @editing="editingComment = $event" @busy="mutating = $event"/>
               <div class="comment-editor"><MarkdownEditor :key="JSON.stringify([store.context?.generation, store.context?.repo, store.issue.number])" ref="commentInput" v-model="commentDraft" label="评论" placeholder="记录进展、提出问题或补充说明…" :disabled="pending || !store.canWrite" @files="commentImages.upload"/><div><div class="attachment-toolbar"><AttachmentButton :disabled="pending || !store.canWrite || !commentInput?.ready" :loading="commentImages.uploading.value" @files="commentImages.upload"/><span>{{ commentImages.uploading.value ? '正在上传附件…' : '支持 Markdown · 可粘贴或拖入附件' }}</span></div><el-button size="small" type="primary" :icon="ChatDotRound" :loading="mutating" :disabled="pending || !store.canWrite || !commentDraft.trim()" @click="postComment">评论</el-button></div></div>
             </div>
           </template>

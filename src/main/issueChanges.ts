@@ -131,16 +131,16 @@ export class IssueChangeTracker {
       return issue
     })
   }
-  addLocalComment<T>(key: string, number: number, post: () => Promise<T>, check: () => void): Promise<T> {
+  changeLocalCommentCount<T>(key: string, number: number, delta: 1 | -1, write: () => Promise<T>, check: () => void): Promise<T> {
     return this.run(async () => {
       const loaded = await this.state(key); check()
-      const result = await post(); check()
+      const result = await write(); check()
       const next = structuredClone(loaded.state)
       const entry = Object.values(next.entries).find(entry => entry.number === number)
       if (entry) {
-        // Advance by our single successful comment, not the server's total: another
+        // Apply only our successful change, not the server's total: another
         // person's simultaneous comment must still be detected on the next refresh.
-        next.revision++; entry.comments++; entry.version = randomUUID(); entry.readRevision = next.revision
+        next.revision++; entry.comments = Math.max(0, entry.comments + delta); entry.version = randomUUID(); entry.readRevision = next.revision
         await this.commit(key, loaded, next, check)
       }
       return result

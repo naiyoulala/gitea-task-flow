@@ -154,6 +154,12 @@ try {
     await child.locator('.comment-editor .ProseMirror').fill('来自独立窗口的评论')
     await child.getByRole('button', { name: '评论', exact: true }).click()
     await child.locator('.comment').getByText('来自独立窗口的评论').waitFor()
+    const deniedDelete = await child.evaluate(async () => {
+      const params = new URLSearchParams(location.hash.slice(1))
+      const context = { generation: Number(params.get('generation')), repo: params.get('repo') }
+      return window.taskflow.deleteComment(context, Number(params.get('issue')) + 1, 1, '')
+    })
+    assert.equal(deniedDelete.error.code, 'FORBIDDEN')
     await child.getByRole('button', { name: '刷新', exact: true }).click()
     await child.getByRole('heading', { name: targetTitle, exact: true }).waitFor()
     await child.close()

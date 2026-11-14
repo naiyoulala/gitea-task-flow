@@ -206,6 +206,23 @@ export class GiteaClient {
     if (typeof body !== 'string' || !body.trim()) throw new ApiError('VALIDATION', '评论不能为空。')
     return (await this.request<Comment>(`${this.repoPath(repo)}/issues/${number}/comments`, 'POST', { body })).data
   }
+  private async commentPath(repo: string, number: number, id: number, original: string): Promise<string> {
+    const issues = `${this.repoPath(repo)}/issues`
+    const comments = await this.list<Comment>(`${issues}/${number}/comments`)
+    const latest = comments.find(comment => comment.id === id)
+    if (!latest) throw new ApiError('NOT_FOUND', '当前工作内容中找不到这条评论，请刷新后核对。', 404)
+    if (latest.body !== original) throw new ApiError('CONFLICT', '评论已发生变化，请刷新后核对最新内容。', 409)
+    return `${issues}/comments/${id}`
+  }
+  async editComment(repo: string, number: number, id: number, original: string, body: string): Promise<Comment> {
+    if (typeof body !== 'string' || !body.trim()) throw new ApiError('VALIDATION', '评论不能为空。')
+    const path = await this.commentPath(repo, number, id, original)
+    return (await this.request<Comment>(path, 'PATCH', { body })).data
+  }
+  async deleteComment(repo: string, number: number, id: number, original: string): Promise<void> {
+    const path = await this.commentPath(repo, number, id, original)
+    await this.request<void>(path, 'DELETE')
+  }
   async uploadIssueImage(repo: string, number: number, input: ImageUpload): Promise<Attachment> {
     if (!input || typeof input.name !== 'string' || !IMAGE_MIME_TYPES.includes(input.mimeType)) throw new ApiError('VALIDATION', '请选择 PNG、JPEG、GIF 或 WebP 图片。')
     const extension = { 'image/png': 'png', 'image/jpeg': 'jpg', 'image/gif': 'gif', 'image/webp': 'webp' }[input.mimeType]!

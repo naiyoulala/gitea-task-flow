@@ -75,6 +75,8 @@ function allowedInIssueWindow(target: IssueWindowTarget, name: string, args: unk
     case 'issueChanges':
       return true
     case 'detail':
+    case 'editComment':
+    case 'deleteComment':
     case 'addComment':
     case 'uploadIssueAttachment':
     case 'issueImage':

@@ -138,6 +138,16 @@ describe('Gitea API', () => {
     expect((await client.detail('team/repo', 1)).comments.map(c => c.id)).toEqual([1, 2])
     await client.addComment('team/repo', 1, '进展'); expect(JSON.parse(fetcher.mock.calls[3][1]!.body as string)).toEqual({ body: '进展' })
   })
+  it('评论归属或原文不符时停止编辑和删除，服务端拒绝时不重复提交', async () => {
+    const list = response([{ id: 8, body: '最新' }], 200, { 'x-total-count': '1' })
+    const { client, fetcher } = clientWith([list.clone(), list.clone(), list, response({}, 403)])
+    await expect(client.deleteComment('team/repo', 3, 7, '最新')).rejects.toMatchObject({ status: 404 })
+    await expect(client.editComment('team/repo', 3, 8, '旧文', '新文')).rejects.toMatchObject({ status: 409 })
+    await expect(client.deleteComment('team/repo', 3, 8, '最新')).rejects.toMatchObject({ status: 403 })
+    expect(fetcher.mock.calls.map(call => call[1]?.method)).toEqual(['GET', 'GET', 'GET', 'DELETE'])
+    expect(fetcher.mock.calls[0][0]).toContain('/repos/team/repo/issues/3/comments?')
+    expect(fetcher.mock.calls[3][0]).toContain('/repos/team/repo/issues/comments/8')
+  })
   it('读取所有状态并排除合并请求', async () => {
     const fetcher = vi.fn<typeof fetch>().mockImplementation(async url => {
       const path = String(url)

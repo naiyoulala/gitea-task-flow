@@ -4,8 +4,10 @@ import { Flag, User as UserIcon, Folder, PriceTag, Edit, CircleCheck, Refresh, C
 import type { Comment, Issue, Project, TimelineEvent, User } from '../../../shared/types'
 import { changeText, discussionTimeline, relativeTime, userName } from '../../../shared/timeline'
 import MarkdownBody from './MarkdownBody.vue'
+import CommentActions from './CommentActions.vue'
 
-const props = defineProps<{ issue: Issue; comments: Comment[]; changes: TimelineEvent[]; projects: Project[]; warning?: string }>()
+const props = defineProps<{ issue: Issue; comments: Comment[]; changes: TimelineEvent[]; projects: Project[]; warning?: string; writable: boolean; disabled: boolean }>()
+const emit = defineEmits<{ dirty: [boolean]; busy: [boolean]; editing: [boolean] }>()
 const entries = computed(() => discussionTimeline(props.comments, props.changes))
 const now = ref(Date.now())
 let timer: ReturnType<typeof setInterval> | undefined
@@ -27,7 +29,13 @@ function avatar(user?: User | null): string | undefined {
     <li v-for="entry in entries" :key="`${entry.kind}:${entry.record.id}`" class="timeline-entry" :class="entry.kind" :data-event-id="entry.record.id">
       <template v-if="entry.kind === 'comment'">
         <div class="comment-avatar">{{ userName(entry.record.user).slice(0, 1).toUpperCase() }}</div>
-        <div class="comment-content"><div class="comment-meta"><strong>{{ userName(entry.record.user) }}</strong><time :datetime="entry.record.created_at">{{ date(entry.record.created_at) }}</time></div><MarkdownBody :text="entry.record.body" :base-url="issue.html_url" :issue-number="issue.number"/></div>
+        <div class="comment-content">
+          <div class="comment-meta">
+            <strong>{{ userName(entry.record.user) }}</strong><time :datetime="entry.record.created_at">{{ date(entry.record.created_at) }}</time>
+            <CommentActions v-if="writable" :comment="entry.record" :number="issue.number" :disabled="disabled" @dirty="emit('dirty', $event)" @busy="emit('busy', $event)" @editing="emit('editing', $event)"/>
+          </div>
+          <MarkdownBody :text="entry.record.body" :base-url="issue.html_url" :issue-number="issue.number"/>
+        </div>
       </template>
       <template v-else>
         <div class="timeline-icon" aria-hidden="true"><el-icon><component :is="icons[entry.record.type] || Clock"/></el-icon></div>

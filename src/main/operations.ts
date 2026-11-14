@@ -168,7 +168,15 @@ const methods = {
   },
   addComment: (context: Context, number: number, body: string) => {
     writable(context); positive(number)
-    return guard.write(context, () => changeTracker.addLocalComment(scope(context), number, () => service().addComment(context.repo, number, body), () => guard.check(context)))
+    return guard.write(context, () => changeTracker.changeLocalCommentCount(scope(context), number, 1, () => service().addComment(context.repo, number, body), () => guard.check(context)))
+  },
+  editComment: (context: Context, number: number, id: number, original: string, body: string) => {
+    writable(context); positive(number); positive(id)
+    return guard.write(context, () => service().editComment(context.repo, number, id, original, body))
+  },
+  deleteComment: (context: Context, number: number, id: number, original: string) => {
+    writable(context); positive(number); positive(id)
+    return guard.write(context, () => changeTracker.changeLocalCommentCount(scope(context), number, -1, () => service().deleteComment(context.repo, number, id, original), () => guard.check(context)))
   },
   uploadIssueImage: (context: Context, number: number, image: ImageUpload) => {
     writable(context); positive(number)

@@ -54,6 +54,8 @@ export interface TaskFlowApi {
   saveIssue(context: Context, input: IssueInput, original?: Issue): Promise<Result<Issue>>
   setIssueState(context: Context, original: Issue, state: 'open' | 'closed'): Promise<Result<Issue>>
   addComment(context: Context, number: number, body: string): Promise<Result<Comment>>
+  editComment(context: Context, number: number, id: number, original: string, body: string): Promise<Result<Comment>>
+  deleteComment(context: Context, number: number, id: number, original: string): Promise<Result<void>>
   uploadIssueImage(context: Context, number: number, image: ImageUpload): Promise<Result<Attachment>>
   uploadIssueAttachment(context: Context, number: number, file: AttachmentUpload): Promise<Result<Attachment>>
   issueImage(context: Context, number: number, uuid: string): Promise<Result<string>>

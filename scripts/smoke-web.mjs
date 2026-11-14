@@ -87,7 +87,7 @@ const mock = createHttpServer(async (req, res) => {
       issues.find(item => item.number === Number(path.match(/issues\/(\d+)/)[1])).content_version++
       return send(attachment, 201)
     }
-    const data = JSON.parse(raw.toString())
+    const data = raw.length ? JSON.parse(raw.toString()) : {}
     if (path === '/api/v1/repos/team/web/milestones' && req.method === 'POST') {
       const created = { ...data, id: milestones.length + 1, state: 'open' }; milestones.push(created); return send(created, 201)
     }
@@ -100,6 +100,17 @@ const mock = createHttpServer(async (req, res) => {
       Object.assign(label, data)
       for (const item of issues) item.labels = item.labels.map(value => value.id === label.id ? label : value)
       return send(label)
+    }
+    const commentPath = path.match(/\/issues\/comments\/(\d+)$/)
+    if (commentPath) {
+      const index = comments.findIndex(comment => comment.id === Number(commentPath[1]))
+      if (index < 0) return send({}, 404)
+      if (req.method === 'PATCH') {
+        Object.assign(comments[index], { body: data.body, updated_at: new Date().toISOString() })
+        return send(comments[index])
+      }
+      if (req.method === 'DELETE') { comments.splice(index, 1); return send(null, 204) }
+      return send({}, 405)
     }
     if (path.endsWith('/comments')) { const comment = { id: comments.length + 1, body: data.body, user, created_at: new Date().toISOString(), updated_at: new Date().toISOString() }; comments.push(comment); return send(comment, 201) }
     if (path.endsWith('/labels') && req.method === 'PUT') {
@@ -929,6 +940,26 @@ try {
   await commentEditor.getByRole('button', { name: '评论', exact: true }).click()
   await page.locator('.comment').getByRole('link', { name: '评论.zip', exact: true }).waitFor()
   await screenshot('general-attachments.png')
+  const posted = page.locator('.timeline-entry.comment').filter({ hasText: '评论.zip' })
+  const postedId = Number(await posted.getAttribute('data-event-id'))
+  await posted.getByRole('button', { name: '编辑评论' }).click()
+  const commentDialog = page.getByRole('dialog', { name: '编辑评论', exact: true })
+  await commentDialog.getByRole('textbox', { name: '评论内容' }).fill('已修订的讨论')
+  await page.keyboard.press('F5')
+  await commentDialog.getByRole('button', { name: '保存评论' }).click()
+  await commentDialog.waitFor({ state: 'hidden' })
+  const updated = page.locator(`.timeline-entry.comment[data-event-id="${postedId}"]`)
+  await updated.getByText('已修订的讨论', { exact: true }).waitFor()
+  assert.equal(comments.find(comment => comment.id === postedId).body, '已修订的讨论')
+  const count = await page.locator('.timeline-entry.comment').count()
+  await updated.getByRole('button', { name: '删除评论' }).click()
+  await page.getByRole('button', { name: '取消', exact: true }).click()
+  assert.equal(await page.locator('.timeline-entry.comment').count(), count)
+  await updated.getByRole('button', { name: '删除评论' }).click()
+  await page.getByRole('button', { name: '确认删除', exact: true }).click()
+  await updated.waitFor({ state: 'detached' })
+  assert.equal(await page.locator('.timeline-entry.comment').count(), count - 1)
+  assert.equal(comments.some(comment => comment.id === postedId), false)
   await page.getByRole('button', { name: '退出登录', exact: true }).click()
   await page.getByRole('button', { name: '连接 Gitea 仓库' }).waitFor()
   // Multiple repositories may contain identical project, milestone and issue IDs.
