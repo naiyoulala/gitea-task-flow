@@ -39,6 +39,9 @@ export function issuePayload(input: IssueInput, original?: Issue): Record<string
   if (original?.content_version !== undefined) payload.content_version = original.content_version
   return payload
 }
+interface RepoTeam { id: number; permission: string; units?: string[]; units_map?: Record<string, string> }
+function grantsWrite(mode?: string): boolean { return mode === 'write' || mode === 'admin' || mode === 'owner' }
+
 export class GiteaClient {
   private controllers = new Set<AbortController>()
   private requestGeneration = 0
@@ -137,7 +140,7 @@ export class GiteaClient {
   }
   async user(): Promise<User> { return (await this.request<User>('/user')).data }
   async repos(): Promise<Repository[]> { return (await this.list<Repository>('/user/repos')).filter(r => r.has_issues) }
-  async snapshot(repo: string, state: IssueState = 'open', range?: IssueDateRange, metadata?: Omit<Snapshot, 'issues'>): Promise<Snapshot> {
+  async snapshot(repo: string, state: IssueState = 'open', range?: IssueDateRange, metadata?: Omit<Snapshot, 'issues'>, viewer?: User): Promise<Snapshot> {
     if (!['open', 'closed', 'all'].includes(state)) throw new ApiError('VALIDATION', '工作状态无效。')
     let timeQuery = ''
     if (state !== 'open') {
@@ -148,17 +151,47 @@ export class GiteaClient {
     }
     const path = this.repoPath(repo)
     const [fields, issues] = await Promise.all([
-      metadata ?? this.repositoryMetadata(repo), this.list<Issue>(`${path}/issues?state=${state}&type=issues${timeQuery}`)
+      metadata ?? this.repositoryMetadata(repo, viewer), this.list<Issue>(`${path}/issues?state=${state}&type=issues${timeQuery}`)
     ])
     return { ...fields, issues: issues.filter(issue => !issue.pull_request) }
   }
-  async repositoryMetadata(repo: string): Promise<Omit<Snapshot, 'issues'>> {
+  async repositoryMetadata(repo: string, viewer?: User): Promise<Omit<Snapshot, 'issues'>> {
     const path = this.repoPath(repo)
     const [repository, projects, milestones, assignees, labels] = await Promise.all([
       this.request<Repository>(path), this.list<Project>(`${path}/projects?state=all`), this.list<Milestone>(`${path}/milestones?state=all`),
       this.request<User[]>(`${path}/assignees`), this.list<Label>(`${path}/labels`)
     ])
-    return { repository: repository.data, projects, milestones, assignees: assignees.data, labels }
+    const commentAccess = viewer && viewer.id > 0 ? { viewerId: viewer.id, canWriteIssues: await this.canWriteIssues(repository.data, viewer) } : undefined
+    return { repository: repository.data, projects, milestones, assignees: assignees.data, labels, commentAccess }
+  }
+  private async canWriteIssues(repo: Repository, viewer: User): Promise<boolean> {
+    if (repo.archived || !repo.has_issues) return false
+    if (repo.owner.id === viewer.id || repo.permissions?.admin === true) return true
+    const path = this.repoPath(repo.full_name)
+    const collaborator = `${path}/collaborators/${encodeURIComponent(viewer.login)}`
+    // A direct collaborator's repository access level applies to all enabled units.
+    try {
+      if ((await this.request(collaborator)).data === undefined) {
+        const { data } = await this.request<{ permission: string }>(`${collaborator}/permission`)
+        if (grantsWrite(data.permission)) return true
+      }
+    } catch (error) {
+      if (!(error instanceof ApiError) || error.code === 'CANCELLED') throw error
+    }
+    try {
+      const { data: teams } = await this.request<RepoTeam[]>(`${path}/teams`)
+      if (!Array.isArray(teams)) return false
+      // Older Gitea versions apply a single team mode to each listed unit.
+      const writers = teams.filter(team => team.units_map
+        ? grantsWrite(team.units_map['repo.issues'])
+        : team.units?.includes('repo.issues') && grantsWrite(team.permission))
+      if (!writers.length) return false
+      const memberships = new Set((await this.list<RepoTeam>('/user/teams')).map(team => team.id))
+      return writers.some(team => memberships.has(team.id))
+    } catch (error) {
+      if (!(error instanceof ApiError) || error.code === 'CANCELLED') throw error
+      return false
+    }
   }
   async detail(repo: string, number: number): Promise<IssueDetail> {
     const path = `${this.repoPath(repo)}/issues/${number}`

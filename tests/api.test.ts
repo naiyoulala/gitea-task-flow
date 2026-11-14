@@ -4,6 +4,27 @@ import { connection, input, issue, milestone, project, repository } from './fixt
 function response(data: unknown, status = 200, headers?: Record<string, string>): Response { return new Response(JSON.stringify(data), { status, headers }) }
 function clientWith(responses: Response[]) { const fetcher = vi.fn<typeof fetch>().mockImplementation(async () => { const next = responses.shift(); if (!next) throw new Error('unexpected request'); return next }); return { client: new GiteaClient(connection, fetcher), fetcher } }
 describe('Gitea API', () => {
+  it.each([
+    { name: '直接协作者有写权限', direct: 'write', issues: 'read', member: false, push: false, expected: true },
+    { name: '直接协作者只有读权限', direct: 'read', issues: 'read', member: true, push: false, expected: false },
+    { name: '团队仅能推送代码', direct: '', issues: 'read', member: true, push: true, expected: false },
+    { name: '团队只能写工作内容', direct: '', issues: 'write', member: true, push: false, expected: true },
+    { name: '有写权限的团队不含当前用户', direct: '', issues: 'write', member: false, push: true, expected: false },
+    { name: '权限查询被拒绝', direct: '', issues: '', member: false, push: true, expected: false }
+  ])('仓库评论管理权限：$name', async ({ direct, issues, member, push, expected }) => {
+    const repo = { ...repository, permissions: { admin: false, pull: true, push } }
+    const viewer = issue.user
+    const client = new GiteaClient(connection, async url => {
+      const path = new URL(String(url)).pathname
+      if (path.endsWith('/team/repo')) return response(repo)
+      if (path.endsWith('/collaborators/' + viewer.login)) return direct ? new Response(null, { status: 204 }) : response({}, 404)
+      if (path.endsWith('/permission')) return response({ permission: direct })
+      if (path.endsWith('/user/teams')) return response([{ id: member ? 42 : 77 }], 200, { 'X-Total-Count': '1' })
+      if (path.endsWith('/teams')) return issues ? response([{ id: 42, permission: 'write', units: ['repo.issues'], units_map: { 'repo.issues': issues } }]) : response({}, 403)
+      return response([])
+    })
+    expect((await client.repositoryMetadata(repo.full_name, viewer)).commentAccess).toEqual({ viewerId: viewer.id, canWriteIssues: expected })
+  })
   const label = { id: 4, name: '待验收', color: 'ABCDEF', description: '说明', is_archived: false, exclusive: true }
   const labelInput = { name: ' 新标签 ', color: 'aBcDeF', description: '', isArchived: false }
   it('标签定义创建与编辑使用 POST/PATCH，规范颜色并保留未编辑属性', async () => {

@@ -1,12 +1,12 @@
 <script setup lang="ts">
 import { computed, onMounted, onUnmounted, ref } from 'vue'
 import { Flag, User as UserIcon, Folder, PriceTag, Edit, CircleCheck, Refresh, Clock } from '@element-plus/icons-vue'
-import type { Comment, Issue, Project, TimelineEvent, User } from '../../../shared/types'
+import type { Comment, CommentAccess, Issue, Project, TimelineEvent, User } from '../../../shared/types'
 import { changeText, discussionTimeline, relativeTime, userName } from '../../../shared/timeline'
 import MarkdownBody from './MarkdownBody.vue'
 import CommentActions from './CommentActions.vue'
 
-const props = defineProps<{ issue: Issue; comments: Comment[]; changes: TimelineEvent[]; projects: Project[]; warning?: string; writable: boolean; disabled: boolean }>()
+const props = defineProps<{ issue: Issue; comments: Comment[]; changes: TimelineEvent[]; projects: Project[]; warning?: string; commentAccess?: CommentAccess; disabled: boolean }>()
 const emit = defineEmits<{ dirty: [boolean]; busy: [boolean]; editing: [boolean] }>()
 const entries = computed(() => discussionTimeline(props.comments, props.changes))
 const now = ref(Date.now())
@@ -32,7 +32,7 @@ function avatar(user?: User | null): string | undefined {
         <div class="comment-content">
           <div class="comment-meta">
             <strong>{{ userName(entry.record.user) }}</strong><time :datetime="entry.record.created_at">{{ date(entry.record.created_at) }}</time>
-            <CommentActions v-if="writable" :comment="entry.record" :number="issue.number" :disabled="disabled" @dirty="emit('dirty', $event)" @busy="emit('busy', $event)" @editing="emit('editing', $event)"/>
+            <CommentActions v-if="commentAccess && (commentAccess.canWriteIssues || commentAccess.viewerId === entry.record.user?.id)" :comment="entry.record" :number="issue.number" :disabled="disabled" @dirty="emit('dirty', $event)" @busy="emit('busy', $event)" @editing="emit('editing', $event)"/>
           </div>
           <MarkdownBody :text="entry.record.body" :base-url="issue.html_url" :issue-number="issue.number"/>
         </div>

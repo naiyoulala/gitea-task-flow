@@ -1,7 +1,7 @@
 import { ApiError, GiteaClient, normalizeBaseUrl } from './api'
 import { SessionGuard } from './session'
 import { changeScope, IssueChangeTracker, type ChangeStorage } from './issueChanges'
-import type { AttachmentUpload, ConnectionInput, Context, GroupInput, ImageUpload, Issue, IssueInput, IssueDateRange, IssueState, Label, LabelInput, Milestone, Project, PublicConfig, Repository, Snapshot } from '../shared/types'
+import type { AttachmentUpload, ConnectionInput, Context, GroupInput, ImageUpload, Issue, IssueInput, IssueDateRange, IssueState, Label, LabelInput, Milestone, Project, PublicConfig, Repository, Snapshot, User } from '../shared/types'
 
 export interface ConfigBackend {
   public(): PublicConfig
@@ -13,7 +13,7 @@ export interface ConfigBackend {
 
 export function createOperations(config: ConfigBackend, openExternal: (url: string) => Promise<void>, changeStorage?: ChangeStorage, initialGeneration = 0) {
 const changeTracker = new IssueChangeTracker(changeStorage)
-let account: { baseUrl: string; userId: number } | undefined
+let account: { baseUrl: string; user: User } | undefined
 let client: GiteaClient | undefined
 const snapshotClients = new Map<string, GiteaClient>()
 function cancelSnapshots(): void {
@@ -32,7 +32,7 @@ function scope(context: Context): string {
   guard.check(context)
   const repository = repositories.find(repo => repo.full_name === context.repo)
   if (!account || !repository) throw new ApiError('AUTH', '请先配置连接并登录。')
-  return changeScope(account.baseUrl, account.userId, repository.id)
+  return changeScope(account.baseUrl, account.user.id, repository.id)
 }
 function positive(value: number): void { if (!Number.isSafeInteger(value) || value <= 0) throw new ApiError('VALIDATION', '记录编号无效。') }
 function kindCheck(kind: string): asserts kind is 'project' | 'milestone' { if (!['project', 'milestone'].includes(kind)) throw new ApiError('VALIDATION', '分类无效。') }
@@ -61,7 +61,7 @@ async function loadSnapshot(context: Context, state: IssueState, range?: IssueDa
     const started = await changeTracker.read(key, check)
     const cached = issuesOnly ? metadataCache.get(context.repo) : undefined
     const metadata = cached && cached.expires > Date.now() ? cached.value : undefined
-    const result = await scoped(context, () => next.snapshot(context.repo, state, range, metadata))
+    const result = await scoped(context, () => next.snapshot(context.repo, state, range, metadata, account?.user))
     check()
     if (!metadata) {
       const { issues: _, ...value } = result
@@ -75,7 +75,7 @@ async function loadSnapshot(context: Context, state: IssueState, range?: IssueDa
   } finally { if (snapshotClients.get(view) === next) snapshotClients.delete(view) }
 }
 const methods = {
-  issueWindowMetadata: (context: Context) => scoped(context, client => client.repositoryMetadata(context.repo)),
+  issueWindowMetadata: (context: Context) => scoped(context, client => client.repositoryMetadata(context.repo, account?.user)),
   config: () => config.public(),
   testConnection: async (input: ConnectionInput) => {
     const candidate = new GiteaClient(connection(input))
@@ -97,7 +97,7 @@ const methods = {
     guard.change(); selected = undefined
     const warning = await config.save(value)
     await config.select(value.repository)
-    client = next; account = { baseUrl: value.baseUrl, userId: user.id }; repositories = repos; lockedRepository = value.repository; allowedRepositories = value.selectedRepositories
+    client = next; account = { baseUrl: value.baseUrl, user }; repositories = repos; lockedRepository = value.repository; allowedRepositories = value.selectedRepositories
     if (allowedRepositories.length > 1) guard.allow(allowedRepositories)
     return { user, repositories, config: config.public(), warning }
   },
@@ -142,7 +142,7 @@ const methods = {
       const workspaces = []
       for (const repo of allowedRepositories) {
         const target = { generation: context.generation, repo }, key = scope(target)
-        const snapshot = await next.snapshot(repo, 'open')
+        const snapshot = await next.snapshot(repo, 'open', undefined, undefined, account?.user)
         check()
         workspaces.push({ context: target, snapshot, key })
       }

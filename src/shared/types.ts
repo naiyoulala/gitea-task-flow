@@ -22,7 +22,8 @@ export interface TimelineEvent {
 export interface IssueChange { kind: 'new' | 'changed'; body: boolean; comments: boolean }
 export interface IssueChanges { revision: number; items: Record<string, IssueChange>; warning?: string }
 export interface IssueDetail { issue: Issue; comments: Comment[]; changes: TimelineEvent[]; timelineWarning?: string; changeToken?: string }
-export interface Snapshot { projects: Project[]; milestones: Milestone[]; issues: Issue[]; assignees: User[]; labels: Label[]; repository: Repository; localChanges?: IssueChanges }
+export interface CommentAccess { viewerId: number; canWriteIssues: boolean }
+export interface Snapshot { projects: Project[]; milestones: Milestone[]; issues: Issue[]; assignees: User[]; labels: Label[]; repository: Repository; commentAccess?: CommentAccess; localChanges?: IssueChanges }
 export interface IssueInput { title: string; body: string; project: number; milestone: number; assignees: string[]; labels: number[]; dueDate?: string }
 export interface GroupInput { title: string; description: string; dueDate?: string }
 export type IssueState = 'open' | 'closed' | 'all'

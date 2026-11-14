@@ -63,8 +63,13 @@ const mock = createHttpServer(async (req, res) => {
     if (path.endsWith('/projects')) return send([project])
     if (path.endsWith('/milestones')) return send([milestone])
     if (path.endsWith('/assignees')) return send([user])
-    if (path.endsWith('/labels') || path.endsWith('/comments') || path.endsWith('/timeline')) return send([])
-    return send({ ...repo, id: 2, full_name: 'team/other', name: 'other' })
+    if (path.endsWith('/comments')) {
+      res.setHeader('X-Total-Count', '2')
+      return send([user, pinyinUser].map(author => ({ id: author.id, user: author, body: author.login, created_at: secondIssue.created_at, updated_at: secondIssue.updated_at })))
+    }
+    if (path.endsWith('/collaborators/webtester')) return send({}, 404)
+    if (path.endsWith('/labels') || path.endsWith('/teams') || path.endsWith('/timeline')) return send([])
+    return send({ ...repo, id: 2, full_name: 'team/other', name: 'other', owner: pinyinUser })
   }
   if (req.method === 'GET' && path.startsWith('/attachments/')) {
     const file = imageFiles.get(path.split('/').at(-1)) || commentImageFiles.get(path.split('/').at(-1))
@@ -643,7 +648,7 @@ try {
     commentImageFiles.set(uuid, { bytes: commentBytes, type: 'image/png' })
     return attachment
   })
-  comments.push({ id: 9001, user, body: 'Gitea 评论附件验证\n' + commentAssets.map(asset => `![${asset.name}](${asset.browser_download_url})`).join('\n'), assets: commentAssets, created_at: new Date().toISOString(), updated_at: new Date().toISOString() })
+  comments.push({ id: 9001, user: pinyinUser, body: 'Gitea 评论附件验证\n' + commentAssets.map(asset => `![${asset.name}](${asset.browser_download_url})`).join('\n'), assets: commentAssets, created_at: new Date().toISOString(), updated_at: new Date().toISOString() })
   await firstIssue.click()
   await page.waitForFunction(() => {
     const images = [...document.querySelectorAll('.comment[data-event-id="9001"] img')]
@@ -974,6 +979,13 @@ try {
   const secondRow = page.locator('.tree-node.issue[data-repo="team/other"][data-issue-number="1"]')
   await secondRow.click()
   await page.getByRole('heading', { name: '第二仓库同编号工作', exact: true }).waitFor()
+  const ownComment = page.locator('.timeline-entry.comment[data-event-id="1"]')
+  const otherComment = page.locator('.timeline-entry.comment[data-event-id="2"]')
+  await otherComment.getByText(pinyinUser.login, { exact: true }).waitFor()
+  for (const name of ['编辑评论', '删除评论']) {
+    await ownComment.getByRole('button', { name }).waitFor()
+    assert.equal(await otherComment.getByRole('button', { name }).count(), 0)
+  }
   assert.equal(await page.locator('.timeline-entry.change').count(), 0)
   await page.getByRole('button', { name: '编辑', exact: true }).click()
   const multiEditor = page.getByRole('dialog', { name: '编辑工作内容 #1', exact: true })
@@ -985,6 +997,8 @@ try {
   assert.equal(secondIssue.title, '第二仓库修改验证')
   await page.locator('.tree-node.issue[data-repo="team/web"][data-issue-number="1"]').click()
   await page.getByRole('heading', { name: issue.title, exact: true }).waitFor()
+  const moderatedComment = page.locator('.timeline-entry.comment[data-event-id="9001"]')
+  for (const name of ['编辑评论', '删除评论']) await moderatedComment.getByRole('button', { name }).waitFor()
   await page.reload()
   await page.waitForFunction(() => document.querySelectorAll('.tree-node.repository').length === 2)
   await screenshot('multi-repository.png')
