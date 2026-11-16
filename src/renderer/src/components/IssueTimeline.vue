@@ -34,7 +34,7 @@ function avatar(user?: User | null): string | undefined {
             <strong>{{ userName(entry.record.user) }}</strong><time :datetime="entry.record.created_at">{{ date(entry.record.created_at) }}</time>
             <CommentActions v-if="commentAccess && (commentAccess.canWriteIssues || commentAccess.viewerId === entry.record.user?.id)" :comment="entry.record" :number="issue.number" :disabled="disabled" @dirty="emit('dirty', $event)" @busy="emit('busy', $event)" @editing="emit('editing', $event)"/>
           </div>
-          <MarkdownBody :text="entry.record.body" :base-url="issue.html_url" :issue-number="issue.number"/>
+          <MarkdownBody :text="entry.record.body" :attachments="entry.record.assets" :base-url="issue.html_url" :issue-number="issue.number"/>
         </div>
       </template>
       <template v-else>

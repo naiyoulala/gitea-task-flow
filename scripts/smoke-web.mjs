@@ -34,7 +34,7 @@ const changes = [
 ].map((event, index) => ({ body: '', user, created_at: `2026-11-11T01:0${index}:00Z`, updated_at: '2026-11-11T01:03:00Z', ...event }))
 let failTimeline = false
 const imageFiles = new Map()
-const commentImageFiles = new Map()
+const commentFiles = new Map()
 let failNextImage = false
 let writes = 0
 let failNextLabels = false
@@ -72,8 +72,9 @@ const mock = createHttpServer(async (req, res) => {
     return send({ ...repo, id: 2, full_name: 'team/other', name: 'other', owner: pinyinUser })
   }
   if (req.method === 'GET' && path.startsWith('/attachments/')) {
-    const file = imageFiles.get(path.split('/').at(-1)) || commentImageFiles.get(path.split('/').at(-1))
+    const file = imageFiles.get(path.split('/').at(-1)) || commentFiles.get(path.split('/').at(-1))
     if (!file) return send({}, 404)
+    if (file.downloadName) res.setHeader('Content-Disposition', `attachment; filename="${file.downloadName}"`)
     res.setHeader('Content-Type', file.type); res.end(file.bytes); return
   }
   if (req.method === 'GET' && path.endsWith('/assets')) return send([...imageFiles.values()].filter(file => path.endsWith(`/issues/${file.number}/assets`)).map(file => file.attachment))
@@ -647,10 +648,15 @@ try {
   const commentAssets = [1, 2].map(index => {
     const uuid = `abcdef12-1234-1234-1234-${String(index).padStart(12, '0')}`
     const attachment = { id: 9000 + index, uuid, name: `评论图片${index}.png`, size: commentBytes.length, browser_download_url: `http://127.0.0.1:${mock.address().port}/attachments/${uuid}` }
-    commentImageFiles.set(uuid, { bytes: commentBytes, type: 'image/png' })
+    commentFiles.set(uuid, { bytes: commentBytes, type: 'image/png' })
     return attachment
   })
   comments.push({ id: 9001, user: pinyinUser, body: 'Gitea 评论附件验证\n' + commentAssets.map(asset => `![${asset.name}](${asset.browser_download_url})`).join('\n'), assets: commentAssets, created_at: new Date().toISOString(), updated_at: new Date().toISOString() })
+  const uuid = 'abcdef12-1234-1234-1234-000000000003'
+  const bytes = Buffer.from('mock service log')
+  const logFile = { id: 9003, uuid, name: 'service.log', size: bytes.length, browser_download_url: `http://127.0.0.1:${mock.address().port}/attachments/${uuid}` }
+  commentFiles.set(uuid, { bytes, type: 'application/octet-stream', downloadName: logFile.name })
+  comments.push({ id: 9002, user, body: '已下载', assets: [logFile], created_at: issue.updated_at, updated_at: issue.updated_at })
   await firstIssue.click()
   await page.waitForFunction(() => {
     const images = [...document.querySelectorAll('.comment[data-event-id="9001"] img')]
@@ -658,6 +664,21 @@ try {
   })
   await page.locator('.comment[data-event-id="9001"]').scrollIntoViewIfNeeded()
   await screenshot('comment-attachment-images.png')
+  const logComment = page.locator('.comment[data-event-id="9002"]')
+  await logComment.getByText('已下载', { exact: true }).waitFor()
+  const downloadLink = logComment.getByRole('link', { name: logFile.name, exact: true })
+  assert.equal(await downloadLink.getAttribute('href'), logFile.browser_download_url)
+  if (!desktop) {
+    // Emulate a browser already signed into the mock Gitea, scoped to this attachment.
+    const context = page.context()
+    await context.route(logFile.browser_download_url, route => route.continue({ headers: {
+      ...route.request().headers(), authorization: 'Basic ' + Buffer.from('webtester:web-fixture-secret').toString('base64')
+    } }))
+    const [download] = await Promise.all([context.waitForEvent('download'), downloadLink.click()])
+    assert.equal(download.suggestedFilename(), logFile.name)
+    assert.deepEqual(await readFile(await download.path()), bytes)
+    await context.unroute(logFile.browser_download_url)
+  }
   // Repository label definitions are managed from the project configuration dialog.
   await page.getByRole('button', { name: '项目配置', exact: true }).click()
   const manager = page.getByRole('dialog', { name: '项目配置' })

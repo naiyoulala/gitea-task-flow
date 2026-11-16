@@ -169,6 +169,14 @@ describe('Gitea API', () => {
     expect(fetcher.mock.calls[0][0]).toContain('/repos/team/repo/issues/3/comments?')
     expect(fetcher.mock.calls[3][0]).toContain('/repos/team/repo/issues/comments/8')
   })
+  it('更新评论正文后仍展示评论列表接口返回的独立附件', async () => {
+    const assets = [{ id: 9, name: 'service.log', browser_download_url: 'http://gitea.test/attachments/log' }]
+    const { client } = clientWith([
+      response([{ id: 8, body: '已下载', assets }], 200, { 'x-total-count': '1' }),
+      response({ id: 8, body: '已核对', assets: [] })
+    ])
+    expect(await client.editComment('team/repo', 3, 8, '已下载', '已核对')).toMatchObject({ body: '已核对', assets })
+  })
   it('读取所有状态并排除合并请求', async () => {
     const fetcher = vi.fn<typeof fetch>().mockImplementation(async url => {
       const path = String(url)

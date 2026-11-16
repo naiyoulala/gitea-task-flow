@@ -3,9 +3,21 @@ import { computed, onBeforeUnmount, ref, watch } from 'vue'
 import { marked } from 'marked'
 import DOMPurify from 'dompurify'
 import { ElMessage } from 'element-plus'
+import { Paperclip } from '@element-plus/icons-vue'
+import type { Attachment } from '../../../shared/types'
 import { plain, useWorkspace } from '../store'
-const props = defineProps<{ text: string; baseUrl?: string; issueNumber?: number }>()
+const props = defineProps<{ text: string; baseUrl?: string; issueNumber?: number; attachments?: Attachment[] }>()
 const store = useWorkspace(), images = ref<Record<string, string>>({}), failed = ref<string[]>([])
+const downloads = computed(() => (props.attachments || []).flatMap(asset => {
+  if (!asset.browser_download_url) return []
+  try {
+    const url = new URL(asset.browser_download_url, props.baseUrl)
+    if (['http:', 'https:'].includes(url.protocol) && !url.username && !url.password) {
+      return [{ id: asset.id, name: asset.name || '下载附件', href: url.href }]
+    }
+  } catch { /* Ignore invalid attachment links returned by Gitea. */ }
+  return []
+}))
 const sanitized = computed(() => DOMPurify.sanitize(marked.parse(props.text || '', { async: false, breaks: true }), { FORBID_TAGS: ['style', 'form', 'input', 'button', 'iframe'], FORBID_ATTR: ['style'] }))
 function attachmentId(src: string): string | undefined {
   if (!store.config || !props.issueNumber) return
@@ -54,4 +66,19 @@ async function click(event: MouseEvent): Promise<void> {
   try { const result = await window.taskflow.openExternal(new URL(anchor.getAttribute('href') || '', props.baseUrl).toString()); if (!result.ok) ElMessage.error(result.error.message) } catch { ElMessage.error('链接格式无效。') }
 }
 </script>
-<template><div class="markdown" v-html="html" @click="click"></div></template>
+<template>
+  <div class="markdown" v-html="html" @click="click"></div>
+  <ul v-if="downloads.length" class="comment-attachments" aria-label="评论附件" @click="click">
+    <li v-for="file in downloads" :key="file.id">
+      <a :href="file.href" target="_blank" rel="noopener noreferrer">
+        <el-icon aria-hidden="true"><Paperclip/></el-icon>{{ file.name }}
+      </a>
+    </li>
+  </ul>
+</template>
+
+<style scoped>
+.comment-attachments { list-style: none; padding: 0; margin: 6px 0 0; display: grid; gap: 4px; }
+.comment-attachments a { color: var(--tf-link); font-size: 13px; overflow-wrap: anywhere; }
+.comment-attachments .el-icon { margin-right: 5px; vertical-align: middle; }
+</style>
