@@ -114,10 +114,11 @@ const toolbarItems = computed(() => [
   { key: 'search', width: 120, label: '搜索工作内容', grow: true },
   { key: 'state', width: 105, label: '工作状态' },
   ...(store.issueState !== 'open' ? [{ key: 'date', width: 220, label: '更新时间范围' }] : []),
-  { key: 'milestone', width: 160, label: '里程碑' },
-  { key: 'label', width: 150, label: '标签' },
-  { key: 'assignee', width: 160, label: '负责人' },
-  { key: 'onlyMine', width: 75 }
+  { key: 'milestone', width: 115, label: '里程碑' },
+  { key: 'label', width: 115, label: '标签' },
+  { key: 'assignee', width: 115, label: '负责人' },
+  { key: 'onlyMine', width: 75 },
+  { key: 'deadline', width: 115, label: '截止时间' }
 ])
 const dateRange = computed(() => [new Date(store.issueRange.since), new Date(store.issueRange.before)])
 const dateShortcuts = [1, 2, 3, 6, 12].map(months => ({
@@ -142,14 +143,15 @@ const filterMilestones = computed(() => {
   })
 })
 const tree = computed<TreeNode[]>(() => {
+  const day = localDay(today.value)
   const entries = Object.entries(store.workspaces)
   if (entries.length <= 1) {
     const repo = store.context?.repo || '', filter = repositoryFilters(repo)
-    return filter ? buildTree(repo, store.snapshot?.issues || [], store.snapshot?.projects || [], store.snapshot?.milestones || [], filter) : []
+    return filter ? buildTree(repo, store.snapshot?.issues || [], store.snapshot?.projects || [], store.snapshot?.milestones || [], filter, day) : []
   }
   return entries.map(([repo, workspace]) => {
     const filter = repositoryFilters(repo)
-    const children = filter ? buildTree(repo, workspace.snapshot.issues, workspace.snapshot.projects, workspace.snapshot.milestones, filter) : []
+    const children = filter ? buildTree(repo, workspace.snapshot.issues, workspace.snapshot.projects, workspace.snapshot.milestones, filter, day) : []
     const mark = (nodes: TreeNode[]) => { for (const node of nodes) { node.repo = repo; if (node.children) mark(node.children) } }
     mark(children)
     return { key: `repository:${repo}`, kind: 'repository', repo, label: repo, count: children.reduce((sum, node) => sum + node.count, 0), projectId: 0, children } as TreeNode
@@ -193,6 +195,7 @@ async function guardComment(): Promise<boolean> {
 }
 async function afterConnect(): Promise<void> {
   selectedNode.value = undefined; filters.assignees = []; filters.search = ''; projectKeys.value = []; filters.labelIds = []; filters.milestoneIds = []; commentDraft.value = ''
+  filters.deadline = undefined
   try { if (store.config?.repository) await store.select(store.config.repository) }
   catch (error) { report(error) }
 }
@@ -365,6 +368,14 @@ onBeforeUnmount(() => {
         </template>
         <template #onlyMine>
         <el-checkbox v-model="onlyMine" class="only-mine-filter">指派给我</el-checkbox>
+        </template>
+        <template #deadline="{ setPopupOpen }">
+          <el-select v-model="filters.deadline" class="deadline-select" clearable placeholder="截止时间" aria-label="截止时间" @visible-change="setPopupOpen">
+            <el-option label="所有截止日期" value="dated"/>
+            <el-option label="小于7天" value="week"/>
+            <el-option label="今天截止" value="today"/>
+            <el-option label="已逾期" value="overdue"/>
+          </el-select>
         </template>
       </OverflowToolbar>
       <span v-else class="workspace-label">团队工作空间</span>

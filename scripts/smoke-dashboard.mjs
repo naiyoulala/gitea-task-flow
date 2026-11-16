@@ -18,7 +18,7 @@ today.setHours(12, 0, 0, 0)
 function dueIn(days) {
   return new Date(Date.UTC(today.getFullYear(), today.getMonth(), today.getDate() + days)).toISOString()
 }
-const deadlines = { 1: dueIn(-1), 2: dueIn(6), 4: dueIn(7), 7: dueIn(-3) }
+const deadlines = { 1: dueIn(-1), 2: dueIn(6), 3: dueIn(0), 4: dueIn(7), 7: dueIn(-3) }
 function snapshot(repository, size = 24) {
   return { repository, projects, milestones, labels, assignees: [user, reviewer], localChanges: { revision: 1, items: { 1: { kind: 'new', body: false, comments: false }, 2: { kind: 'changed', body: true, comments: true } } },
     issues: Array.from({ length: size }, (_, index) => ({ id: index + 1, number: index + 1, title: `${repository.name} · ${titles[index % titles.length]}`, body: '模拟工作说明', project_id: index < size / 2 ? 1 : 2, milestone: milestones[index % 3], state: index % 7 === 6 ? 'closed' : 'open', assignees: index % 4 ? index % 4 === 1 ? [reviewer] : [user, reviewer] : [], labels: index % 2 ? labels : [], user, comments: 0, created_at: new Date().toISOString(), updated_at: new Date().toISOString(), html_url: 'https://example.test' })) }
@@ -75,6 +75,24 @@ try {
   }
   const openIssues = Object.values(snapshots).flatMap(s => s.issues).filter(issue => issue.state === 'open')
   const treeKeys = await page.locator('.tree-node.issue').evaluateAll(nodes => nodes.map(node => `${node.dataset.repo}:${node.dataset.issueNumber}`).sort())
+  const deadlineSelect = page.locator('.deadline-select')
+  for (const [label, numbers] of [
+    ['所有截止日期', [1, 2, 3, 4]], ['小于7天', [1, 2, 3]],
+    ['今天截止', [1, 3]], ['已逾期', [1]]
+  ]) {
+    await deadlineSelect.click()
+    await page.getByRole('option', { name: label, exact: true }).click()
+    const expected = repositories.flatMap(repo => numbers.map(number => repo.full_name + ':' + number)).sort()
+    const keys = nodes => nodes.map(node => node.dataset.repo + ':' + node.dataset.issueNumber).sort()
+    assert.deepEqual(await page.locator('.tree-node.issue').evaluateAll(keys), expected)
+    await toggle.click()
+    await waitCount(expected.length)
+    assert.deepEqual(await cards.evaluateAll(keys), expected)
+    await toggle.click()
+  }
+  await deadlineSelect.hover()
+  await deadlineSelect.locator('.el-select__clear').click()
+  assert.equal(await page.locator('.tree-node.issue').count(), treeKeys.length)
   await page.getByRole('button', { name: '一键折叠', exact: true }).click()
   await toggle.click()
   await waitCount(openIssues.length)

@@ -14,7 +14,7 @@ it('跨仓库汇总有工作内容的项目，与目录仓库和项目顺序一�
   const options = projectOptions(workspaces)
   const treeKeys = workspaces.flatMap(({ context, snapshot }) => buildTree(context.repo, snapshot.issues, snapshot.projects, [], { state: 'all', search: '', assignees: [] }).map(node => node.key))
   expect(options.map(option => option.key)).toEqual(treeKeys)
-  expect(options.map(option => option.title)).toEqual(['beta-未分配项目', 'beta-同名项目', `beta-${project.title}`, 'beta-未知项目 #99', 'alpha-未分配项目', 'alpha-同名项目', `alpha-${project.title}`, 'alpha-未知项目 #99'])
+  expect(options.map(option => option.title)).toEqual(['beta-同名项目', `beta-${project.title}`, 'beta-未知项目 #99', 'beta-未分配项目', 'alpha-同名项目', `alpha-${project.title}`, 'alpha-未知项目 #99', 'alpha-未分配项目'])
   expect(new Set(options.map(option => option.key)).size).toBe(8)
 })
 
@@ -22,13 +22,13 @@ it('同编号同名项目保留所属仓库，单仓库保持原显示名称', (
   const alpha = workspace('team/alpha'), beta = workspace('team/beta')
   const matches = projectOptions([alpha, beta]).filter(option => option.projectId === 2)
   expect(matches.map(option => option.repo)).toEqual(['team/alpha', 'team/beta'])
-  expect(projectOptions([alpha]).map(option => option.title)).toEqual(['未分配项目', '同名项目', project.title, '未知项目 #99'])
+  expect(projectOptions([alpha]).map(option => option.title)).toEqual(['同名项目', project.title, '未知项目 #99', '未分配项目'])
 })
 
 it('刷新后没有工作内容的项目移除，空仓库不产生选项', () => {
   const alpha = workspace('team/alpha'), beta = workspace('team/beta')
   alpha.snapshot.issues = alpha.snapshot.issues.filter(issue => issue.project_id !== 2)
   beta.snapshot.issues = []
-  expect(projectOptions([alpha, beta]).map(option => option.key)).toEqual(['team/alpha:p:0', 'team/alpha:p:1', 'team/alpha:p:99'])
+  expect(projectOptions([alpha, beta]).map(option => option.key)).toEqual(['team/alpha:p:1', 'team/alpha:p:99', 'team/alpha:p:0'])
   expect(projectOptions([])).toEqual([])
 })

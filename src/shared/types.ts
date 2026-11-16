@@ -28,7 +28,8 @@ export interface IssueInput { title: string; body: string; project: number; mile
 export interface GroupInput { title: string; description: string; dueDate?: string }
 export type IssueState = 'open' | 'closed' | 'all'
 export interface IssueDateRange { since: string; before: string }
-export interface IssueFilter { state: IssueState; search: string; assignees: string[]; projectIds?: number[]; labelIds?: number[]; milestoneIds?: number[] }
+export type DeadlineFilter = 'dated' | 'week' | 'today' | 'overdue'
+export interface IssueFilter { state: IssueState; search: string; assignees: string[]; projectIds?: number[]; labelIds?: number[]; milestoneIds?: number[]; deadline?: DeadlineFilter }
 export interface TreeNode { key: string; repo?: string; kind: 'repository' | 'project' | 'milestone' | 'issue'; label: string; count: number; projectId: number; milestoneId?: number; dueDate?: string; issueNumber?: number; issueId?: number; state?: string; assignees?: User[]; labels?: Label[]; children?: TreeNode[] }
 export interface AttachmentUpload { name: string; mimeType: string; base64: string }
 export type ImageUpload = AttachmentUpload

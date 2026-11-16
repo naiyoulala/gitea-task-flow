@@ -3,6 +3,19 @@ import { buildTree, filterIssues } from '../src/shared/tree'
 import { issue, milestone, project } from './fixtures'
 const all = { state: 'all' as const, search: '', assignees: [] }
 describe('三级工作树', () => {
+  it('按工作内容的截止日筛选，含未关闭的逾期项，清空后包含无日期项', () => {
+    const today = '2026-12-31'
+    const dates = [null, '2026-12-30', today, '2027-01-06', '2027-01-07', '0001-01-01', '2026-12-30']
+    const issues = dates.map((due_date, index) => ({
+      ...issue, number: index + 1, due_date, state: index === 6 ? 'closed' as const : 'open' as const
+    }))
+    expect(filterIssues(issues, all, today)).toHaveLength(7)
+    for (const [deadline, expected] of [
+      ['dated', [2, 3, 4, 5, 7]], ['week', [2, 3, 4]], ['today', [2, 3]], ['overdue', [2]]
+    ] as const) {
+      expect(filterIssues(issues, { ...all, deadline }, today).map(item => item.number)).toEqual(expected)
+    }
+  })
   it('多选同类条件取并集，不同条件取交集，空数组恢复全部且不重复计数', () => {
     const label = { id: 1, name: '标签一', color: '00ff00' }
     const other = { id: 2, login: 'reviewer' }
@@ -40,8 +53,8 @@ describe('三级工作树', () => {
   })
   it('保留未分配和未知项目，隐藏空项目，排除合并请求', () => {
     const tree = buildTree('team/repo', [{ ...issue, project_id: 0, milestone: null }, { ...issue, id: 2, number: 2, project_id: 999 }, { ...issue, id: 3, number: 3, pull_request: {} }], [project], [], all)
-    expect(tree.map(p => p.label)).toEqual(['未分配项目', '未知项目 #999'])
-    expect(tree[0].children![0].label).toBe('未分配里程碑')
+    expect(tree.map(p => p.label)).toEqual(['未知项目 #999', '未分配项目'])
+    expect(tree[1].children![0].label).toBe('未分配里程碑')
     expect(tree.flatMap(p => p.children!.flatMap(m => m.children!))).toHaveLength(2)
   })
   it('按状态、负责人、编号和正文筛选并计算数量', () => {
@@ -115,6 +128,6 @@ it('目录遵循项目筛选顺序，工作内容更新和筛选不改变项目�
     { ...issue, project_id: 2, number: 4 },
     { ...issue, project_id: 0, number: 5 }
   ]
-  expect(buildTree('team/repo', issues, projects, [], all).map(node => node.projectId)).toEqual([0, 2, 1, 99, 88])
+  expect(buildTree('team/repo', issues, projects, [], all).map(node => node.projectId)).toEqual([2, 1, 99, 88, 0])
   expect(buildTree('team/repo', issues, projects, [], { ...all, search: '#4' }).map(node => node.projectId)).toEqual([2])
 })

@@ -9,7 +9,7 @@ const user = { id: 1, login: 'project-test', full_name: '项目筛选测试' }
 const repositories = ['alpha', 'beta'].map((name, index) => ({ id: index + 1, name, full_name: `test/${name}`, owner: user, has_issues: true, archived: false }))
 const projects = [{ id: 2, title: '同名项目' }, { id: 1, title: '另一个项目' }, { id: 3, title: '空项目' }].map(project => ({ ...project, description: '', is_closed: false }))
 const config = { baseUrl: 'https://example.test', username: user.login, repository: 'test/alpha', selectedRepositories: repositories.map(repo => repo.full_name), hasPassword: true, remember: false }
-const expected = repositories.flatMap(repo => ['未分配项目', '同名项目', '另一个项目', '未知项目 #99'].map(title => `${repo.name}-${title}`))
+const expected = repositories.flatMap(repo => ['同名项目', '另一个项目', '未知项目 #99', '未分配项目'].map(title => `${repo.name}-${title}`))
 let vite, browser
 const errors = []
 try {

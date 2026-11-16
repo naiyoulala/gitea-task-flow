@@ -262,9 +262,11 @@ try {
   assert.equal(await page.locator('.timeline-warning').count(), 0)
   assert.deepEqual(issueQueries, ['open'])
   await checkRefreshShortcut(page, () => issueQueries.length)
+  const projectTitles = [project.title, otherProject.title, '未分配项目']
+  assert.deepEqual(await page.locator('.tree-node.project .tree-node-text').allTextContents(), projectTitles)
   await page.locator('.tree-project-filter .el-select').click()
   await page.getByRole('option', { name: '未分配项目', exact: true }).waitFor()
-  assert.deepEqual(await page.locator('.el-select-dropdown:visible .el-select-dropdown__item').allTextContents(), ['未分配项目', project.title, otherProject.title])
+  assert.deepEqual(await page.locator('.el-select-dropdown:visible .el-select-dropdown__item').allTextContents(), projectTitles)
   await page.keyboard.press('Escape')
   for (const [selector, query, name] of [
     ['.milestone-select', '1120', '2026-11-20'],
