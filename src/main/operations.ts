@@ -211,7 +211,16 @@ const methods = {
   }
 }
 
-return { methods, dispose: () => { metadataCache.clear(); changeTracker.clearReceipts(); cancelSnapshots(); client?.cancel() } }
+async function prepareIssueAttachment(context: Context, number: number, uuid: string) {
+  positive(number)
+  const asset = await scoped(context, c => c.issueAttachment(context.repo, number, uuid))
+  return {
+    name: asset.name,
+    download: (consume: (body: ReadableStream<Uint8Array>) => Promise<void>) =>
+      scoped(context, c => c.downloadAttachment(asset, consume))
+  }
+}
+return { methods, prepareIssueAttachment, dispose: () => { metadataCache.clear(); changeTracker.clearReceipts(); cancelSnapshots(); client?.cancel() } }
 }
 
 

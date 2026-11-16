@@ -13,7 +13,7 @@ const downloads = computed(() => (props.attachments || []).flatMap(asset => {
   try {
     const url = new URL(asset.browser_download_url, props.baseUrl)
     if (['http:', 'https:'].includes(url.protocol) && !url.username && !url.password) {
-      return [{ id: asset.id, name: asset.name || '下载附件', href: url.href }]
+      return [{ id: asset.id, uuid: asset.uuid, name: asset.name || '下载附件', href: url.href }]
     }
   } catch { /* Ignore invalid attachment links returned by Gitea. */ }
   return []
@@ -59,18 +59,30 @@ watch([sanitized, () => props.issueNumber, () => store.context?.generation, () =
     } catch { if (token !== revision) return; failed.value.push(uuid) }
   }
 }, { immediate: true })
-async function click(event: MouseEvent): Promise<void> {
+async function click(event: MouseEvent, assetUuid?: string): Promise<void> {
   const anchor = (event.target as HTMLElement).closest('a')
   if (!anchor) return
   event.preventDefault()
-  try { const result = await window.taskflow.openExternal(new URL(anchor.getAttribute('href') || '', props.baseUrl).toString()); if (!result.ok) ElMessage.error(result.error.message) } catch { ElMessage.error('链接格式无效。') }
+  try {
+    const href = new URL(anchor.getAttribute('href') || '', props.baseUrl).href
+    const uuid = assetUuid || attachmentId(href)
+    if (uuid && window.taskflow.saveIssueAttachment) {
+      if (!store.context || !props.issueNumber) return
+      const result = await window.taskflow.saveIssueAttachment(plain(store.context), props.issueNumber, uuid)
+      if (!result.ok) ElMessage.error(result.error.message)
+      else if (result.data) ElMessage.success('附件已保存')
+      return
+    }
+    const result = await window.taskflow.openExternal(href)
+    if (!result.ok) ElMessage.error(result.error.message)
+  } catch { ElMessage.error('无法打开链接或保存附件，请重试。') }
 }
 </script>
 <template>
   <div class="markdown" v-html="html" @click="click"></div>
-  <ul v-if="downloads.length" class="comment-attachments" aria-label="评论附件" @click="click">
+  <ul v-if="downloads.length" class="comment-attachments" aria-label="评论附件">
     <li v-for="file in downloads" :key="file.id">
-      <a :href="file.href" target="_blank" rel="noopener noreferrer">
+      <a :href="file.href" target="_blank" rel="noopener noreferrer" @click="click($event, file.uuid)">
         <el-icon aria-hidden="true"><Paperclip/></el-icon>{{ file.name }}
       </a>
     </li>

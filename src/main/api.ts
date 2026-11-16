@@ -50,15 +50,20 @@ export class GiteaClient {
     this.baseUrl = normalizeBaseUrl(connection.baseUrl)
   }
   cancel(): void { this.requestGeneration++; for (const c of this.controllers) c.abort(); this.controllers.clear() }
-  async request<T>(path: string, method = 'GET', body?: unknown, image = false): Promise<{ data: T; headers: Headers }> {
+  async request<T>(path: string, method = 'GET', body?: unknown): Promise<{ data: T; headers: Headers }> {
+    return this.withResponse(`/api/v1${path}`, method, body, 'application/json', async response => ({
+      data: response.status === 204 ? undefined as T : await response.json() as T, headers: response.headers
+    }))
+  }
+  private async withResponse<T>(path: string, method: string, body: unknown, accept: string, read: (response: Response) => Promise<T>): Promise<T> {
     const controller = new AbortController(); this.controllers.add(controller)
     let timedOut = false
     const timer = setTimeout(() => { timedOut = true; controller.abort() }, this.timeout)
     try {
       const multipart = body instanceof FormData
-      const response = await this.fetcher(`${this.baseUrl}${image ? '' : '/api/v1'}${path}`, {
+      const response = await this.fetcher(`${this.baseUrl}${path}`, {
         method, signal: controller.signal, redirect: 'error',
-        headers: { Accept: image ? 'image/*' : 'application/json', Authorization: `Basic ${Buffer.from(`${this.connection.username}:${this.connection.password}`).toString('base64')}`, ...(body === undefined || multipart ? {} : { 'Content-Type': 'application/json' }) },
+        headers: { Accept: accept, Authorization: `Basic ${Buffer.from(`${this.connection.username}:${this.connection.password}`).toString('base64')}`, ...(body === undefined || multipart ? {} : { 'Content-Type': 'application/json' }) },
         body: multipart ? body : body === undefined ? undefined : JSON.stringify(body)
       })
       if (!response.ok) {
@@ -66,13 +71,9 @@ export class GiteaClient {
         const messages: Record<number, string> = { 401: '账号或密码不正确，请检查连接配置。', 403: '没有执行此操作的权限，或登录已失效。', 404: '目标不存在或当前账号无权访问。', 409: '内容已被其他人修改，请加载最新内容后重新编辑；当前草稿已保留。', 412: '当前数据状态不允许此操作。', 422: '提交的数据未通过 Gitea 校验，请检查字段。', 423: '仓库已归档或内容已锁定，无法修改。', 429: '请求过于频繁，请稍后重试。' }
         throw new ApiError(response.status === 409 ? 'CONFLICT' : 'HTTP', messages[response.status] || `Gitea 请求失败（${response.status}）。`, response.status)
       }
-      if (image) {
-        const bytes = Buffer.from(await response.arrayBuffer())
-        const mime = imageMime(bytes)
-        if (!mime) throw new ApiError('FORMAT', '附件不是支持的图片格式。')
-        return { data: `data:${mime};base64,${bytes.toString('base64')}` as T, headers: response.headers }
-      }
-      return { data: response.status === 204 ? undefined as T : await response.json() as T, headers: response.headers }
+      // File transfers may take longer than the API timeout once headers arrive.
+      if (accept === 'application/octet-stream') clearTimeout(timer)
+      return await read(response)
     } catch (error) {
       if (error instanceof ApiError) throw error
       if (timedOut) throw new ApiError('TIMEOUT', method === 'GET' ? '连接超时，请检查网络后刷新。' : '提交超时，结果未知。请先刷新核对，避免重复创建或发表评论；草稿已保留。')
@@ -280,17 +281,32 @@ export class GiteaClient {
     if (url.href !== expected.href) throw new ApiError('FORMAT', '附件已上传，但服务返回的附件链接不符合当前服务地址，请在 Gitea 核对。')
     return { ...attachment, browser_download_url: url.href }
   }
-  async issueImage(repo: string, number: number, uuid: string): Promise<string> {
-    if (typeof uuid !== 'string' || !/^[a-f\d]{8}-[a-f\d]{4}-[a-f\d]{4}-[a-f\d]{4}-[a-f\d]{12}$/i.test(uuid)) throw new ApiError('VALIDATION', '图片标识无效。')
+  async issueAttachment(repo: string, number: number, uuid: string): Promise<Attachment> {
+    if (typeof uuid !== 'string' || !/^[a-f\d]{8}-[a-f\d]{4}-[a-f\d]{4}-[a-f\d]{4}-[a-f\d]{12}$/i.test(uuid)) throw new ApiError('VALIDATION', '附件标识无效。')
     const attachments = (await this.request<Attachment[]>(`${this.repoPath(repo)}/issues/${number}/assets`)).data
-    if (!attachments.some(attachment => attachment.uuid === uuid)) {
-      // Gitea stores images uploaded in its comment editor on the comment,
-      // separately from the issue's assets. Read only this issue's comments
-      // so a renderer-supplied UUID cannot bypass repository/issue isolation.
-      const comments = await this.list<Comment>(`${this.repoPath(repo)}/issues/${number}/comments`)
-      if (!comments.some(comment => comment.assets?.some(attachment => attachment.uuid === uuid))) throw new ApiError('FORBIDDEN', '图片不属于当前工作内容或其评论的附件。')
+    const direct = attachments.find(asset => asset.uuid === uuid)
+    if (direct) return direct
+    const comments = await this.list<Comment>(`${this.repoPath(repo)}/issues/${number}/comments`)
+    for (const comment of comments) {
+      const asset = comment.assets?.find(asset => asset.uuid === uuid)
+      if (asset) return asset
     }
-    return (await this.request<string>(`/attachments/${uuid}`, 'GET', undefined, true)).data
+    throw new ApiError('FORBIDDEN', '附件不属于当前工作内容或其评论。')
+  }
+  async issueImage(repo: string, number: number, uuid: string): Promise<string> {
+    await this.issueAttachment(repo, number, uuid)
+    return this.withResponse(`/attachments/${uuid}`, 'GET', undefined, 'image/*', async response => {
+      const bytes = Buffer.from(await response.arrayBuffer())
+      const mime = imageMime(bytes)
+      if (!mime) throw new ApiError('FORMAT', '附件不是支持的图片格式。')
+      return `data:${mime};base64,${bytes.toString('base64')}`
+    })
+  }
+  async downloadAttachment(asset: Attachment, consume: (body: ReadableStream<Uint8Array>) => Promise<void>): Promise<void> {
+    await this.withResponse(`/attachments/${asset.uuid}`, 'GET', undefined, 'application/octet-stream', async response => {
+      if (!response.body) throw new ApiError('FORMAT', '附件下载响应缺少文件内容。')
+      await consume(response.body)
+    })
   }
   async checkGroup(repo: string, kind: 'project' | 'milestone', original: Project | Milestone): Promise<void> {
     const { data: latest } = await this.request<Project | Milestone>(`${this.repoPath(repo)}/${kind}s/${original.id}`)

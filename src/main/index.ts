@@ -10,6 +10,7 @@ import type { Context, Result } from '../shared/types'
 import { issueWindowHash, type IssueWindowTarget } from '../shared/issueWindow'
 import { isZoomPercent } from '../shared/zoom'
 import { saveDashboardImage } from './dashboardExport'
+import { attachmentFilename, saveAttachmentFile } from './attachmentDownload'
 import icon from '../renderer/public/icon.png?asset'
 
 // Resolve the existing profile before changing Electron's display name.
@@ -80,6 +81,7 @@ function allowedInIssueWindow(target: IssueWindowTarget, name: string, args: unk
     case 'addComment':
     case 'uploadIssueAttachment':
     case 'issueImage':
+    case 'saveIssueAttachment':
       return args[1] === target.number
     case 'saveIssue':
       return (args[2] as { number?: number } | undefined)?.number === target.number
@@ -96,7 +98,16 @@ void app.whenReady().then(async () => {
       if (!isZoomPercent(percent)) throw new ApiError('VALIDATION', '不支持的界面缩放比例。')
       sender.webContents.setZoomFactor(percent / 100)
     },
-    saveDashboardImage
+    saveDashboardImage,
+    saveIssueAttachment: async (sender: BrowserWindow, context: Context, number: number, uuid: string) => {
+      const attachment = await backend.prepareIssueAttachment(context, number, uuid)
+      const { canceled, filePath } = await dialog.showSaveDialog(sender, {
+        title: '保存附件', defaultPath: attachmentFilename(attachment.name)
+      })
+      if (canceled || !filePath) return false
+      await saveAttachmentFile(filePath, attachment.download)
+      return true
+    }
   }
   for (const name of [...Object.keys(operations), ...Object.keys(windowOperations)]) {
     ipcMain.handle(`taskflow:${name}`, async (event, ...args): Promise<Result<unknown>> => {

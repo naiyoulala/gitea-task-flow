@@ -74,7 +74,10 @@ const mock = createHttpServer(async (req, res) => {
   if (req.method === 'GET' && path.startsWith('/attachments/')) {
     const file = imageFiles.get(path.split('/').at(-1)) || commentFiles.get(path.split('/').at(-1))
     if (!file) return send({}, 404)
-    if (file.downloadName) res.setHeader('Content-Disposition', `attachment; filename="${file.downloadName}"`)
+    if (file.downloadName) {
+      file.downloads = (file.downloads || 0) + 1
+      res.setHeader('Content-Disposition', `attachment; filename="${file.downloadName}"`)
+    }
     res.setHeader('Content-Type', file.type); res.end(file.bytes); return
   }
   if (req.method === 'GET' && path.endsWith('/assets')) return send([...imageFiles.values()].filter(file => path.endsWith(`/issues/${file.number}/assets`)).map(file => file.attachment))
@@ -681,7 +684,33 @@ try {
   await logComment.getByText('已下载', { exact: true }).waitFor()
   const downloadLink = logComment.getByRole('link', { name: logFile.name, exact: true })
   assert.equal(await downloadLink.getAttribute('href'), logFile.browser_download_url)
-  if (!desktop) {
+  if (desktop) {
+    const folder = await mkdtemp(resolve(output, 'attachment-'))
+    const filePath = resolve(folder, 'renamed.log')
+    await application.evaluate(({ dialog }, filePath) => {
+      let calls = 0
+      globalThis.firstAttachmentDialog = new Promise(resolve => {
+        dialog.showSaveDialog = async (_sender, options) => {
+          if (++calls === 1) {
+            resolve(options.defaultPath)
+            return { canceled: true, filePath: '' }
+          }
+          return { canceled: false, filePath }
+        }
+      })
+    }, filePath)
+    const [suggested] = await Promise.all([application.evaluate(() => globalThis.firstAttachmentDialog), downloadLink.click()])
+    assert.equal(suggested, logFile.name)
+    await assert.rejects(readFile(filePath), { code: 'ENOENT' })
+    await downloadLink.click()
+    await page.getByText('附件已保存', { exact: true }).waitFor()
+    assert.deepEqual(await readFile(filePath), bytes)
+    assert.equal(commentFiles.get(uuid).downloads, 1)
+    commentFiles.delete(uuid)
+    await downloadLink.click()
+    await page.getByText('目标不存在或当前账号无权访问。', { exact: true }).waitFor()
+    assert.deepEqual(await readFile(filePath), bytes)
+  } else {
     // Emulate a browser already signed into the mock Gitea, scoped to this attachment.
     const context = page.context()
     await context.route(logFile.browser_download_url, route => route.continue({ headers: {

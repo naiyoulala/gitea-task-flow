@@ -23,6 +23,7 @@ const api: TaskFlowApi = {
   uploadIssueImage: (context, number, image) => ipcRenderer.invoke('taskflow:uploadIssueImage', context, number, image),
   uploadIssueAttachment: (context, number, file) => ipcRenderer.invoke('taskflow:uploadIssueAttachment', context, number, file),
   issueImage: (context, number, uuid) => ipcRenderer.invoke('taskflow:issueImage', context, number, uuid),
+  saveIssueAttachment: (context, number, uuid) => ipcRenderer.invoke('taskflow:saveIssueAttachment', context, number, uuid),
   saveGroup: (context, kind, input, original) => ipcRenderer.invoke('taskflow:saveGroup', context, kind, input, original),
   saveLabel: (context, input, original) => ipcRenderer.invoke('taskflow:saveLabel', context, input, original),
   setGroupState: (context, kind, original, closed) => ipcRenderer.invoke('taskflow:setGroupState', context, kind, original, closed),

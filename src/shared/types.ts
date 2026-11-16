@@ -61,6 +61,8 @@ export interface TaskFlowApi {
   uploadIssueImage(context: Context, number: number, image: ImageUpload): Promise<Result<Attachment>>
   uploadIssueAttachment(context: Context, number: number, file: AttachmentUpload): Promise<Result<Attachment>>
   issueImage(context: Context, number: number, uuid: string): Promise<Result<string>>
+  /** Desktop capability. Web opens attachments through the browser. */
+  saveIssueAttachment?(context: Context, number: number, uuid: string): Promise<Result<boolean>>
   saveGroup(context: Context, kind: 'project' | 'milestone', input: GroupInput, original?: Project | Milestone): Promise<Result<Project | Milestone>>
   saveLabel(context: Context, input: LabelInput, original?: Label): Promise<Result<Label>>
   setGroupState(context: Context, kind: 'project' | 'milestone', original: Project | Milestone, closed: boolean): Promise<Result<Project | Milestone>>
