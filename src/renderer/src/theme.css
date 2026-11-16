@@ -18,10 +18,10 @@
   --tf-scrollbar: #bec7d3;
   --tf-milestone-week: #218653;
   --tf-milestone-overdue: #cc4148;
-  --tf-deadline-soon-bg: #fff1d9;
-  --tf-deadline-soon-accent: #915109;
-  --tf-deadline-overdue-bg: #ffc9cd;
-  --tf-deadline-overdue-accent: #a80d28;
+  --tf-deadline-soon-bg: #ffb454;
+  --tf-deadline-soon-text: #482400;
+  --tf-deadline-overdue-bg: #bc2339;
+  --tf-deadline-overdue-text: #fff;
   --tf-new-bg: #e4f5ed;
   --tf-new-hover: #d2eddf;
   --tf-new-accent: #21815d;
@@ -55,10 +55,10 @@ html.dark {
   --tf-scrollbar: #4b5b73;
   --tf-milestone-week: #6bd59b;
   --tf-milestone-overdue: #ff9297;
-  --tf-deadline-soon-bg: #49341f;
-  --tf-deadline-soon-accent: #ffca78;
-  --tf-deadline-overdue-bg: #702530;
-  --tf-deadline-overdue-accent: #ffb8bf;
+  --tf-deadline-soon-bg: #ffc078;
+  --tf-deadline-soon-text: #482400;
+  --tf-deadline-overdue-bg: #ff8895;
+  --tf-deadline-overdue-text: #400a11;
   --tf-new-bg: #193b34;
   --tf-new-hover: #214c41;
   --tf-new-accent: #62cea3;
@@ -92,14 +92,6 @@ html.dark {
 }
 
 * { scrollbar-color: var(--tf-scrollbar) transparent; }
-:is(.el-tree-node__content, .dashboard-issue):has(.issue-deadline[data-tone="soon"]) {
-  --deadline-bg: var(--tf-deadline-soon-bg);
-  --deadline-accent: var(--tf-deadline-soon-accent);
-}
-:is(.el-tree-node__content, .dashboard-issue):has(.issue-deadline[data-tone="overdue"]) {
-  --deadline-bg: var(--tf-deadline-overdue-bg);
-  --deadline-accent: var(--tf-deadline-overdue-accent);
-}
 html.dark .el-select-dropdown__item.is-hovering:not(.is-disabled) {
   background-color: var(--tf-hover);
 }

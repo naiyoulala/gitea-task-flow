@@ -136,9 +136,5 @@ function projectChanged(value: unknown): void {
 .dashboard-change { border: 1px solid currentColor; border-radius: 3px; padding: 0 4px; }
 .change-new .dashboard-change { color: var(--tf-new-text); background-color: var(--tf-new-badge); }
 .change-changed .dashboard-change { color: var(--tf-changed-text); background-color: var(--tf-changed-badge); }
-.dashboard-issue:has(.issue-deadline[data-tone]) {
-  background-color: var(--deadline-bg);
-  box-shadow: inset 3px 0 var(--deadline-accent);
-}
 @media (max-width: 700px) { .work-dashboard { padding: 10px 6px; } }
 </style>

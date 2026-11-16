@@ -273,14 +273,6 @@ onBeforeUnmount(() => {
 .tree-assignees .el-icon { flex-shrink: 0; }
 .tree-label { min-width: 0; max-width: 28%; padding: 0 4px; border-radius: 3px; background: var(--tf-accent-soft); color: var(--tf-accent-text); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; line-height: 15px; }
 .tree-label-more { flex-shrink: 0; }
-.tree-scroll :deep(.el-tree-node > .el-tree-node__content:has(.tree-deadline[data-tone])) {
-  background-color: var(--deadline-bg);
-  box-shadow: inset 3px 0 var(--deadline-accent);
-}
-.tree-scroll :deep(.el-tree-node:is(.is-current, :focus-visible) > .el-tree-node__content:has(.tree-deadline[data-tone])) {
-  outline: 1px solid var(--el-color-primary);
-  outline-offset: -1px;
-}
 .tree-no-label { color: var(--tf-faint); }
 .tree-context-menu { position: fixed; z-index: 3000; width: 180px; padding: 4px; border: 1px solid var(--tf-border); border-radius: 6px; background: var(--tf-surface); box-shadow: 0 4px 16px #0002; }
 .tree-context-menu button { display: block; width: 100%; border: 0; border-radius: 3px; padding: 7px 10px; background: transparent; color: var(--tf-text); text-align: left; font: inherit; font-size: 13px; cursor: pointer; }

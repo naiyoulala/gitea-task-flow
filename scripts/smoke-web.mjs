@@ -303,8 +303,21 @@ try {
   await firstIssue.getByText('2026-12-01 截止', { exact: true }).waitFor()
   const overdue = page.locator('.tree-node.issue[data-issue-number="2"] .tree-deadline')
   await overdue.filter({ hasText: '已逾期 1 天' }).waitFor()
-  const rowBackground = locator => locator.evaluate(el => getComputedStyle(el.closest('.el-tree-node__content')).backgroundColor)
-  assert.equal(await rowBackground(overdue), 'rgb(112, 37, 48)')
+  async function checkDeadlineBadge(locator, color) {
+    const styles = await locator.evaluate(el => {
+      const row = el.closest('.el-tree-node__content')
+      const rowStyle = () => [getComputedStyle(row).backgroundColor, getComputedStyle(row).boxShadow]
+      const badge = getComputedStyle(el.querySelector('span')).backgroundColor
+      const before = rowStyle(), tone = el.dataset.tone
+      delete el.dataset.tone
+      const after = rowStyle()
+      el.dataset.tone = tone
+      return { badge, before, after }
+    })
+    assert.equal(styles.badge, color)
+    assert.deepEqual(styles.before, styles.after)
+  }
+  await checkDeadlineBadge(overdue, 'rgb(255, 136, 149)')
   await page.locator('.tree-node.milestone.this-week').first().waitFor()
   await page.locator('.tree-node.milestone.overdue[title="2026-11-06"]').waitFor()
   assert.equal(await page.getByRole('button', { name: '连接设置', exact: true }).innerText(), '')
@@ -467,7 +480,7 @@ try {
   await detailDeadline.getByText('2026-11-13', { exact: true }).waitFor()
   const soon = page.locator(`.tree-node.issue[data-issue-number="${issues.at(-1).number}"] .tree-deadline`)
   await soon.filter({ hasText: '剩余 2 天' }).waitFor()
-  assert.equal(await rowBackground(soon), 'rgb(73, 52, 31)')
+  await checkDeadlineBadge(soon, 'rgb(255, 192, 120)')
   await screenshot('issue-deadlines-dark.png')
   await projectFilter.hover()
   await projectFilter.locator('.el-select__clear').click()

@@ -57,9 +57,15 @@ try {
   const treeColors = {}
   for (const dark of [false, true]) {
     await page.evaluate(dark => document.documentElement.classList.toggle('dark', dark), dark)
-    treeColors[dark] = await Promise.all([1, 2].map(number => page.locator(`.tree-node.issue[data-repo="test/alpha"][data-issue-number="${number}"]`)
-      .evaluate(node => getComputedStyle(node.closest('.el-tree-node__content')).backgroundColor)))
-    assert.notEqual(...treeColors[dark])
+    treeColors[dark] = await Promise.all([1, 2, 3, 4].map(number => page.locator(`.tree-node.issue[data-repo="test/alpha"][data-issue-number="${number}"] .issue-deadline > span`)
+      .evaluate(node => getComputedStyle(node).backgroundColor)))
+    const [overdue, soon, today, future] = treeColors[dark]
+    assert.notEqual(overdue, soon)
+    assert.equal(today, soon)
+    assert.equal(future, 'rgba(0, 0, 0, 0)')
+    assert.notEqual(overdue, future)
+    assert.notEqual(soon, future)
+    await page.locator('.tree-panel').screenshot({ path: resolve(`test-results/tree-deadline-badges-${dark ? 'dark' : 'light'}.png`), animations: 'disabled' })
   }
   const waitCount = count => page.waitForFunction(count => document.querySelectorAll('.dashboard-issue').length === count, count)
   const checkSelectionColors = async (selector, dark) => {
@@ -149,10 +155,16 @@ try {
   // Both themes retain full-content JPEG export despite the bounded dashboard viewport.
   for (const dark of [false, true]) {
     await page.evaluate(dark => document.documentElement.classList.toggle('dark', dark), dark)
-    for (const number of [1, 2]) {
+    for (const number of [1, 2, 3, 4]) {
       await card(number).hover()
-      assert.equal(await card(number).evaluate(node => getComputedStyle(node).backgroundColor), treeColors[dark][number - 1])
+      assert.equal(await card(number).locator('time > span').evaluate(node => getComputedStyle(node).backgroundColor), treeColors[dark][number - 1])
+      assert.equal(await card(number).locator('time').evaluate(node => getComputedStyle(node).backgroundColor), 'rgba(0, 0, 0, 0)')
     }
+    // An unmarked card due today uses the same card background as an ordinary future deadline.
+    await page.mouse.move(10, 10)
+    assert.equal(await card(3).evaluate(node => getComputedStyle(node).backgroundColor), await card(4).evaluate(node => getComputedStyle(node).backgroundColor))
+    await card(1).focus()
+    assert.equal(await card(1).locator('time > span').innerText(), '已逾期 1 天')
     await page.mouse.move(10, 10)
     await page.screenshot({ path: resolve(`test-results/dashboard-${dark ? 'dark' : 'light'}.png`), fullPage: true, animations: 'disabled' })
     const downloadPromise = page.waitForEvent('download')

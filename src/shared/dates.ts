@@ -26,12 +26,11 @@ export function matchesDeadline(value: string | null, state: string, filter: Dea
   return filter === 'week' ? days < 7 : filter === 'today' && days === 0
 }
 
-export function issueDeadline(day: string, state: string | undefined, today: string, showDate = false) {
+export function issueDeadline(day: string, state: string | undefined, today: string) {
   if (state === 'open') {
     const days = daysUntil(day, today)
-    const prefix = showDate ? `${day} · ` : ''
-    if (days < 0) return { text: `${prefix}已逾期 ${-days} 天`, tone: 'overdue' }
-    if (days < 7) return { text: prefix + (days === 0 ? '今天截止' : `剩余 ${days} 天`), tone: 'soon' }
+    if (days < 0) return { text: `已逾期 ${-days} 天`, tone: 'overdue' }
+    if (days < 7) return { text: days === 0 ? '今天截止' : `剩余 ${days} 天`, tone: 'soon' }
   }
   return { text: `${day} 截止`, tone: '' }
 }
