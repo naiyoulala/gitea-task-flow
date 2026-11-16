@@ -3,59 +3,27 @@ import { computed, nextTick, reactive, ref, watch } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { useWorkspace, plain, unwrap, UiError } from '../store'
 import type { Issue, IssueInput } from '../../../shared/types'
-import { calendarDate } from '../../../shared/dates'
+import { issueForm, metadataFields } from '../issueForm'
+import IssueMetadataInput from './IssueMetadataInput.vue'
 import { readAttachment } from '../attachmentFiles'
 import MarkdownEditor from './MarkdownEditor.vue'
 import AttachmentButton from './AttachmentButton.vue'
 import { DraftImages } from '../draftImages'
-import { labelStyle } from '../labelColors'
-import { textSearchKeys, matchesText } from '../textSearch'
-import { assigneeSearchKeys, matchesAssignee } from '../assigneeSearch'
 const props = defineProps<{ modelValue: boolean; original?: Issue; projectId?: number; milestoneId?: number }>()
 const emit = defineEmits<{ 'update:modelValue': [boolean]; saved: [Issue]; dirty: [boolean]; busy: [boolean] }>()
 const store = useWorkspace(), saving = ref(false), conflict = ref(false), partialSave = ref(false), preservedDraft = ref(''), baseline = ref<Issue>()
-const form = reactive<IssueInput>({ title: '', body: '', project: 0, milestone: 0, assignees: [], labels: [] })
+const form = reactive<IssueInput>(issueForm())
 const images = new DraftImages(), createdPending = ref(false)
 const bodyInput = ref<InstanceType<typeof MarkdownEditor>>()
 const pendingImages = computed(() => images.count(form.body))
 const initial = ref(''), dirty = computed(() => createdPending.value || JSON.stringify(form) !== initial.value)
-const openMilestones = computed(() => (store.snapshot?.milestones || []).filter(m => m.state === 'open'))
-const selectedMilestone = computed(() => store.snapshot?.milestones.find(m => m.id === form.milestone) || (baseline.value?.milestone?.id === form.milestone ? baseline.value.milestone : undefined))
-const projects = computed(() => {
-  const all = store.snapshot?.projects || []
-  const options = all.filter(p => !p.is_closed)
-  if (form.project && !all.some(p => p.id === form.project)) options.push({ id: form.project, title: `未知项目 #${form.project}`, description: '', is_closed: false })
-  return options
-})
-const selectedProject = computed(() => store.snapshot?.projects.find(p => p.id === form.project))
-const assignees = computed(() => {
-  const map = new Map((store.snapshot?.assignees || []).map(u => [u.login, u]))
-  for (const user of baseline.value?.assignees || []) map.set(user.login, user)
-  return [...map.values()]
-})
-const assigneeQuery = ref('')
-const assigneeIndex = computed(() => assignees.value.map(user => ({ user, keys: assigneeSearchKeys(user) })))
-const filteredAssignees = computed(() => assigneeIndex.value.filter(item => matchesAssignee(item.keys, assigneeQuery.value)).map(item => item.user))
-function filterAssignees(query: string): void { assigneeQuery.value = query }
-const labels = computed(() => {
-  const options = new Map((store.snapshot?.labels || []).map(label => [label.id, label]))
-  for (const label of baseline.value?.labels || []) if (!options.has(label.id)) options.set(label.id, label)
-  return [...options.values()]
-})
-const projectQuery = ref(''), milestoneQuery = ref(''), labelQuery = ref('')
-const projectIndex = computed(() => projects.value.map(project => ({ project, keys: textSearchKeys(project.title) })))
-const milestoneIndex = computed(() => openMilestones.value.map(milestone => ({ milestone, keys: textSearchKeys(milestone.title) })))
-const labelIndex = computed(() => labels.value.map(label => ({ label, keys: textSearchKeys(label.name) })))
-const noProjectKeys = textSearchKeys('未分配项目'), noMilestoneKeys = textSearchKeys('未分配里程碑')
-function filterProjects(query: string): void { projectQuery.value = query }
-function filterMilestones(query: string): void { milestoneQuery.value = query }
-function filterLabels(query: string): void { labelQuery.value = query }
 function fill(issue?: Issue): void {
-  assigneeQuery.value = ''
-  projectQuery.value = milestoneQuery.value = labelQuery.value = ''
   baseline.value = issue ? plain(issue) : undefined
-  Object.assign(form, { title: issue?.title || '', body: issue?.body || '', project: issue ? issue.project_id || 0 : store.snapshot?.projects.some(p => p.id === props.projectId && !p.is_closed) ? props.projectId! : 0, milestone: issue ? issue.milestone?.id || 0 : openMilestones.value.some(m => m.id === props.milestoneId) ? props.milestoneId : 0, assignees: issue?.assignees?.map(a => a.login) || [], labels: issue?.labels?.map(label => label.id) || [] })
-  form.dueDate = calendarDate(issue?.due_date)
+  Object.assign(form, issueForm(issue))
+  if (!issue) {
+    form.project = store.snapshot?.projects.find(p => p.id === props.projectId && !p.is_closed)?.id || 0
+    form.milestone = store.snapshot?.milestones.find(m => m.id === props.milestoneId && m.state === 'open')?.id || 0
+  }
   initial.value = JSON.stringify(form)
 }
 watch(() => props.modelValue, value => { if (value) { images.clear(); createdPending.value = false; fill(props.original); conflict.value = false; partialSave.value = false; preservedDraft.value = '' } else { images.clear(); emit('dirty', false) } })
@@ -118,15 +86,10 @@ async function reload(): Promise<void> {
     <el-alert v-if="conflict" :title="partialSave ? '其他字段已保存，标签结果待核对。请加载最新版本；当前草稿已保留。' : '服务端内容发生变化，当前草稿已保留。'" type="warning" :closable="false"><el-button link type="primary" @click="reload">加载最新版本，保留旧草稿供合并</el-button></el-alert>
     <el-form label-position="top" :disabled="saving" @submit.prevent="save">
       <el-form-item label="标题" required><el-input v-model="form.title" maxlength="255" show-word-limit placeholder="描述需要完成的工作" /></el-form-item>
-      <div class="form-grid">
-        <el-form-item label="项目"><el-select v-model="form.project" filterable :filter-method="filterProjects" @visible-change="projectQuery = ''" aria-label="项目"><template #label="{ label }">{{ selectedProject?.is_closed ? `${selectedProject.title}（已关闭，保留原关联）` : label }}</template><el-option v-show="matchesText(noProjectKeys, projectQuery)" label="未分配项目" :value="0"/><el-option v-for="{ project: p, keys } in projectIndex" v-show="matchesText(keys, projectQuery)" :key="p.id" :label="p.title + (p.is_closed ? '（已关闭）' : '')" :value="p.id"/></el-select></el-form-item>
-        <el-form-item label="里程碑"><el-select v-model="form.milestone" filterable :filter-method="filterMilestones" @visible-change="milestoneQuery = ''" aria-label="里程碑"><template #label="{ label }">{{ selectedMilestone?.state === 'closed' ? `${selectedMilestone.title}（已关闭，保留原关联）` : label }}</template><el-option v-show="matchesText(noMilestoneKeys, milestoneQuery)" label="未分配里程碑" :value="0"/><el-option v-for="{ milestone: m, keys } in milestoneIndex" v-show="matchesText(keys, milestoneQuery)" :key="m.id" :label="m.title" :value="m.id"/></el-select></el-form-item>
-        <el-form-item label="负责人"><el-select class="assignee-picker" v-model="form.assignees" multiple filterable :reserve-keyword="false" :filter-method="filterAssignees" placeholder="选择负责人" aria-label="负责人" @change="assigneeQuery = ''" @visible-change="assigneeQuery = ''"><el-option v-for="u in filteredAssignees" :key="u.login" :label="u.full_name ? `${u.full_name} (${u.login})` : u.login" :value="u.login"/></el-select></el-form-item>
-        <el-form-item label="标签管理"><el-select v-model="form.labels" multiple clearable filterable :reserve-keyword="false" :filter-method="filterLabels" @change="labelQuery = ''" @visible-change="labelQuery = ''" placeholder="选择标签" aria-label="标签管理" no-data-text="当前仓库暂无标签">
-          <template #tag="{ data, deleteTag, selectDisabled }"><div v-for="item in data" :key="item.value" class="el-select__selected-item"><el-tag class="gitea-label" :style="labelStyle(labels.find(label => label.id === item.value)?.color)" :closable="!selectDisabled && !item.isDisabled" disable-transitions @close="deleteTag($event, item)"><span class="el-select__tags-text">{{ item.currentLabel }}</span></el-tag></div></template>
-          <el-option v-for="{ label, keys } in labelIndex" v-show="matchesText(keys, labelQuery)" :key="label.id" :label="label.name + (label.is_archived ? '（已归档）' : '')" :value="label.id" :disabled="label.is_archived && !form.labels.includes(label.id)"><span class="gitea-label label-chip" :style="labelStyle(label.color)">{{ label.name }}{{ label.is_archived ? '（已归档）' : '' }}</span></el-option>
-        </el-select></el-form-item>
-        <el-form-item label="截止时间"><el-date-picker v-model="form.dueDate" type="date" format="YYYY-MM-DD" value-format="YYYY-MM-DD" value-on-clear="" placeholder="选择截止日期" aria-label="截止时间"/></el-form-item>
+      <div class="form-grid issue-metadata-form">
+        <el-form-item v-for="field in metadataFields" :key="field.key" :label="field.formLabel">
+          <IssueMetadataInput :field="field.key" :form="form" :original="baseline"/>
+        </el-form-item>
       </div>
       <el-form-item label="工作说明 · Markdown"><MarkdownEditor v-if="modelValue" ref="bodyInput" v-model="form.body" class="issue-body-editor" label="工作说明" placeholder="目标、实施说明、验收标准…" :disabled="saving || !store.canWrite" @files="addFiles"/><div class="attachment-toolbar"><AttachmentButton :disabled="saving || !store.canWrite || !bodyInput?.ready" @files="addFiles"/><span class="image-draft-hint">{{ pendingImages ? `${pendingImages} 个附件待上传，保存时上传到 Gitea` : '支持选择、拖入或粘贴文件，保存时上传' }}</span></div></el-form-item>
       <el-collapse v-if="preservedDraft"><el-collapse-item title="冲突前的草稿（供复制和合并）" name="draft"><el-input :model-value="preservedDraft" type="textarea" :rows="8" readonly /></el-collapse-item></el-collapse>
@@ -146,4 +109,7 @@ async function reload(): Promise<void> {
   overscroll-behavior-y: contain;
 }
 .image-draft-hint{font-size:12px;color:var(--el-text-color-secondary);line-height:1.6;margin-top:5px}
+.issue-metadata-form { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 6px 12px; margin-bottom: 12px }
+.issue-metadata-form > .el-form-item { min-width: 0; margin-bottom: 0 }
+.issue-metadata-form :deep(.el-form-item__label) { margin-bottom: 2px; line-height: 18px }
 </style>

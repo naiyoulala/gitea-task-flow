@@ -13,6 +13,7 @@ import { inIssueRange, issueDateRange, recentIssueRange } from '../../shared/iss
 import { calendarDate, localDay } from '../../shared/dates'
 import ConnectionDialog from './components/ConnectionDialog.vue'
 import IssueEditor from './components/IssueEditor.vue'
+import IssueMetadata from './components/IssueMetadata.vue'
 import GroupManager from './components/GroupManager.vue'
 import MarkdownEditor from './components/MarkdownEditor.vue'
 import MarkdownBody from './components/MarkdownBody.vue'
@@ -413,13 +414,7 @@ onBeforeUnmount(() => {
               <div class="issue-title-row"><el-tag :type="store.issue.state === 'open' ? 'success' : 'info'" effect="light">{{ store.issue.state === 'open' ? '未关闭' : '已关闭' }}</el-tag><span class="issue-id">工作内容 #{{ store.issue.number }}</span></div>
               <h2>{{ store.issue.title }}</h2>
               <div class="issue-byline"><span>{{ store.issue.user.full_name || store.issue.user.login }} 创建于 {{ date(store.issue.created_at) }}</span><div><el-button size="small" type="success" plain :icon="Edit" :disabled="pending || !store.canWrite" @click="editIssue">编辑</el-button><el-button size="small" :type="store.issue.state === 'open' ? 'danger' : 'success'" plain :icon="store.issue.state === 'open' ? CircleClose : Refresh" :disabled="pending || !store.canWrite" @click="changeState()">{{ store.issue.state === 'open' ? '关闭' : '重新打开' }}</el-button></div></div>
-              <div class="metadata-grid">
-                <div><label>负责人</label><span>{{ store.issue.assignees?.map(u => u.full_name || u.login).join('、') || '未指派' }}</span></div>
-                <div><label>所属项目</label><span>{{ projectName }}</span></div>
-                <div><label>里程碑</label><span>{{ store.issue.milestone?.title || '未分配里程碑' }}</span></div>
-                <div><label>截止时间</label><span>{{ calendarDate(store.issue.due_date) || '未设置' }}</span></div>
-                <div class="label-row"><label>标签</label><div class="metadata-labels"><span v-if="!store.issue.labels?.length" class="muted">暂无标签</span><el-tag v-for="label in store.issue.labels" :key="label.id" class="gitea-label" :style="labelStyle(label.color)" size="small">{{ label.name }}</el-tag></div></div>
-              </div>
+              <IssueMetadata :key="JSON.stringify([store.context?.generation, store.context?.repo, store.issue.number])" :issue="store.issue" :project-name="projectName" :disabled="pending || !store.canWrite" @busy="mutating = $event"/>
               <div class="section-label">工作说明</div><MarkdownBody v-if="store.issue.body" :text="store.issue.body" :base-url="store.issue.html_url" :issue-number="store.issue.number"/><p v-else class="empty-description">暂无工作说明，点击编辑补充目标与实施细节。</p>
               <div class="comments-heading"><strong>讨论与进展 <span>{{ store.comments.length }} 条讨论 · {{ store.changes.length }} 条变更</span></strong><span>更新于 {{ date(store.issue.updated_at) }}</span></div>
               <IssueTimeline :issue="store.issue" :comments="store.comments" :changes="store.changes" :projects="store.snapshot?.projects || []" :warning="store.timelineWarning" :comment-access="store.canWrite ? store.snapshot?.commentAccess : undefined" :disabled="pending" @dirty="commentEditDirty = $event" @editing="editingComment = $event" @busy="mutating = $event"/>
@@ -438,6 +433,7 @@ onBeforeUnmount(() => {
 </template>
 
 <style scoped>
+.detail-panel { container-type: inline-size }
 .workspace-panels.detached-panel { grid-template-columns: minmax(0, 1fr); }
 .detached-toolbar { display: flex; align-items: center; justify-content: space-between; padding: 4px 12px; border-bottom: 1px solid var(--tf-divider); }
 .dashboard-mode > .workspace { overflow: auto; overscroll-behavior: contain; }

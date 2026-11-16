@@ -117,7 +117,7 @@ defineExpose({ attachmentInserter, focus, ready })
 .is-disabled { opacity:.7 }
 .md-content :deep(.ProseMirror) { min-height:3.8em; max-height:9em; overflow:auto; padding:7px 12px; outline:none; font-size:14px; line-height:1.6 }
 .issue-body-editor :deep(.ProseMirror) {
-  height: clamp(5em, calc(var(--app-viewport-height, 100dvh) * 0.18), 12em);
+  height: clamp(7em, min(calc(var(--app-viewport-height, 100dvh) * 0.33), calc(var(--app-viewport-height, 100dvh) - 510px)), 25em);
   min-height: 0;
   max-height: none;
   overscroll-behavior-y: contain;

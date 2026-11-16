@@ -140,7 +140,7 @@ const mock = createHttpServer(async (req, res) => {
     if (data.unset_due_date) target.due_date = null
     if ('project' in data) target.project_id = data.project
     if ('milestone' in data) target.milestone = [milestone, pastMilestone].find(item => item.id === data.milestone) || null
-    if ('assignees' in data) target.assignees = data.assignees.map(() => user)
+    if ('assignees' in data) target.assignees = data.assignees.map(login => [user, pinyinUser].find(person => person.login === login))
     target.content_version++; return send(target)
   }
   if (path === '/api/v1/user') return send(user)
@@ -467,7 +467,7 @@ try {
     await page.getByRole('option', { name: option, exact: true }).waitFor({ state: 'hidden' })
     await input.fill(query.toUpperCase())
     await page.getByRole('option', { name: option, exact: true }).waitFor()
-    await page.keyboard.press('Escape')
+    await create.getByPlaceholder('描述需要完成的工作').click()
   }
   await checkEditorPinyin(create)
   await create.locator('.el-select').nth(3).click()
@@ -775,14 +775,17 @@ try {
   const bodyEditor = imageEditor.locator('.issue-body-editor .ProseMirror')
   const previousViewport = page.viewportSize()
   await bodyEditor.fill(Array.from({ length: 80 }, (_, index) => `工作说明第 ${index + 1} 行`).join('\n'))
-  for (const viewport of [{ width: 1511, height: 955 }, { width: 1080, height: 700 }]) {
+  for (const viewport of [{ width: 1262, height: 955 }, { width: 1080, height: 700 }]) {
     await page.setViewportSize(viewport)
     const layout = await bodyEditor.evaluate(editor => {
       const overlay = editor.closest('.el-overlay-dialog')
       const body = editor.closest('.el-dialog__body')
+      const fields = Array.from(body.querySelectorAll('.issue-metadata-form > .el-form-item'))
       const save = overlay.querySelector('.issue-save-button').getBoundingClientRect()
       editor.scrollTop = editor.scrollHeight
       return {
+        rows: fields.map(item => Math.round(item.getBoundingClientRect().top)),
+        editorHeight: editor.clientHeight,
         editorScrolled: editor.scrollTop > 0,
         formOverflow: body.scrollHeight - body.clientHeight,
         overlayOverflow: overlay.scrollHeight - overlay.clientHeight,
@@ -790,6 +793,9 @@ try {
         saveVisible: save.top >= 0 && save.bottom <= innerHeight
       }
     })
+    const [projectY, milestoneY, assigneeY, labelY, deadlineY] = layout.rows
+    assert.ok(projectY === milestoneY && assigneeY === labelY && projectY < assigneeY && assigneeY < deadlineY)
+    if (viewport.height === 955) assert.ok(layout.editorHeight >= 300, JSON.stringify(layout))
     assert.ok(layout.editorScrolled && layout.saveVisible, JSON.stringify(layout))
     assert.ok(Math.max(layout.formOverflow, layout.overlayOverflow, layout.pageOverflow) <= 1, JSON.stringify(layout))
   }
@@ -1099,6 +1105,46 @@ try {
   assert.equal(await page.locator('.connected-user>span').textContent(), user.login)
   assert.equal(await onlyMine.isChecked(), false)
   assert.equal(await page.evaluate(() => document.body.scrollWidth <= window.innerWidth), true)
+  const leaf = page.locator('.tree-node.issue[data-repo="team/web"][data-issue-number="1"]')
+  await leaf.click()
+  const metadata = page.locator('.metadata-grid')
+  const field = name => metadata.getByRole('button', { name: `编辑${name}`, exact: true })
+  async function selectMetadata(name, option) {
+    await field(name).click()
+    await page.getByRole('option', { name: option, exact: true }).click()
+    await metadata.locator('button:not(:disabled)').first().waitFor()
+  }
+  const draft = page.locator('.comment-editor .ProseMirror')
+  await draft.fill('修改字段时保留评论草稿')
+  await selectMetadata('所属项目', otherProject.title)
+  assert.equal(issue.project_id, otherProject.id)
+  await selectMetadata('里程碑', '未分配里程碑')
+  assert.equal(issue.milestone, null)
+  await selectMetadata('负责人', `${pinyinUser.full_name} (${pinyinUser.login})`)
+  assert.ok(issue.assignees.some(person => person.login === pinyinUser.login))
+  const label = labels.find(item => !item.is_archived && !issue.labels.some(assigned => assigned.id === item.id))
+  failNextLabels = true
+  await selectMetadata('标签', label.name)
+  await page.getByText('标签保存结果待确认，请核对最新值。').waitFor()
+  assert.ok(!issue.labels.some(assigned => assigned.id === label.id))
+  await selectMetadata('标签', label.name)
+  assert.ok(issue.labels.some(assigned => assigned.id === label.id))
+  await field('截止时间').click()
+  const inlineDate = metadata.getByPlaceholder('选择截止日期')
+  await inlineDate.fill('2026-11-12')
+  await inlineDate.press('Enter')
+  await field('截止时间').getByText('2026-11-12').waitFor()
+  await leaf.getByText('剩余 1 天', { exact: true }).waitFor()
+  assert.equal(await draft.textContent(), '修改字段时保留评论草稿')
+  await leaf.click()
+  await page.getByRole('button', { name: '放弃评论', exact: true }).click()
+  await field('截止时间').getByText('2026-11-12').waitFor()
+  assert.equal(await field('所属项目').innerText(), otherProject.title)
+  await field('截止时间').click()
+  await inlineDate.hover()
+  await metadata.locator('.el-date-editor .clear-icon').click()
+  await field('截止时间').getByText('未设置').waitFor()
+  assert.equal(issue.due_date, null)
   assert.deepEqual(errors, [])
   console.log(JSON.stringify({ mode, login: true, repositorySelectionBeforeLogin: true, repositoryLockedAfterLogin: true, tree: { expandCollapse: true, projectFilter: true, assigneesAndLabels: true, milestoneCreate: true, contextClose: true, otherDetailDraftPreserved: true }, editing: true, comments: true, attachments: true, deadlines: true, reload: true, logout: true, rendererErrors: errors }, null, 2))
 } catch (error) {
