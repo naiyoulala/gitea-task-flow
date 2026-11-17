@@ -8,6 +8,7 @@ import type { Attachment } from '../../../shared/types'
 import { plain, useWorkspace } from '../store'
 const props = defineProps<{ text: string; baseUrl?: string; issueNumber?: number; attachments?: Attachment[] }>()
 const store = useWorkspace(), images = ref<Record<string, string>>({}), failed = ref<string[]>([])
+const previewSrc = ref('')
 const downloads = computed(() => (props.attachments || []).flatMap(asset => {
   if (!asset.browser_download_url) return []
   try {
@@ -45,6 +46,7 @@ let revision = 0
 onBeforeUnmount(() => { revision++ })
 watch([sanitized, () => props.issueNumber, () => store.context?.generation, () => store.context?.repo], async () => {
   const token = ++revision
+  previewSrc.value = ''
   images.value = {}; failed.value = []
   if (!store.context || !props.issueNumber) return
   const context = plain(store.context), number = props.issueNumber
@@ -60,6 +62,12 @@ watch([sanitized, () => props.issueNumber, () => store.context?.generation, () =
   }
 }, { immediate: true })
 async function click(event: MouseEvent, assetUuid?: string): Promise<void> {
+  const image = event.target
+  if (image instanceof HTMLImageElement && image.naturalWidth > 0) {
+    event.preventDefault()
+    previewSrc.value = image.currentSrc
+    return
+  }
   const anchor = (event.target as HTMLElement).closest('a')
   if (!anchor) return
   event.preventDefault()
@@ -80,6 +88,7 @@ async function click(event: MouseEvent, assetUuid?: string): Promise<void> {
 </script>
 <template>
   <div class="markdown" v-html="html" @click="click"></div>
+  <el-image-viewer v-if="previewSrc" :url-list="[previewSrc]" teleported hide-on-click-modal @close="previewSrc = ''" />
   <ul v-if="downloads.length" class="comment-attachments" aria-label="评论附件">
     <li v-for="file in downloads" :key="file.id">
       <a :href="file.href" target="_blank" rel="noopener noreferrer" @click="click($event, file.uuid)">
@@ -90,6 +99,7 @@ async function click(event: MouseEvent, assetUuid?: string): Promise<void> {
 </template>
 
 <style scoped>
+.markdown :deep(img[src]) { cursor: zoom-in; }
 .comment-attachments { list-style: none; padding: 0; margin: 6px 0 0; display: grid; gap: 4px; }
 .comment-attachments a { color: var(--tf-link); font-size: 13px; overflow-wrap: anywhere; }
 .comment-attachments .el-icon { margin-right: 5px; vertical-align: middle; }

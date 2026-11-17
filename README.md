@@ -169,7 +169,7 @@ node scripts/smoke.mjs --live
 
 ### macOS 云端打包
 
-将工程提交到 GitHub 后，在仓库的 **Actions → Build macOS → Run workflow** 手动启动。工作流使用 macOS runner、Node.js 22 和 `npm ci`，执行单元测试、类型检查、应用构建，再生成 Intel（x64）和 Apple Silicon（arm64）的 DMG、ZIP，共四个文件。完成后从该次运行的 **Artifacts → macos-packages** 下载；保留 14 天，不自动发布 GitHub Release。
+将工程提交到 GitHub 后，在仓库的 **Actions → Build macOS → Run workflow** 手动启动。工作流使用 macOS runner、Node.js 22 和 `npm ci`，执行单元测试、类型检查、应用构建，再分别生成 Intel（x64）和 Apple Silicon（arm64）的 DMG。完成后从该次运行的 **Artifacts → macos-packages** 下载两个安装包。构建产物保留 14 天。
 
 - `npm run build:mac`：在 macOS 上构建代码并打包两个架构；Windows 上请使用上述 Actions。
 - `npm run build:win` / `npm run pack`：保留 Windows x64 安装版和免安装版。

@@ -174,6 +174,21 @@ const plainHttp = process.argv.includes('--http')
 const mode = desktop ? 'electron' : plainHttp ? 'production-http' : 'web-dev'
 let vite, server, application, browser, page
 const output = resolve('test-results', mode === 'web-dev' ? '' : mode)
+async function verifyImagePreview(image) {
+  await image.click()
+  const viewer = page.locator('.el-image-viewer__wrapper')
+  const preview = viewer.locator('img')
+  await preview.waitFor()
+  assert.equal(await preview.getAttribute('src'), await image.getAttribute('src'))
+  const width = () => preview.evaluate(el => el.getBoundingClientRect().width)
+  const initialWidth = await width()
+  await viewer.locator('.el-image-viewer__actions .el-icon').nth(1).click()
+  await page.waitForFunction(w => document.querySelector('.el-image-viewer__img').getBoundingClientRect().width > w, initialWidth)
+  await viewer.locator('.el-image-viewer__actions .el-icon').first().click()
+  await page.waitForFunction(w => document.querySelector('.el-image-viewer__img').getBoundingClientRect().width <= w, initialWidth)
+  await page.keyboard.press('Escape')
+  await viewer.waitFor({ state: 'hidden' })
+}
 async function screenshot(name) {
   const path = resolve(output, name)
   if (application) await captureElectronWindow(application, path)
@@ -680,6 +695,7 @@ try {
   })
   await page.locator('.comment[data-event-id="9001"]').scrollIntoViewIfNeeded()
   await screenshot('comment-attachment-images.png')
+  await verifyImagePreview(page.locator('.comment[data-event-id="9001"] img').last())
   const logComment = page.locator('.comment[data-event-id="9002"]')
   await logComment.getByText('已下载', { exact: true }).waitFor()
   const downloadLink = logComment.getByRole('link', { name: logFile.name, exact: true })
@@ -832,6 +848,7 @@ try {
     return item?.classList.contains('is-current') && rect && viewport && rect.height > 0 && rect.top >= viewport.top && rect.bottom <= viewport.bottom
   }, bodyIssue.number)
   await page.waitForFunction(() => { const img = document.querySelector('.detail-scroll > .markdown img'); return img?.src.startsWith('data:image/png') && img.complete && img.naturalWidth > 0 })
+  await verifyImagePreview(page.locator('.detail-scroll > .markdown img').first())
   await page.getByRole('button', { name: '编辑', exact: true }).click()
   const existingImageEditor = page.getByRole('dialog', { name: `编辑工作内容 #${bodyIssue.number}` })
   await pasteImage(existingImageEditor.locator('.issue-body-editor .ProseMirror'))

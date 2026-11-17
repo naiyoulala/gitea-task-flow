@@ -28,16 +28,20 @@ jobs:
         run: node scripts/generate-mac-icon.mjs
       - name: Build and package macOS
         run: npm run build:mac
-      - name: Verify arm64 DMG
+      - name: Verify arm64 and x64 DMGs
         shell: bash
         run: |
           version=$(node -p "require('./package.json').version")
           test -s "release/Gitea-Task-Flow-${version}-mac-arm64.dmg"
+          test -s "release/Gitea-Task-Flow-${version}-mac-x64.dmg"
           codesign --verify --deep --strict --verbose=2 "release/mac-arm64/Gitea工作管理.app"
+          codesign --verify --deep --strict --verbose=2 "release/mac/Gitea工作管理.app"
       - name: Upload artifacts
         uses: actions/upload-artifact@v4
         with:
-          name: macos-arm64-dmg
+          name: macos-packages
           if-no-files-found: error
           retention-days: 14
-          path: release/*-mac-arm64.dmg
+          path: |
+            release/*-mac-arm64.dmg
+            release/*-mac-x64.dmg
