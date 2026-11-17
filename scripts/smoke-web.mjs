@@ -300,6 +300,10 @@ try {
     await page.getByRole('option', { name, exact: true }).waitFor({ state: 'hidden' })
     await picker.locator('input').fill(query.toUpperCase())
     await page.getByRole('option', { name, exact: true }).click()
+    if (selector === '.milestone-select' || selector === '.label-select') {
+      assert.equal(await picker.locator('input').inputValue(), '')
+      await page.getByRole('option', { name, exact: true, selected: true }).waitFor()
+    }
     await page.keyboard.press('Escape')
     await picker.hover(); await picker.locator('.el-select__clear').click()
   }
@@ -310,6 +314,9 @@ try {
   await page.getByRole('option', { name: user.full_name, exact: true }).waitFor()
   await assigneeFilter.locator('input').fill('TSYH')
   await page.getByRole('option', { name: user.full_name, exact: true }).click()
+  assert.equal(await assigneeFilter.locator('input').inputValue(), '')
+  await assigneeFilter.locator('input').fill('TSYH')
+  await page.getByRole('option', { name: user.full_name, exact: true, selected: true }).waitFor()
   await page.keyboard.press('Escape')
   await page.waitForFunction(() => document.querySelectorAll('.tree-node.issue').length === 2)
   await assigneeFilter.hover(); await assigneeFilter.locator('.el-select__clear').click()
