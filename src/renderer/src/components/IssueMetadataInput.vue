@@ -68,12 +68,12 @@ const noProjectKeys = textSearchKeys('未分配项目'), noMilestoneKeys = textS
     <el-option v-for="{ milestone, keys } in milestoneIndex" v-show="matchesText(keys, query)" :key="milestone.id" :label="milestone.title" :value="milestone.id"/>
   </el-select>
   <el-select v-else-if="field === 'assignees'" ref="control" v-model="form.assignees" class="assignee-picker" aria-label="负责人" placeholder="选择负责人"
-    multiple filterable :automatic-dropdown="inline" :reserve-keyword="false" :filter-method="filterOptions" @visible-change="visibility" @change="changed">
+    multiple filterable :collapse-tags="inline" :automatic-dropdown="inline" :reserve-keyword="false" :filter-method="filterOptions" @visible-change="visibility" @change="changed">
     <el-option v-for="u in filteredAssignees" :key="u.login" :label="u.full_name ? `${u.full_name} (${u.login})` : u.login" :value="u.login"/>
   </el-select>
   <el-select v-else-if="field === 'labels'" ref="control" v-model="form.labels" aria-label="标签管理" placeholder="选择标签" no-data-text="当前仓库暂无标签"
-    multiple clearable filterable :automatic-dropdown="inline" :reserve-keyword="false" :filter-method="filterOptions" @visible-change="visibility" @change="changed">
-    <template #tag="{ data, deleteTag, selectDisabled }">
+    multiple clearable filterable :collapse-tags="inline" :automatic-dropdown="inline" :reserve-keyword="false" :filter-method="filterOptions" @visible-change="visibility" @change="changed">
+    <template v-if="!inline" #tag="{ data, deleteTag, selectDisabled }">
       <div v-for="item in data" :key="item.value" class="el-select__selected-item">
         <el-tag class="gitea-label" :style="labelStyle(labels.find(label => label.id === item.value)?.color)"
           :closable="!selectDisabled && !item.isDisabled" disable-transitions @close="deleteTag($event, item)">

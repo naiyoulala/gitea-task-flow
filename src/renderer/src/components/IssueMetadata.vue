@@ -74,21 +74,29 @@ async function save(field: MetadataField): Promise<void> {
   <div class="metadata-grid">
     <div v-for="field in fields" :key="field.key" :class="{ 'label-row': field.key === 'labels' }">
       <label>{{ field.label }}</label>
-      <IssueMetadataInput v-if="editing === field.key" :field="field.key" :form="draft" :original="original" inline
-        @change="save(field.key)" @close="editing === field.key && (editing = undefined)"/>
-      <button v-else class="metadata-value" type="button" :aria-label="`编辑${field.label}`" :disabled="disabled || !!saving" @click.capture="edit(field.key)">
-        <span v-if="saving === field.key">正在保存…</span>
-        <span v-else-if="field.key === 'labels' && issue.labels?.length" class="metadata-labels">
-          <el-tag v-for="label in issue.labels" :key="label.id" class="gitea-label" :style="labelStyle(label.color)" size="small">{{ label.name }}</el-tag>
-        </span>
-        <span v-else>{{ field.text }}</span>
-        <el-icon v-if="!disabled" aria-hidden="true"><EditPen/></el-icon>
-      </button>
+      <div class="metadata-control">
+        <button class="metadata-value" :class="{ concealed: editing === field.key || saving === field.key }" type="button" :aria-label="`编辑${field.label}`" :disabled="disabled || !!saving" @click.capture="edit(field.key)">
+          <span v-if="field.key === 'labels' && issue.labels?.length" class="metadata-labels">
+            <el-tag v-for="label in issue.labels" :key="label.id" class="gitea-label" :style="labelStyle(label.color)" size="small">{{ label.name }}</el-tag>
+          </span>
+          <span v-else>{{ field.text }}</span>
+          <el-icon v-if="!disabled" aria-hidden="true"><EditPen/></el-icon>
+        </button>
+        <div v-if="editing === field.key || saving === field.key" class="metadata-overlay">
+          <IssueMetadataInput v-if="editing === field.key" :field="field.key" :form="draft" :original="original" size="small" inline
+            @change="save(field.key)" @close="editing === field.key && (editing = undefined)"/>
+          <span v-else role="status">正在保存…</span>
+        </div>
+      </div>
     </div>
   </div>
 </template>
 <style scoped>
+.metadata-grid { row-gap: 4px }
 .metadata-grid > div { align-items: center }
+.metadata-control { position: relative; display: flex; flex: 1; min-width: 0; min-height: 24px; align-items: center }
+.metadata-value.concealed { visibility: hidden }
+.metadata-overlay { position: absolute; inset-inline: 0; display: flex; align-items: center }
 .metadata-value { display: inline-flex; align-items: center; gap: 5px; min-width: 0; padding: 2px 4px; border: 0; border-radius: 4px; text-align: start; font: inherit; color: inherit; background: transparent; cursor: pointer }
 .metadata-value:disabled { cursor: default }
 .metadata-value:not(:disabled):is(:hover, :focus-visible) { background: var(--tf-subtle); color: var(--tf-link) }

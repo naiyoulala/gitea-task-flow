@@ -1133,8 +1133,19 @@ try {
   await leaf.click()
   const metadata = page.locator('.metadata-grid')
   const field = name => metadata.getByRole('button', { name: `编辑${name}`, exact: true })
-  async function selectMetadata(name, option) {
+  const metadataRows = () => metadata.locator(':scope > div').evaluateAll(rows => rows.map(row => {
+    const { top, height } = row.getBoundingClientRect()
+    return [top - row.parentElement.getBoundingClientRect().top, height]
+  }))
+  async function openMetadata(name) {
+    await metadata.scrollIntoViewIfNeeded()
+    const before = await metadataRows()
     await field(name).click()
+    await metadata.locator('.metadata-overlay input').first().waitFor()
+    assert.deepEqual(await metadataRows(), before, `编辑${name}时各行应保持原位`)
+  }
+  async function selectMetadata(name, option) {
+    await openMetadata(name)
     await page.getByRole('option', { name: option, exact: true }).click()
     await metadata.locator('button:not(:disabled)').first().waitFor()
   }
@@ -1153,7 +1164,7 @@ try {
   assert.ok(!issue.labels.some(assigned => assigned.id === label.id))
   await selectMetadata('标签', label.name)
   assert.ok(issue.labels.some(assigned => assigned.id === label.id))
-  await field('截止时间').click()
+  await openMetadata('截止时间')
   const inlineDate = metadata.getByPlaceholder('选择截止日期')
   await inlineDate.fill('2026-11-12')
   await inlineDate.press('Enter')
