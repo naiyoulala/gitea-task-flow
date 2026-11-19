@@ -19,7 +19,7 @@ const emit = defineEmits<{
   create: [node?: TreeNode]
   changeState: [node: TreeNode]
   copyLink: [node: TreeNode]
-  openWindow: [node: TreeNode]
+  openTab: [node: TreeNode]
   manage: []
 }>()
 const store = useWorkspace()
@@ -39,7 +39,7 @@ const treeHeight = ref(600)
 const currentKey = ref<string>()
 let resizeObserver: ResizeObserver | undefined
 const treeScroll = ref<HTMLElement>()
-async function revealIssue(number: number): Promise<void> {
+async function revealIssue(number: number): Promise<TreeNode | undefined> {
   await nextTick()
   for (const project of props.tree.flatMap(node => node.kind === 'repository' ? node.repo === store.context?.repo ? node.children || [] : [] : [node])) for (const milestone of project.children || []) {
     const issue = milestone.children?.find(node => node.issueNumber === number)
@@ -57,7 +57,7 @@ async function revealIssue(number: number): Promise<void> {
     const row = treeScroll.value?.querySelector<HTMLElement>(`[data-issue-number="${number}"][data-repo="${store.context?.repo || ''}"]`)
     row?.scrollIntoView({ block: 'nearest', inline: 'nearest' })
     row?.closest<HTMLElement>('[role="treeitem"]')?.focus({ preventScroll: true })
-    return
+    return issue
   }
 }
 defineExpose({ revealIssue })
@@ -149,7 +149,7 @@ function issueMenuAction(action: 'copy' | 'open'): void {
   const node = menu.value?.node
   closeMenu()
   if (node?.kind !== 'issue') return
-  if (action === 'open') emit('openWindow', node)
+  if (action === 'open') emit('openTab', node)
   else emit('copyLink', node)
 }
 function focusMenuItem(direction: number): void {
@@ -238,7 +238,7 @@ onBeforeUnmount(() => {
     <div v-if="menu" ref="menuRef" class="tree-context-menu" role="menu" aria-label="目录操作" tabindex="-1" :style="{ left: `${menu.x}px`, top: `${menu.y}px` }" @keydown.down.prevent="focusMenuItem(1)" @keydown.up.prevent="focusMenuItem(-1)">
       <template v-if="menu.node.kind === 'issue'">
         <button role="menuitem" @click="issueMenuAction('copy')">复制Gitea链接地址</button>
-        <button role="menuitem" @click="issueMenuAction('open')">独立窗口打开</button>
+        <button role="menuitem" @click="issueMenuAction('open')">新标签页打开</button>
       </template>
       <button role="menuitem" :disabled="pending || !store.canWrite" @click="runMenu">{{ menu.node.kind === 'milestone' ? '新建工作内容' : menu.node.state === 'open' ? '关闭工作内容' : '重新打开工作内容' }}</button>
     </div>

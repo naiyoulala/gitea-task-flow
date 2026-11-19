@@ -20,6 +20,11 @@ export const useWorkspace = defineStore('workspace', () => {
   const localChanges = ref<Record<string, IssueChanges>>({})
   const changeError = ref('')
   const changeWarning = computed(() => [changeError.value, ...Object.entries(localChanges.value).filter(([, value]) => value.warning).map(([repo, value]) => `${repo}：${value.warning}`)].filter(Boolean).join('；'))
+  const detailRepo = ref('')
+  const detailWorkspace = computed(() => workspaces.value[detailRepo.value])
+  const detailContext = computed(() => detailRepo.value ? detailWorkspace.value?.context : context.value)
+  const detailSnapshot = computed(() => detailRepo.value ? detailWorkspace.value?.snapshot : snapshot.value)
+  const canEditDetail = computed(() => !!detailSnapshot.value && !detailSnapshot.value.repository.archived)
   function mergeChanges(repo: string, value?: IssueChanges): void {
     if (value && value.revision >= (localChanges.value[repo]?.revision ?? -1)) localChanges.value[repo] = value
   }
@@ -35,12 +40,13 @@ export const useWorkspace = defineStore('workspace', () => {
   function activate(repo: string): void {
     const workspace = workspaces.value[repo]
     if (!workspace || context.value?.repo === repo) return
-    clearDetail(); context.value = workspace.context; snapshot.value = workspace.snapshot
+    if (!detailRepo.value) clearDetail()
+    context.value = workspace.context; snapshot.value = workspace.snapshot
   }
   let revision = 0, detailRevision = 0, snapshotRevision = 0, loadedState: IssueState = 'open'
   const canWrite = computed(() => !!snapshot.value && !snapshot.value.repository.archived)
   function clearDetail(): void { detailRevision++; issue.value = undefined; comments.value = []; changes.value = []; timelineWarning.value = undefined; detailLoading.value = false }
-  function clear(): void { clearDetail(); workspaces.value = {}; localChanges.value = {}; changeError.value = ''; revision++; detailRevision++; snapshotRevision++; issueState.value = loadedState = 'open'; issueRange.value = recentIssueRange(); loadedRange = plain(issueRange.value); context.value = undefined; snapshot.value = undefined; issue.value = undefined; comments.value = []; stale.value = false; syncedAt.value = ''; detailLoading.value = false; busy.value = false }
+  function clear(): void { detailRepo.value = ''; clearDetail(); workspaces.value = {}; localChanges.value = {}; changeError.value = ''; revision++; detailRevision++; snapshotRevision++; issueState.value = loadedState = 'open'; issueRange.value = recentIssueRange(); loadedRange = plain(issueRange.value); context.value = undefined; snapshot.value = undefined; issue.value = undefined; comments.value = []; stale.value = false; syncedAt.value = ''; detailLoading.value = false; busy.value = false }
   async function select(repo: string): Promise<void> {
     clear(); workspaces.value = {}; const token = revision; busy.value = true
     try {
@@ -95,17 +101,17 @@ export const useWorkspace = defineStore('workspace', () => {
     } finally { if (current()) busy.value = false }
   }
   async function selectIssue(number: number, acknowledge = false): Promise<void> {
-    if (!context.value) return
+    if (!detailContext.value) return
     clearDetail()
     const token = ++detailRevision, repoToken = revision; detailLoading.value = true
-    const requestedContext = plain(context.value)
-    const requestedSnapshot = snapshot.value
+    const requestedContext = plain(detailContext.value)
+    const requestedSnapshot = detailSnapshot.value
     issue.value = undefined; comments.value = []
     try {
       const detail = unwrap(await window.taskflow.detail(requestedContext, number))
       if (token !== detailRevision || repoToken !== revision) return
       issue.value = detail.issue; changes.value = detail.changes; timelineWarning.value = detail.timelineWarning
-      if (snapshot.value === requestedSnapshot) acceptComments(detail.comments)
+      if (detailSnapshot.value === requestedSnapshot) acceptComments(detail.comments)
       else comments.value = detail.comments
       detailLoading.value = false
       await nextTick()
@@ -119,21 +125,24 @@ export const useWorkspace = defineStore('workspace', () => {
       }
     } finally { if (token === detailRevision) detailLoading.value = false }
   }
-  function acceptIssue(value: Issue, select = true): void {
-    if (select && issue.value?.number !== value.number) clearDetail()
-    if (select || issue.value?.number === value.number) issue.value = value
-    if (snapshot.value) {
-      const index = snapshot.value.issues.findIndex(i => i.number === value.number)
-      if ((loadedState !== 'all' && value.state !== loadedState) || (loadedState !== 'open' && !inIssueRange(value.updated_at, loadedRange))) { if (index >= 0) snapshot.value.issues.splice(index, 1) }
-      else if (index >= 0) snapshot.value.issues[index] = value
-      else snapshot.value.issues.unshift(value)
+  function acceptIssue(value: Issue, select = true, target = detailContext.value): void {
+    if (!target) return
+    const sameRepo = detailContext.value?.repo === target.repo && detailContext.value.generation === target.generation
+    const list = workspaces.value[target.repo]?.snapshot ?? (sameRepo ? detailSnapshot.value : undefined)
+    if (sameRepo && select && issue.value?.number !== value.number) clearDetail()
+    if (sameRepo && (select || issue.value?.number === value.number)) issue.value = value
+    if (list) {
+      const index = list.issues.findIndex(i => i.number === value.number)
+      if ((loadedState !== 'all' && value.state !== loadedState) || (loadedState !== 'open' && !inIssueRange(value.updated_at, loadedRange))) { if (index >= 0) list.issues.splice(index, 1) }
+      else if (index >= 0) list.issues[index] = value
+      else list.issues.unshift(value)
     }
   }
   function acceptComments(value: Comment[]): void {
     if (!issue.value) return
     comments.value = value
     issue.value.comments = value.length
-    const listed = snapshot.value?.issues.find(item => item.number === issue.value!.number)
+    const listed = detailSnapshot.value?.issues.find(item => item.number === issue.value!.number)
     if (listed) {
       listed.comments = value.length
       localCommentFields.set(listed, commentSearchFields(value))
@@ -150,7 +159,7 @@ export const useWorkspace = defineStore('workspace', () => {
         items[index] = { ...item, assets: item.assets ? [...item.assets, asset] : undefined }
       }
     }
-    if (context.value?.generation === target.generation && context.value.repo === target.repo && issue.value?.number === number && issue.value.assets) {
+    if (detailContext.value?.generation === target.generation && detailContext.value.repo === target.repo && issue.value?.number === number && issue.value.assets) {
       issue.value.assets = [...issue.value.assets, asset]
     }
     return asset
@@ -161,8 +170,8 @@ export const useWorkspace = defineStore('workspace', () => {
       if (index >= 0) snapshot.value.labels[index] = value; else snapshot.value.labels.push(value)
       for (const item of snapshot.value.issues) item.labels = (item.labels || []).map(label => label.id === value.id ? value : label)
     }
-    if (issue.value) issue.value.labels = (issue.value.labels || []).map(label => label.id === value.id ? value : label)
+    if (issue.value && detailContext.value?.repo === context.value?.repo) issue.value.labels = (issue.value.labels || []).map(label => label.id === value.id ? value : label)
   }
-  return { workspaces, localChanges, changeWarning, syncIssueChanges, activate, user, repositories, config, context, snapshot, issue, comments, changes, timelineWarning, busy, detailLoading, stale, syncedAt, issueState, issueRange, canWrite, clear, clearDetail, select, refresh, resetIssueChanges, selectIssue, acceptIssue, acceptLabel, uploadAttachment, acceptComments, localCommentFields }
+  return { detailRepo, detailContext, detailSnapshot, canEditDetail, workspaces, localChanges, changeWarning, syncIssueChanges, activate, user, repositories, config, context, snapshot, issue, comments, changes, timelineWarning, busy, detailLoading, stale, syncedAt, issueState, issueRange, canWrite, clear, clearDetail, select, refresh, resetIssueChanges, selectIssue, acceptIssue, acceptLabel, uploadAttachment, acceptComments, localCommentFields }
 })
 

@@ -23,6 +23,7 @@ try {
   browser = await chromium.launch({ channel: 'msedge', headless: true })
   for (const size of [4, 160]) {
     const page = await browser.newPage({ viewport: { width: 1210, height: 871 } })
+    let titleLookups = 0
     page.on('pageerror', error => errors.push(error.message))
     const snapshots = Object.fromEntries(repositories.map(repository => [repository.full_name, { repository, projects, milestones: [], assignees: [user], labels: [],
       issues: Array.from({ length: size }, (_, index) => ({ id: index + 1, number: index + 1, title: `${repository.name} 工作 ${index + 1}`, body: '正文', project_id: [0, 2, 1, 99][index % 4], milestone: null, state: 'open', assignees: [user], labels: [], user, comments: 0, created_at: '2026-11-13T00:00:00Z', updated_at: '2026-11-13T00:00:00Z', due_date: null, html_url: `https://example.test/${repository.full_name}/issues/${index + 1}` })) }]))
@@ -34,12 +35,16 @@ try {
       else if (method === 'selectRepository') data = { context: { generation: 1, repo: args[0] }, snapshot: snapshots[args[0]] }
       else if (method === 'refresh') data = snapshots[args[0].repo]
       else if (method === 'issueWindowMetadata') { const { issues, ...metadata } = snapshots[args[0].repo]; data = metadata }
-      else if (method === 'detail') data = { issue: snapshots[args[0].repo].issues.find(issue => issue.number === args[1]), comments: [], changes: [] }
+      else if (method === 'issuePreview' && args[0].repo === 'test/beta' && args[1] === 841) {
+        titleLookups++
+        data = { title: '已关闭的示例工作', body: '', html_url: 'https://example.test/test/beta/issues/841' }
+      } else if (method === 'detail') data = { issue: snapshots[args[0].repo].issues.find(issue => issue.number === args[1]), comments: [], changes: [] }
       else throw new Error(`Unexpected method: ${method}`)
       await route.fulfill({ json: { ok: true, data } })
     })
     await page.goto(previewUrl)
     await page.locator('.tree-node.issue').first().waitFor()
+    assert.equal(await page.locator('.detail-tabs').count(), 0)
     const picker = page.getByRole('combobox', { name: '筛选项目', exact: true })
     const wrapper = page.locator('.tree-project-filter .el-select')
     const options = page.locator('.el-select-dropdown:visible .el-select-dropdown__item:visible')
@@ -72,15 +77,16 @@ try {
     const targetUrl = `https://example.test/test/beta/issues/${targetNumber}`
     const heading = await page.locator('.detail-panel h2').innerText()
     await target.click({ button: 'right' })
-    const opened = page.context().waitForEvent('page')
-    await page.getByRole('menuitem', { name: '独立窗口打开', exact: true }).click()
-    const child = await opened
-    await child.getByRole('heading', { name: `beta 工作 ${targetNumber}`, exact: true }).waitFor()
-    assert.equal(await child.locator('.tree-panel').count(), 0)
-    assert.equal(await child.evaluate(() => window.opener === null), true)
-    await child.reload()
-    await child.getByRole('heading', { name: `beta 工作 ${targetNumber}`, exact: true }).waitFor()
-    await child.close()
+    const openTarget = page.getByRole('menuitem', { name: '新标签页打开', exact: true })
+    await openTarget.click()
+    await page.getByRole('heading', { name: `beta 工作 ${targetNumber}`, exact: true }).waitFor()
+    await target.click({ button: 'right' })
+    await openTarget.click()
+    assert.equal(await page.getByRole('tab').count(), 2)
+    assert.equal(page.context().pages().length, 1)
+    await page.getByRole('button', { name: /^关闭标签/ }).click()
+    await page.getByRole('heading', { name: heading, exact: true }).waitFor()
+    assert.equal(await page.locator('.detail-tabs').count(), 0)
     assert.equal(await page.locator('.detail-panel h2').innerText(), heading)
     assert.equal(await page.locator('.comment-editor .ProseMirror').textContent(), '保留这份评论草稿')
     for (const zoom of [50, 150]) {
@@ -146,6 +152,57 @@ try {
     }
     await wrapper.hover(); await wrapper.locator('.el-select__clear').click()
     await checkOptions()
+    if (size === 4) {
+      await page.setViewportSize({ width: 1000, height: 871 })
+      for (const row of await page.locator('.tree-node.issue').all()) {
+        const title = await row.getAttribute('title')
+        await row.scrollIntoViewIfNeeded()
+        await row.click({ button: 'right' })
+        await openTarget.click()
+        await page.getByRole('heading', { name: title, exact: true }).waitFor()
+      }
+      const bar = page.getByRole('tablist', { name: '工作内容标签' })
+      const buttons = bar.getByRole('tab')
+      assert.equal(await buttons.count(), 9)
+      const inactive = bar.locator('[role=tab][aria-selected=false]').first()
+      await page.evaluate(() => document.documentElement.classList.remove('dark'))
+      assert.equal(await inactive.evaluate(el => getComputedStyle(el).color), 'rgb(83, 100, 123)')
+      await inactive.hover()
+      assert.equal(await inactive.evaluate(el => getComputedStyle(el).color), 'rgb(83, 100, 123)')
+      await page.evaluate(() => document.documentElement.classList.add('dark'))
+      const layout = await bar.evaluate(element => ({
+        rows: new Set([...element.children].map(tab => tab.offsetTop)).size,
+        fits: element.scrollWidth === element.clientWidth && element.scrollHeight === element.clientHeight
+      }))
+      assert.ok(layout.rows > 1 && layout.fits, JSON.stringify(layout))
+      const preview = bar.getByRole('tab', { name: '预览', exact: true })
+      await preview.locator('[aria-hidden="true"] svg').waitFor()
+      await preview.click()
+      await buttons.last().click()
+      await page.locator('.detail-tab.selected .tab-close').click()
+      assert.equal(await buttons.count(), 8)
+      await page.locator('.detail-scroll h2').waitFor()
+      await page.locator('.detail-panel > .el-loading-mask').waitFor({ state: 'hidden' })
+      await page.screenshot({ path: resolve('test-results/detail-tabs-wrapped.png'), animations: 'disabled' })
+      const pinnedTitle = await buttons.nth(2).innerText()
+      await buttons.nth(2).click({ button: 'right' })
+      await page.getByRole('menuitem', { name: '固定', exact: true }).click()
+      assert.equal(await buttons.nth(1).innerText(), pinnedTitle)
+      await page.locator('.comment-editor .ProseMirror').fill('批量关闭前保护草稿')
+      await buttons.last().click({ button: 'right' })
+      await page.getByRole('menuitem', { name: '关闭所有标签页', exact: true }).click()
+      await page.locator('.el-message-box__headerbtn').click()
+      assert.equal(await buttons.count(), 8)
+      await buttons.last().click({ button: 'right' })
+      await page.getByRole('menuitem', { name: '关闭所有标签页', exact: true }).click()
+      await page.getByRole('button', { name: '放弃评论', exact: true }).click()
+      await page.waitForFunction(() => document.querySelectorAll('.detail-tabs [role=tab]').length === 2)
+      assert.equal(await bar.locator('.tab-close').count(), 0)
+      await buttons.nth(1).click({ button: 'right' })
+      await page.getByRole('menuitem', { name: '取消固定', exact: true }).click()
+      assert.equal(await bar.locator('.tab-close').count(), 1)
+      await page.setViewportSize({ width: 1210, height: 871 })
+    }
     await select('beta-未知项目 #99')
     snapshots['test/beta'].issues = snapshots['test/beta'].issues.filter(issue => issue.project_id !== 99)
     await page.getByRole('button', { name: '刷新', exact: true }).click()
@@ -153,6 +210,21 @@ try {
     await wrapper.click()
     await page.getByRole('option', { name: expected[0], exact: true }).waitFor()
     assert.deepEqual(await options.allTextContents(), expected.filter(title => title !== 'beta-未知项目 #99'))
+    if (size === 4) {
+      await page.evaluate(({ baseUrl, id }) => {
+        const key = 'gitea-task-flow.detail-tabs.' + JSON.stringify([baseUrl, id])
+        const saved = JSON.parse(localStorage.getItem(key))
+        saved.independent.push({ repo: 'test/beta', number: 841 })
+        localStorage.setItem(key, JSON.stringify(saved))
+      }, { baseUrl: config.baseUrl, id: user.id })
+      const closedTab = page.getByRole('tab', { name: '#841 已关闭的示例工作', exact: true })
+      await page.reload()
+      await closedTab.waitFor()
+      assert.equal(await closedTab.getAttribute('aria-selected'), 'false')
+      await page.reload()
+      await closedTab.waitFor()
+      assert.equal(titleLookups, 1)
+    }
     await page.close()
   }
   assert.deepEqual(errors, [])

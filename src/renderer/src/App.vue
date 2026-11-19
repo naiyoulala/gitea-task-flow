@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, nextTick, onMounted, onBeforeUnmount, reactive, ref, watch } from 'vue'
+import { computed, nextTick, onMounted, onBeforeUnmount, provide, reactive, ref, watch } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { Plus, Refresh, Search, Setting, Folder, Flag, Document, ArrowRight, Operation, Check, Connection, SwitchButton, Link, CopyDocument, Edit, CircleCheck, CircleClose, ChatDotRound, DataBoard } from '@element-plus/icons-vue'
 import { buildTree, filterIssues, projectOptions } from '../../shared/tree'
@@ -21,6 +21,7 @@ import IssueTimeline from './components/IssueTimeline.vue'
 import ThemeSwitch from './components/ThemeSwitch.vue'
 import WorkTree from './components/WorkTree.vue'
 import WorkDashboard from './components/WorkDashboard.vue'
+import { useDetailTabs, openLinkedIssue, type DetailTab } from './useDetailTabs'
 import { usePanelResize } from './usePanelResize'
 import { useIssueSearch } from './useIssueSearch'
 import { useCommentImages } from './useCommentImages'
@@ -56,12 +57,41 @@ function updateDay(): void {
   const now = new Date()
   if (localDay(now) !== localDay(today.value)) today.value = now
 }
-watch(() => store.user, () => { dashboard.value = false })
+watch(() => store.user, user => { dashboard.value = false; if (!user) reset() })
 const workTree = ref<InstanceType<typeof WorkTree>>()
 const panels = ref<HTMLElement>()
 const panelResize = usePanelResize(panels)
 const settings = ref(false), manager = ref(false), editor = ref(false), mutating = ref(false), booting = ref(true)
-const editorDirty = ref(false), managerDirty = ref(false), settingsDirty = ref(false), commentDraft = ref('')
+const editorDirty = ref(false), managerDirty = ref(false), settingsDirty = ref(false)
+const scrollArea = ref<HTMLElement>()
+const { tabs, active, fixed, show, open, remove, togglePin, removeUnpinned, restore, reset, persist } = useDetailTabs(scrollArea)
+const commentDraft = computed({ get: () => active.value.draft, set: value => { active.value.draft = value } })
+if (!detached) provide(openLinkedIssue, target => { if (!pending.value) open(target) })
+function tabTitle(item: DetailTab): string {
+  if (!item.target) return '预览'
+  const { repo, number } = item.target
+  const title = (item === active.value && store.issue?.title) || item.title || store.workspaces[repo]?.snapshot.issues.find(issue => issue.number === number)?.title
+  return title ? `#${number} ${title}` : `#${number}`
+}
+async function closeTab(item: DetailTab): Promise<void> {
+  if (!pending.value && await guardComment(item)) await remove(item)
+}
+async function tabCommand(command: string, item: DetailTab): Promise<void> {
+  if (pending.value) return
+  if (command === 'pin') { togglePin(item); return }
+  if (command === 'close-all') {
+    const drafts = tabs.value.filter(entry => entry !== fixed.value && !entry.pinned && entry.draft.trim())
+    if (drafts.length) {
+      try {
+        await ElMessageBox.confirm(`待关闭的标签中有 ${drafts.length} 份未发表的评论，是否先发表？`, '未保存的评论', {
+          confirmButtonText: '发表并继续', cancelButtonText: '放弃评论', distinguishCancelAndClose: true
+        })
+        for (const entry of drafts) if (!await postComment(entry)) return
+      } catch (action) { if (action !== 'cancel') return }
+    }
+    await removeUnpinned()
+  }
+}
 const commentInput = ref<InstanceType<typeof MarkdownEditor>>()
 const editingComment = ref(false), commentEditDirty = ref(false)
 const commentImages = useCommentImages(commentInput, mutating)
@@ -181,43 +211,54 @@ function activateNode(node?: TreeNode): void {
   }
 }
 const pending = computed(() => booting.value || mutating.value || store.busy)
-const dirty = computed(() => editorDirty.value || managerDirty.value || settingsDirty.value || commentEditDirty.value || commentImages.uploading.value || !!commentDraft.value.trim())
+const dirty = computed(() => editorDirty.value || managerDirty.value || settingsDirty.value || commentEditDirty.value || commentImages.uploading.value || tabs.value.some(item => item.draft.trim()))
 watch(dirty, value => window.taskflow.setDirty(value))
 const selectedVisible = computed(() => {
   if (!store.issue) return true
-  const filter = repositoryFilters(store.context?.repo || '')
-  const listed = store.snapshot?.issues.find(item => item.number === store.issue!.number)
+  const filter = repositoryFilters(store.detailContext?.repo || '')
+  const listed = store.detailSnapshot?.issues.find(item => item.number === store.issue!.number)
   return !!filter && filterIssues([listed || store.issue], filter, undefined, searchFields).length > 0 && (store.issueState === 'open' || inIssueRange(store.issue.updated_at, store.issueRange))
 })
-const projectName = computed(() => store.issue?.project_id ? store.snapshot?.projects.find(p => p.id === store.issue!.project_id)?.title || `未知项目 #${store.issue.project_id}` : '未分配项目')
+const projectName = computed(() => store.issue?.project_id ? store.detailSnapshot?.projects.find(p => p.id === store.issue!.project_id)?.title || `未知项目 #${store.issue.project_id}` : '未分配项目')
 function report(error: unknown): void { ElMessage.error((error as Error).message || '操作失败，请重试。') }
 function date(value?: string | null): string { return value ? new Date(value).toLocaleString('zh-CN', { hour12: false }) : '—' }
 
 
-async function postComment(): Promise<boolean> {
-  if (!store.context || !store.issue || mutating.value || !commentDraft.value.trim()) return false
+async function postComment(item: DetailTab = active.value): Promise<boolean> {
+  const context = item.target ? store.workspaces[item.target.repo]?.context : store.detailContext
+  const number = item.target?.number ?? store.issue?.number
+  if (!context || !number || mutating.value || !item.draft.trim()) return false
   mutating.value = true
   try {
-    const context = plain(store.context), number = store.issue.number
-    const comment = unwrap(await window.taskflow.addComment(context, number, commentDraft.value))
-    if (store.context?.generation !== context.generation || store.context.repo !== context.repo || store.issue?.number !== number) return false
-    store.acceptComments([...store.comments, comment]); commentDraft.value = ''; ElMessage.success('评论已发表')
+    const comment = unwrap(await window.taskflow.addComment(plain(context), number, item.draft))
+    if (!tabs.value.includes(item)) return false
+    if (store.detailContext?.generation === context.generation && store.detailContext.repo === context.repo && store.issue?.number === number) store.acceptComments([...store.comments, comment])
+    item.draft = ''; ElMessage.success('评论已发表')
     await store.syncIssueChanges(context)
     return true
   } catch (error) { report(error); return false }
   finally { mutating.value = false }
 }
-async function guardComment(): Promise<boolean> {
+async function guardComment(item: DetailTab = active.value): Promise<boolean> {
   if (commentImages.uploading.value) return false
-  if (!commentDraft.value.trim()) { commentDraft.value = ''; return true }
-  try { await ElMessageBox.confirm('还有未发表的评论，是否先发表？', '未保存的评论', { confirmButtonText: '发表并继续', cancelButtonText: '放弃评论', distinguishCancelAndClose: true }); return await postComment() }
-  catch (action) { if (action === 'cancel') { commentDraft.value = ''; return true }; return false }
+  if (!item.draft.trim()) { item.draft = ''; return true }
+  try { await ElMessageBox.confirm('还有未发表的评论，是否先发表？', '未保存的评论', { confirmButtonText: '发表并继续', cancelButtonText: '放弃评论', distinguishCancelAndClose: true }); return await postComment(item) }
+  catch (action) { if (action === 'cancel') { item.draft = ''; return true }; return false }
 }
 async function afterConnect(): Promise<void> {
+  reset()
   selectedNode.value = undefined; filters.assignees = []; filters.search = ''; projectKeys.value = []; filters.labelIds = []; filters.milestoneIds = []; commentDraft.value = ''
   filters.deadline = undefined
-  try { if (store.config?.repository) await store.select(store.config.repository) }
-  catch (error) { report(error) }
+  if (!store.config?.repository) return
+  try {
+    await store.select(store.config.repository)
+    await restore()
+    const target = fixed.value.target
+    if (target) {
+      await nextTick()
+      selectedNode.value = await workTree.value?.revealIssue(target.number)
+    }
+  } catch (error) { report(error) }
 }
 let refreshing = false
 async function loadDetachedIssue(): Promise<void> {
@@ -246,7 +287,11 @@ async function refresh(): Promise<void> {
   try {
     if (!await guardComment()) return
     if (!store.context) await store.select(activeRepository.value)
-    else { await store.refresh(); if (store.issue) await store.selectIssue(store.issue.number) }
+    else {
+      if (scrollArea.value) active.value.scroll = scrollArea.value.scrollTop
+      await store.refresh()
+      if (active.value.target) await show(active.value)
+    }
   } catch (error) { report(error) }
   finally { refreshing = false }
 }
@@ -257,12 +302,16 @@ function refreshShortcut(event: KeyboardEvent): void {
   void refresh()
 }
 async function selectNode(node: TreeNode): Promise<void> {
-  if (mutating.value || !await guardComment()) return
+  if (pending.value) return
+  const repo = node.repo || store.context?.repo
+  const sameIssue = node.kind === 'issue' && fixed.value.target?.repo === repo && fixed.value.target?.number === node.issueNumber
+  if ((active.value === fixed.value || !sameIssue) && !await guardComment(fixed.value)) return
   dashboard.value = false
   activateNode(node)
   selectedNode.value = node
-  if (node.kind === 'issue') { try { await store.selectIssue(node.issueNumber!, true) } catch (error) { report(error) } }
-  else store.clearDetail()
+  fixed.value.target = node.kind === 'issue' ? { repo: store.context!.repo, number: node.issueNumber! } : undefined
+  fixed.value.scroll = 0
+  await show(fixed.value, node.kind === 'issue')
 }
 async function selectDashboardNode(node: TreeNode): Promise<void> {
   await selectNode(node)
@@ -270,13 +319,15 @@ async function selectDashboardNode(node: TreeNode): Promise<void> {
 }
 async function openSettings(): Promise<void> { if (await guardComment()) settings.value = true }
 async function logout(): Promise<void> {
-  if (!await guardComment()) return
+  for (const item of tabs.value) if (!await guardComment(item)) return
   try { unwrap(await window.taskflow.logout()); sessionEvents.postMessage('logout'); store.clear(); store.user = undefined; store.repositories = []; store.config = unwrap(await window.taskflow.config()); ElMessage.success('已退出登录') }
   catch (error) { report(error) }
 }
 async function createAt(node?: TreeNode): Promise<void> {
-  if (pending.value || !await guardComment()) return
+  if (pending.value || !await guardComment(fixed.value)) return
+  if (node?.repo && node.repo !== store.context?.repo) fixed.value.target = undefined
   activateNode(node)
+  if (active.value !== fixed.value || !fixed.value.target) await show(fixed.value)
   if (!store.canWrite) return
   creationTarget.value = { projectId: node?.projectId, milestoneId: node?.milestoneId }
   editOriginal.value = undefined; editor.value = true
@@ -291,27 +342,31 @@ async function treeCreate(node?: TreeNode): Promise<void> {
 }
 async function editIssue(): Promise<void> { if (!store.issue || !await guardComment()) return; editOriginal.value = plain(store.issue); editor.value = true }
 async function afterSave(issue: Issue): Promise<void> {
+  if (!detached && !editOriginal.value) {
+    fixed.value.target = { repo: store.context!.repo, number: issue.number }
+    fixed.value.scroll = 0
+    persist()
+  }
   store.acceptIssue(issue)
   try { if (!detached) await store.refresh(); await store.selectIssue(issue.number) } catch (error) { ElMessage.warning(`已保存，但刷新失败：${(error as Error).message}`) }
-  if (store.issue?.number === issue.number) await workTree.value?.revealIssue(issue.number)
+  if (active.value === fixed.value && store.issue?.number === issue.number) selectedNode.value = await workTree.value?.revealIssue(issue.number)
 }
-async function changeState(target = store.issue): Promise<void> {
-  if (!store.context || !target || pending.value || !store.canWrite) return
+async function changeState(target = store.issue, context = store.detailContext): Promise<void> {
+  if (!context || !target || pending.value || (store.workspaces[context.repo]?.snapshot ?? store.detailSnapshot)?.repository.archived) return
   const original = plain(target)
-  if (store.issue?.number === original.number && !await guardComment()) return
+  if (store.detailContext?.repo === context.repo && store.issue?.number === original.number && !await guardComment()) return
   mutating.value = true
   try {
-    const issue = unwrap(await window.taskflow.setIssueState(plain(store.context), original, original.state === 'open' ? 'closed' : 'open'))
-    store.acceptIssue(issue, false); ElMessage.success(issue.state === 'closed' ? '工作内容已关闭' : '工作内容已重新打开')
-    try { if (!detached) await store.refresh(); if (store.issue?.number === issue.number) await store.selectIssue(issue.number) } catch (error) { ElMessage.warning(`状态已保存，但刷新失败：${(error as Error).message}`) }
+    const issue = unwrap(await window.taskflow.setIssueState(plain(context), original, original.state === 'open' ? 'closed' : 'open'))
+    store.acceptIssue(issue, false, context); ElMessage.success(issue.state === 'closed' ? '工作内容已关闭' : '工作内容已重新打开')
+    try { if (!detached) await store.refresh(); if (store.detailContext?.repo === context.repo && store.issue?.number === issue.number) await store.selectIssue(issue.number) } catch (error) { ElMessage.warning(`状态已保存，但刷新失败：${(error as Error).message}`) }
   } catch (error) { report(error) }
   finally { mutating.value = false }
 }
 async function treeChangeState(node: TreeNode): Promise<void> {
-  if (pending.value || (node.repo && node.repo !== store.context?.repo && !await guardComment())) return
-  activateNode(node)
-  const target = store.issue?.number === node.issueNumber ? store.issue : store.snapshot?.issues.find(issue => issue.number === node.issueNumber)
-  if (target) await changeState(target)
+  const workspace = store.workspaces[node.repo || store.context?.repo || '']
+  const target = workspace?.snapshot.issues.find(issue => issue.number === node.issueNumber)
+  if (target) await changeState(target, workspace.context)
 }
 async function openExternal(): Promise<void> { if (store.issue) { try { unwrap(await window.taskflow.openExternal(store.issue.html_url)) } catch (error) { report(error) } } }
 async function copyIssueLink(): Promise<void> {
@@ -323,10 +378,10 @@ async function treeCopyLink(node: TreeNode): Promise<void> {
   if (!issue) { ElMessage.warning('工作内容已不在当前目录中，请刷新后重试。'); return }
   await copyIssueUrl(issue.html_url)
 }
-async function treeOpenWindow(node: TreeNode): Promise<void> {
+async function treeOpenTab(node: TreeNode): Promise<void> {
   const context = node.repo ? store.workspaces[node.repo]?.context : store.context
   if (!context || !node.issueNumber) return
-  try { unwrap(await window.taskflow.openIssueWindow(plain(context), node.issueNumber)) } catch (error) { report(error) }
+  if (!pending.value) open({ context, number: node.issueNumber })
 }
 async function copyIssueUrl(url: string): Promise<void> {
   try {
@@ -435,31 +490,50 @@ onBeforeUnmount(() => {
       <el-alert v-if="searchLoading" title="正在搜索评论和附件文件名…" type="info" :closable="false"/>
       <el-alert v-else-if="searchIncomplete" title="部分评论或附件文件名加载失败，搜索结果可能不完整。请刷新重试。" type="warning" :closable="false"/>
       <el-alert v-if="store.changeWarning" :title="store.changeWarning" type="warning" :closable="false"/>
-      <el-alert v-if="store.snapshot?.repository.archived" title="仓库已归档，当前为只读模式。" type="info" :closable="false"/>
+      <el-alert v-if="store.detailSnapshot?.repository.archived" title="仓库已归档，当前为只读模式。" type="info" :closable="false"/>
       <WorkDashboard v-if="dashboard" :tree="tree" :today="today" :projects="projects" v-model:project-keys="projectKeys" :pending="pending" @select="selectDashboardNode" @back="dashboard = false"/>
       <section v-show="!dashboard" ref="panels" class="workspace-panels" :style="detached ? undefined : panelResize.panelStyle.value" :class="{ resizable: !detached, 'detached-panel': detached, 'is-resizing': panelResize.dragging.value }">
-        <WorkTree v-if="!detached" ref="workTree" :active="!dashboard" :tree="tree" :today="today" :projects="projects" v-model:project-keys="projectKeys" :pending="pending" @select="selectNode" @create="treeCreate" @change-state="treeChangeState" @copy-link="treeCopyLink" @open-window="treeOpenWindow" @manage="manager = true"/>
+        <WorkTree v-if="!detached" ref="workTree" :active="!dashboard" :tree="tree" :today="today" :projects="projects" v-model:project-keys="projectKeys" :pending="pending" @select="selectNode" @create="treeCreate" @change-state="treeChangeState" @copy-link="treeCopyLink" @open-tab="treeOpenTab" @manage="manager = true"/>
         <div v-if="!detached" class="workspace-divider" role="separator" tabindex="0" aria-label="调整工作目录宽度" aria-orientation="vertical"
           :aria-valuemin="Math.round(panelResize.minimum.value)" :aria-valuemax="Math.round(panelResize.maximum.value)" :aria-valuenow="panelResize.width.value" :aria-valuetext="`${panelResize.width.value} 像素`"
           title="拖动调整目录宽度，双击恢复默认" @pointerdown="panelResize.pointerDown" @pointermove="panelResize.pointerMove" @pointerup="panelResize.pointerUp" @pointercancel="panelResize.pointerCancel" @lostpointercapture="panelResize.finish()" @dblclick="panelResize.reset" @keydown="panelResize.keydown"/>
         <section class="detail-panel" v-loading="store.detailLoading || (detached && booting)">
+          <div v-if="!detached && tabs.length > 1" class="detail-tabs" role="tablist" aria-label="工作内容标签">
+            <el-dropdown v-for="item in tabs" :key="item.key" class="detail-tab" :class="{ selected: item === active }"
+              trigger="contextmenu" :trigger-keys="[]" :tabindex="-1" :persistent="false" :disabled="pending" placement="bottom-start" @command="tabCommand($event, item)">
+              <div class="tab-controls">
+              <button role="tab" :aria-selected="item === active" :disabled="pending" :title="item.target ? item.target.repo + ' · ' + tabTitle(item) : '预览'" @click="item !== active && show(item, true)">
+                <template v-if="item === fixed"><el-icon class="preview-icon" aria-hidden="true"><Document/></el-icon>预览</template>
+                <template v-else><el-icon v-if="item.pinned" class="preview-icon" aria-label="已固定"><Flag/></el-icon>{{ tabTitle(item) }}</template>
+              </button>
+              <button v-if="item !== fixed && !item.pinned" class="tab-close" :disabled="pending" :aria-label="'关闭标签 ' + tabTitle(item)" @click="closeTab(item)">×</button>
+              </div>
+              <template #dropdown>
+                <el-dropdown-menu aria-label="标签页操作">
+                  <el-dropdown-item v-if="item !== fixed" command="pin">{{ item.pinned ? '取消固定' : '固定' }}</el-dropdown-item>
+                  <el-dropdown-item command="close-all" :disabled="!tabs.some(tab => tab !== fixed && !tab.pinned)">关闭所有标签页</el-dropdown-item>
+                </el-dropdown-menu>
+              </template>
+            </el-dropdown>
+          </div>
           <div v-if="detached" class="detached-toolbar"><strong>{{ detached.context.repo }} · #{{ detached.number }}</strong><el-button text :icon="Refresh" :disabled="pending || expired" @click="refresh">刷新</el-button></div>
           <template v-if="store.issue">
-            <div class="detail-breadcrumb"><template v-if="Object.keys(store.workspaces).length > 1">{{ store.context?.repo }}<el-icon><ArrowRight/></el-icon></template>{{ projectName }}<el-icon><ArrowRight/></el-icon>{{ store.issue.milestone?.title || '未分配里程碑' }}<el-icon><ArrowRight/></el-icon>#{{ store.issue.number }}<div class="detail-link-actions"><el-button text :icon="CopyDocument" class="external-button" @click="copyIssueLink">复制 Gitea 链接地址</el-button><el-button text :icon="Link" class="external-button" @click="openExternal">在 Gitea 中打开</el-button></div></div>
-            <div class="detail-scroll">
+            <div class="detail-breadcrumb"><template v-if="Object.keys(store.workspaces).length > 1">{{ store.detailContext?.repo }}<el-icon><ArrowRight/></el-icon></template>{{ projectName }}<el-icon><ArrowRight/></el-icon>{{ store.issue.milestone?.title || '未分配里程碑' }}<el-icon><ArrowRight/></el-icon>#{{ store.issue.number }}<div class="detail-link-actions"><el-button text :icon="CopyDocument" class="external-button" @click="copyIssueLink">复制 Gitea 链接地址</el-button><el-button text :icon="Link" class="external-button" @click="openExternal">在 Gitea 中打开</el-button></div></div>
+            <div ref="scrollArea" class="detail-scroll">
               <el-alert v-if="!detached && !selectedVisible" title="此工作内容不符合当前筛选条件，已从左侧目录隐藏。" type="info" :closable="false"/>
               <div class="issue-title-row"><el-tag :type="store.issue.state === 'open' ? 'success' : 'info'" effect="light">{{ store.issue.state === 'open' ? '未关闭' : '已关闭' }}</el-tag><span class="issue-id">工作内容 #{{ store.issue.number }}</span></div>
               <h2>{{ store.issue.title }}</h2>
-              <div class="issue-byline"><span>{{ store.issue.user.full_name || store.issue.user.login }} 创建于 {{ date(store.issue.created_at) }}</span><div><el-button size="small" type="success" plain :icon="Edit" :disabled="pending || !store.canWrite" @click="editIssue">编辑</el-button><el-button size="small" :type="store.issue.state === 'open' ? 'danger' : 'success'" plain :icon="store.issue.state === 'open' ? CircleClose : Refresh" :disabled="pending || !store.canWrite" @click="changeState()">{{ store.issue.state === 'open' ? '关闭' : '重新打开' }}</el-button></div></div>
-              <IssueMetadata :key="JSON.stringify([store.context?.generation, store.context?.repo, store.issue.number])" :issue="store.issue" :project-name="projectName" :disabled="pending || !store.canWrite" @busy="mutating = $event"/>
+              <div class="issue-byline"><span>{{ store.issue.user.full_name || store.issue.user.login }} 创建于 {{ date(store.issue.created_at) }}</span><div><el-button size="small" type="success" plain :icon="Edit" :disabled="pending || !store.canEditDetail" @click="editIssue">编辑</el-button><el-button size="small" :type="store.issue.state === 'open' ? 'danger' : 'success'" plain :icon="store.issue.state === 'open' ? CircleClose : Refresh" :disabled="pending || !store.canEditDetail" @click="changeState()">{{ store.issue.state === 'open' ? '关闭' : '重新打开' }}</el-button></div></div>
+              <IssueMetadata :key="JSON.stringify([store.detailContext?.generation, store.detailContext?.repo, store.issue.number])" :issue="store.issue" :project-name="projectName" :disabled="pending || !store.canEditDetail" @busy="mutating = $event"/>
               <div class="section-label">工作说明</div><MarkdownBody v-if="store.issue.body" :text="store.issue.body" :base-url="store.issue.html_url" :issue-number="store.issue.number"/><p v-else class="empty-description">暂无工作说明，点击编辑补充目标与实施细节。</p>
               <div class="comments-heading"><strong>讨论与进展 <span>{{ store.comments.length }} 条讨论 · {{ store.changes.length }} 条变更</span></strong><span>更新于 {{ date(store.issue.updated_at) }}</span></div>
-              <IssueTimeline :issue="store.issue" :comments="store.comments" :changes="store.changes" :projects="store.snapshot?.projects || []" :warning="store.timelineWarning" :comment-access="store.canWrite ? store.snapshot?.commentAccess : undefined" :disabled="pending" @dirty="commentEditDirty = $event" @editing="editingComment = $event" @busy="mutating = $event"/>
-              <div class="comment-editor"><MarkdownEditor :key="JSON.stringify([store.context?.generation, store.context?.repo, store.issue.number])" ref="commentInput" v-model="commentDraft" label="评论" placeholder="记录进展、提出问题或补充说明…" :disabled="pending || !store.canWrite" @files="commentImages.upload"/><div><div class="attachment-toolbar"><AttachmentButton :disabled="pending || !store.canWrite || !commentInput?.ready" :loading="commentImages.uploading.value" @files="commentImages.upload"/><span>{{ commentImages.uploading.value ? '正在上传附件…' : '支持 Markdown · 可粘贴或拖入附件' }}</span></div><el-button size="small" type="primary" :icon="ChatDotRound" :loading="mutating" :disabled="pending || !store.canWrite || !commentDraft.trim()" @click="postComment">评论</el-button></div></div>
+              <IssueTimeline :issue="store.issue" :comments="store.comments" :changes="store.changes" :projects="store.detailSnapshot?.projects || []" :warning="store.timelineWarning" :comment-access="store.canEditDetail ? store.detailSnapshot?.commentAccess : undefined" :disabled="pending" @dirty="commentEditDirty = $event" @editing="editingComment = $event" @busy="mutating = $event"/>
+              <div class="comment-editor"><MarkdownEditor :key="JSON.stringify([store.detailContext?.generation, store.detailContext?.repo, store.issue.number])" ref="commentInput" v-model="commentDraft" label="评论" placeholder="记录进展、提出问题或补充说明…" :disabled="pending || !store.canEditDetail" @files="commentImages.upload"/><div><div class="attachment-toolbar"><AttachmentButton :disabled="pending || !store.canEditDetail || !commentInput?.ready" :loading="commentImages.uploading.value" @files="commentImages.upload"/><span>{{ commentImages.uploading.value ? '正在上传附件…' : '支持 Markdown · 可粘贴或拖入附件' }}</span></div><el-button size="small" type="primary" :icon="ChatDotRound" :loading="mutating" :disabled="pending || !store.canEditDetail || !commentDraft.trim()" @click="postComment()">评论</el-button></div></div>
             </div>
           </template>
+          <el-alert v-else-if="active.error" :title="active.error" type="error" :closable="false"><el-button text @click="show(active, true)">重试</el-button></el-alert>
           <el-alert v-else-if="detached && windowError" :title="windowError" type="error" :closable="false"/>
-          <div v-else-if="!detached" class="detail-placeholder"><div class="placeholder-icon"><Document/></div><h2>{{ selectedNode ? selectedNode.label : '从左侧选择一项工作' }}</h2><p>{{ selectedNode ? `当前分组包含 ${selectedNode.count} 项工作内容，展开目录查看详情。` : '按项目和里程碑浏览，在这里查看详情、更新进展。' }}</p><el-button v-if="selectedNode" type="primary" plain :disabled="pending || !store.canWrite" :icon="Plus" @click="newIssue">在此分组新建工作内容</el-button><div class="placeholder-path"><span>项目</span><el-icon><ArrowRight/></el-icon><span>里程碑</span><el-icon><ArrowRight/></el-icon><span>工作内容</span></div></div>
+          <div v-else-if="!detached && !active.target" class="detail-placeholder"><div class="placeholder-icon"><Document/></div><h2>{{ selectedNode ? selectedNode.label : '从左侧选择一项工作' }}</h2><p>{{ selectedNode ? `当前分组包含 ${selectedNode.count} 项工作内容，展开目录查看详情。` : '按项目和里程碑浏览，在这里查看详情、更新进展。' }}</p><el-button v-if="selectedNode" type="primary" plain :disabled="pending || !store.canWrite" :icon="Plus" @click="newIssue">在此分组新建工作内容</el-button><div class="placeholder-path"><span>项目</span><el-icon><ArrowRight/></el-icon><span>里程碑</span><el-icon><ArrowRight/></el-icon><span>工作内容</span></div></div>
         </section>
       </section>
     </main>
@@ -478,6 +552,18 @@ onBeforeUnmount(() => {
 .search-mode-option.el-dropdown-menu__item { padding: 0; }
 .search-mode-row { display: flex; align-items: center; width: 100%; padding: 0 16px; }
 .search-mode-button .el-icon { font-size: 16px; }
+.detail-tabs { display: flex; flex-wrap: wrap; flex-shrink: 0; position: relative; z-index: 2; border-bottom: 1px solid var(--tf-divider); background: var(--tf-surface-soft); }
+.detail-tab { display: flex; flex: none; max-width: min(210px, 100%); min-width: 0; align-items: center; border-right: 1px solid var(--tf-divider); border-bottom: 2px solid transparent; }
+.detail-tab.selected { border-bottom-color: var(--el-color-primary); background: var(--tf-surface); }
+.tab-controls { display: flex; align-items: center; min-width: 0; max-width: 100%; }
+.detail-tab button { color: var(--tf-muted); background: transparent; border: 0; cursor: pointer; font-size: 12px; }
+.detail-tab [role=tab] { padding: 8px 10px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+html:not(.dark) .detail-tab [role=tab][aria-selected=false] { color: var(--tf-secondary); }
+.detail-tab .preview-icon { margin-right: 5px; vertical-align: -2px; }
+.detail-tab.selected button { color: var(--tf-text); }
+.detail-tab .tab-close { padding: 4px 6px; margin-right: 3px; }
+.detail-tab button:hover { background: var(--tf-hover); }
+.detail-panel:has(.detail-tabs) > :deep(.el-loading-mask) { z-index: 1; }
 .detail-panel { container-type: inline-size }
 .workspace-panels.detached-panel { grid-template-columns: minmax(0, 1fr); }
 .detached-toolbar { display: flex; align-items: center; justify-content: space-between; padding: 4px 12px; border-bottom: 1px solid var(--tf-divider); }

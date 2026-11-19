@@ -21,8 +21,8 @@ function fill(issue?: Issue): void {
   baseline.value = issue ? plain(issue) : undefined
   Object.assign(form, issueForm(issue))
   if (!issue) {
-    form.project = store.snapshot?.projects.find(p => p.id === props.projectId && !p.is_closed)?.id || 0
-    form.milestone = store.snapshot?.milestones.find(m => m.id === props.milestoneId && m.state === 'open')?.id || 0
+    form.project = store.detailSnapshot?.projects.find(p => p.id === props.projectId && !p.is_closed)?.id || 0
+    form.milestone = store.detailSnapshot?.milestones.find(m => m.id === props.milestoneId && m.state === 'open')?.id || 0
   }
   initial.value = JSON.stringify(form)
 }
@@ -31,7 +31,7 @@ watch(dirty, value => emit('dirty', props.modelValue && value))
 async function addFiles(files: File[]): Promise<void> {
   const editor = bodyInput.value
   const insert = editor?.attachmentInserter()
-  if (saving.value || !store.canWrite || !editor || !insert) return
+  if (saving.value || !store.canEditDetail || !editor || !insert) return
   saving.value = true; emit('busy', true); emit('dirty', true)
   try {
     for (const file of files) {
@@ -43,10 +43,10 @@ async function addFiles(files: File[]): Promise<void> {
   finally { saving.value = false; emit('busy', false); emit('dirty', dirty.value); await nextTick(); editor.focus() }
 }
 async function save(): Promise<boolean> {
-  if (saving.value || conflict.value || !store.context || !form.title.trim() || !store.canWrite) return false
+  if (saving.value || conflict.value || !store.detailContext || !form.title.trim() || !store.canEditDetail) return false
   saving.value = true; emit('busy', true)
   try {
-    const context = plain(store.context)
+    const context = plain(store.detailContext)
     if (!baseline.value && pendingImages.value) {
       // An attachment needs an existing issue. Keep its identity on any later failure.
       baseline.value = unwrap(await window.taskflow.saveIssue(context, { ...plain(form), body: images.withoutPending(form.body) }))
@@ -68,10 +68,10 @@ async function close(done: () => void): Promise<void> {
   catch (action) { if (action === 'cancel') { emit('dirty', false); done() } }
 }
 async function reload(): Promise<void> {
-  if (saving.value || !baseline.value || !store.context) return
+  if (saving.value || !baseline.value || !store.detailContext) return
   saving.value = true; emit('busy', true)
   try {
-    const latest = unwrap(await window.taskflow.detail(plain(store.context), baseline.value.number)).issue
+    const latest = unwrap(await window.taskflow.detail(plain(store.detailContext), baseline.value.number)).issue
     preservedDraft.value = JSON.stringify(form, null, 2); fill(latest); conflict.value = false; partialSave.value = false
     store.acceptIssue(latest, false)
     ElMessage.info('已载入最新版本，旧草稿保留在下方，可参考合并后保存。')
@@ -81,7 +81,7 @@ async function reload(): Promise<void> {
 </script>
 <template>
   <el-dialog class="issue-editor-dialog" align-center :model-value="modelValue" :title="original ? `编辑工作内容 #${original.number}` : '新建工作内容'" width="780px" :before-close="close" :close-on-click-modal="false" @update:model-value="emit('update:modelValue', $event)">
-    <p v-if="Object.keys(store.workspaces).length > 1" class="muted">Git 仓库：{{ store.context?.repo }}</p>
+    <p v-if="Object.keys(store.workspaces).length > 1" class="muted">Git 仓库：{{ store.detailContext?.repo }}</p>
     <el-alert v-if="createdPending" :title="`工作内容 #${baseline?.number} 已创建，继续保存将补全附件和正文，不会重复新建。`" type="warning" :closable="false"/>
     <el-alert v-if="conflict" :title="partialSave ? '其他字段已保存，标签结果待核对。请加载最新版本；当前草稿已保留。' : '服务端内容发生变化，当前草稿已保留。'" type="warning" :closable="false"><el-button link type="primary" @click="reload">加载最新版本，保留旧草稿供合并</el-button></el-alert>
     <el-form label-position="top" :disabled="saving" @submit.prevent="save">
@@ -91,7 +91,7 @@ async function reload(): Promise<void> {
           <IssueMetadataInput :field="field.key" :form="form" :original="baseline"/>
         </el-form-item>
       </div>
-      <el-form-item label="工作说明 · Markdown"><MarkdownEditor v-if="modelValue" ref="bodyInput" v-model="form.body" class="issue-body-editor" label="工作说明" placeholder="目标、实施说明、验收标准…" :disabled="saving || !store.canWrite" @files="addFiles"/><div class="attachment-toolbar"><AttachmentButton :disabled="saving || !store.canWrite || !bodyInput?.ready" @files="addFiles"/><span class="image-draft-hint">{{ pendingImages ? `${pendingImages} 个附件待上传，保存时上传到 Gitea` : '支持选择、拖入或粘贴文件，保存时上传' }}</span></div></el-form-item>
+      <el-form-item label="工作说明 · Markdown"><MarkdownEditor v-if="modelValue" ref="bodyInput" v-model="form.body" class="issue-body-editor" label="工作说明" placeholder="目标、实施说明、验收标准…" :disabled="saving || !store.canEditDetail" @files="addFiles"/><div class="attachment-toolbar"><AttachmentButton :disabled="saving || !store.canEditDetail || !bodyInput?.ready" @files="addFiles"/><span class="image-draft-hint">{{ pendingImages ? `${pendingImages} 个附件待上传，保存时上传到 Gitea` : '支持选择、拖入或粘贴文件，保存时上传' }}</span></div></el-form-item>
       <el-collapse v-if="preservedDraft"><el-collapse-item title="冲突前的草稿（供复制和合并）" name="draft"><el-input :model-value="preservedDraft" type="textarea" :rows="8" readonly /></el-collapse-item></el-collapse>
     </el-form>
     <template #footer><el-button :disabled="saving" @click="close(() => emit('update:modelValue', false))">取消</el-button><el-button class="issue-save-button" type="primary" :loading="saving" :disabled="!form.title.trim() || conflict" @click="save">保存</el-button></template>

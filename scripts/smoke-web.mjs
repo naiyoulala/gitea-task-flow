@@ -164,7 +164,7 @@ const mock = createHttpServer(async (req, res) => {
     res.setHeader('X-Total-Count', String(history.length))
     return send(history.slice((page - 1) * 2, page * 2))
   }
-  if (path.endsWith('/issues/2/comments')) return send([{ id: 88, user, body: '现场联调成功', assets: [{ id: 31, name: 'pumpSensorHistory.csv' }], created_at: issue.created_at, updated_at: issue.updated_at }])
+  if (path.endsWith('/issues/2/comments')) return send([{ id: 88, user, body: '现场联调成功。\n\n[返回需求](./1)', assets: [{ id: 31, name: 'pumpSensorHistory.csv' }], created_at: issue.created_at, updated_at: issue.updated_at }])
   if (path.endsWith('/comments')) { res.setHeader('X-Total-Count', String(comments.length)); return send(comments) }
   const target = issues.find(item => path.endsWith(`/issues/${item.number}`))
   if (target) return send(target)
@@ -205,7 +205,7 @@ async function runWorkflows() {
   imageFiles.set(previewUuid, { attachment: previewImage, type: 'image/png', bytes: previewBytes, number: 2 })
   issue.body += `\n\n[关联工作](${issueBase}2)`
   otherIssue.html_url = issueBase + '2'
-  otherIssue.body = `查看原始需求。\n\n![image.png](/attachments/${previewUuid})\n\n[返回需求](${issueBase}1)`
+  otherIssue.body = `查看原始需求。\n\n![image.png](/attachments/${previewUuid})`
   await mkdir(output, { recursive: true })
   let url
   if (desktop) {
@@ -336,27 +336,29 @@ async function runWorkflows() {
   }
   await verifyPreviewImage(page)
   await screenshot('linked-issue-preview.png')
-  const openLinked = async link => {
-    const [child] = await Promise.all([application ? application.waitForEvent('window') : page.context().waitForEvent('page'), link.click()])
-    return child
-  }
-  const linkedWindow = await openLinked(linked)
-  await linkedWindow.getByRole('heading', { name: otherIssue.title, exact: true }).waitFor()
-  const backlink = linkedWindow.getByRole('link', { name: '返回需求', exact: true })
+  await linked.click()
+  await page.getByRole('heading', { name: otherIssue.title, exact: true }).waitFor()
+  const backlink = page.locator('.comment').getByRole('link', { name: '返回需求', exact: true })
   await backlink.focus()
-  await linkedWindow.locator('.issue-link-preview').getByText(issue.title, { exact: false }).waitFor()
-  const returnWindow = await openLinked(backlink)
-  await returnWindow.getByRole('heading', { name: issue.title, exact: true }).waitFor()
-  await returnWindow.getByRole('link', { name: '关联工作', exact: true }).hover()
-  await verifyPreviewImage(returnWindow)
-  await returnWindow.close()
-  await linkedWindow.close()
+  await page.locator('.issue-link-preview').getByText(issue.title, { exact: false }).waitFor()
+  await backlink.click()
+  await page.getByRole('heading', { name: issue.title, exact: true }).waitFor()
+  assert.equal(await page.getByRole('tab').count(), 3)
+  await linked.hover()
+  await verifyPreviewImage(page)
+  await linked.click()
+  assert.equal(await page.getByRole('tab').count(), 3)
+  await page.reload()
+  await page.getByRole('heading', { name: otherIssue.title, exact: true }).waitFor()
+  assert.equal(await page.getByRole('tab').count(), 3)
+  await page.getByRole('button', { name: /^关闭标签/ }).last().click()
+  await page.getByRole('button', { name: /^关闭标签/ }).click()
   imageFiles.delete(previewUuid)
   otherIssue.body = '查看原始需求。'
   await page.getByRole('heading', { name: issue.title, exact: true }).waitFor()
   if (process.argv.includes('--issue-links')) {
     assert.deepEqual(errors, [])
-    console.log(`${mode}: linked issue previews, authenticated images and nested windows passed.`)
+    console.log(`${mode}: linked issue previews, authenticated images and nested tabs and session restoration passed.`)
     return
   }
   await page.locator('.timeline-entry.change').nth(3).waitFor()
@@ -377,7 +379,7 @@ async function runWorkflows() {
   await firstIssue.click()
   await page.locator('.timeline-entry.change').first().waitFor()
   assert.equal(await page.locator('.timeline-warning').count(), 0)
-  assert.deepEqual(issueQueries, ['open'])
+  assert.deepEqual(issueQueries, ['open', 'open'])
   await checkRefreshShortcut(page, () => issueQueries.length)
   const projectTitles = [project.title, otherProject.title, '未分配项目']
   assert.deepEqual(await page.locator('.tree-node.project .tree-node-text').allTextContents(), projectTitles)
@@ -701,7 +703,8 @@ async function runWorkflows() {
   await labelFilter.locator('.el-select__clear').click()
   await firstIssue.waitFor()
   assert.equal(await page.locator('.tree-node.issue').count(), 3)
-  assert.deepEqual(await page.evaluate(() => ({ localKeys: Object.keys(localStorage).sort(), session: sessionStorage.length, node: typeof window.require })), { localKeys: ['gitea-task-flow.search-match-mode', 'gitea-task-flow.theme'], session: 0, node: 'undefined' })
+  const tabStorageKey = 'gitea-task-flow.detail-tabs.' + JSON.stringify([`http://127.0.0.1:${mock.address().port}`, user.id])
+  assert.deepEqual(await page.evaluate(() => ({ localKeys: Object.keys(localStorage).sort(), session: sessionStorage.length, node: typeof window.require })), { localKeys: [tabStorageKey, 'gitea-task-flow.search-match-mode', 'gitea-task-flow.theme'], session: 0, node: 'undefined' })
   await page.setViewportSize({ width: 1219, height: 871 })
   await page.waitForFunction(() => Math.abs(document.querySelector('.tree-panel').getBoundingClientRect().width - Math.round(document.querySelector('.workspace-panels').clientWidth * 0.35)) < 2)
   await page.locator('.el-message').first().waitFor({ state: 'hidden' })

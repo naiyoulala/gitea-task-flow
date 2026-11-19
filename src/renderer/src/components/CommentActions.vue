@@ -36,11 +36,11 @@ async function close(done: () => void): Promise<void> {
   done()
 }
 function current(context: Context, number: number): boolean {
-  return store.context?.generation === context.generation && store.context.repo === context.repo && store.issue?.number === number
+  return store.detailContext?.generation === context.generation && store.detailContext.repo === context.repo && store.issue?.number === number
 }
 async function submit(deleting: boolean): Promise<void> {
-  if (!store.context || !store.canWrite || props.disabled || saving.value || (!deleting && !draft.value.trim())) return
-  const context = plain(store.context), number = props.number, id = props.comment.id
+  if (!store.detailContext || !store.canEditDetail || props.disabled || saving.value || (!deleting && !draft.value.trim())) return
+  const context = plain(store.detailContext), number = props.number, id = props.comment.id
   const previous = deleting ? props.comment.body : original.value
   if (deleting) {
     try { await ElMessageBox.confirm('确定删除这条评论？删除后无法恢复。', '删除评论', { type: 'warning', confirmButtonText: '确认删除', cancelButtonText: '取消' }) }

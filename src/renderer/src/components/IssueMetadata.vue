@@ -35,13 +35,13 @@ function edit(field: MetadataField): void {
   editing.value = field
 }
 async function save(field: MetadataField): Promise<void> {
-  if (!store.context || !original.value || props.disabled || saving.value || editing.value !== field) return
-  const context = plain(store.context), baseline = plain(original.value), input = plain(draft.value)
+  if (!store.detailContext || !original.value || props.disabled || saving.value || editing.value !== field) return
+  const context = plain(store.detailContext), baseline = plain(original.value), input = plain(draft.value)
   editing.value = undefined
   if (JSON.stringify(input[field]) === JSON.stringify(issueForm(baseline)[field])) return
   saving.value = field
   emit('busy', true)
-  const current = () => saving.value === field && store.context?.generation === context.generation && store.context.repo === context.repo && store.issue?.number === baseline.number
+  const current = () => saving.value === field && store.detailContext?.generation === context.generation && store.detailContext.repo === context.repo && store.issue?.number === baseline.number
   try {
     const saved = unwrap(await window.taskflow.saveIssue(context, input, baseline))
     if (!current()) return

@@ -191,6 +191,8 @@ try {
   await settings.waitFor({ state: 'hidden' })
   await page.setViewportSize({ width: 1268, height: 871 })
   await page.goto('about:blank'); await vite.close(); await start(); await idle()
+  // Restoring the preview also reveals its row; return to the newest rows for this check.
+  await page.locator('.el-tree-virtual-list').evaluate(element => { element.scrollTop = 0 })
   await row(999).waitFor()
   assert.equal(await page.locator('.issue-change-badge').count(), 0)
   issues[0].body = '清理后的新变化'
@@ -219,6 +221,24 @@ try {
   assert.equal(await badge(created.number).count(), 0)
   created.comments++
   await refresh(); await badge(created.number).waitFor()
+  const openTab = async number => {
+    await row(number).click({ button: 'right' })
+    await page.getByRole('menuitem', { name: '新标签页打开', exact: true }).click()
+  }
+  await openTab(created.number)
+  await badge(created.number).waitFor({ state: 'detached' })
+  const added = { ...makeIssue(created.number + 1), title: '独立标签已读测试' }
+  issues.push(added)
+  await refresh()
+  await page.locator('.search-input input').fill(added.title)
+  await badge(added.number).waitFor()
+  failDetail = true
+  await openTab(added.number)
+  await page.getByRole('button', { name: '重试', exact: true }).waitFor()
+  assert.equal(await badge(added.number).textContent(), '新增')
+  failDetail = false
+  await openTab(added.number)
+  await badge(added.number).waitFor({ state: 'detached' })
   assert.deepEqual(errors, [])
   console.log('Issue changes smoke passed: baseline, body/comments/new, read/refresh, restart, both trees, light/dark, bulk reset, own create/edit/comment suppression and subsequent external changes.')
 } catch (error) {

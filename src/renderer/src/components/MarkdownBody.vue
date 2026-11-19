@@ -1,14 +1,16 @@
 <script setup lang="ts">
-import { computed, onBeforeUnmount, ref, shallowRef, watch } from 'vue'
+import { computed, inject, onBeforeUnmount, ref, shallowRef, watch } from 'vue'
 import { useMarkdownBody } from '../useMarkdownBody'
 import { ElMessage } from 'element-plus'
 import { Paperclip } from '@element-plus/icons-vue'
 import type { Attachment } from '../../../shared/types'
 import { linkedIssueTarget, type IssueWindowTarget } from '../../../shared/issueWindow'
 import { plain, useWorkspace } from '../store'
+import { openLinkedIssue } from '../useDetailTabs'
 import IssueLinkPreview from './IssueLinkPreview.vue'
 const props = defineProps<{ text: string; baseUrl?: string; issueNumber?: number; attachments?: Attachment[] }>()
 const store = useWorkspace()
+const openTab = inject(openLinkedIssue, undefined)
 const previewSrc = ref('')
 const downloads = computed(() => (props.attachments || []).flatMap(asset => {
   if (!asset.browser_download_url) return []
@@ -22,7 +24,7 @@ const downloads = computed(() => (props.attachments || []).flatMap(asset => {
 }))
 const { html, attachmentId } = useMarkdownBody({
   text: () => props.text, documentUrl: () => props.baseUrl, serverUrl: () => store.config?.baseUrl,
-  context: () => store.context, number: () => props.issueNumber
+  context: () => store.detailContext, number: () => props.issueNumber
 })
 const linkPreview = shallowRef<{ anchor: HTMLAnchorElement; target: IssueWindowTarget }>()
 const cachedIssue = computed(() => {
@@ -46,9 +48,9 @@ function leaveLink(event?: MouseEvent | FocusEvent): void {
 function keepLink(): void { clearTimeout(hideTimer) }
 function issueLink(anchor: HTMLAnchorElement): IssueWindowTarget | undefined {
   const raw = anchor.getAttribute('href')
-  if (!raw || !store.config || !store.context) return
-  return linkedIssueTarget(raw, store.config.baseUrl, store.config.selectedRepositories || [store.context.repo],
-    store.context.generation, props.baseUrl)
+  if (!raw || !store.config || !store.detailContext) return
+  return linkedIssueTarget(raw, store.config.baseUrl, store.config.selectedRepositories || [store.detailContext.repo],
+    store.detailContext.generation, props.baseUrl)
 }
 function enterLink(event: MouseEvent | FocusEvent): void {
   const anchor = event.target instanceof Element ? event.target.closest('a') : null
@@ -59,8 +61,8 @@ function enterLink(event: MouseEvent | FocusEvent): void {
   const target = issueLink(anchor)
   if (target) showTimer = setTimeout(() => { linkPreview.value = { anchor, target } }, 220)
 }
-watch([html, () => props.baseUrl, () => props.issueNumber, () => store.context], dismissLink, { flush: 'sync' })
-watch([() => props.text, () => props.issueNumber, () => store.context], () => { previewSrc.value = '' })
+watch([html, () => props.baseUrl, () => props.issueNumber, () => store.detailContext], dismissLink, { flush: 'sync' })
+watch([() => props.text, () => props.issueNumber, () => store.detailContext], () => { previewSrc.value = '' })
 onBeforeUnmount(dismissLink)
 async function click(event: MouseEvent, assetUuid?: string): Promise<void> {
   const image = event.target
@@ -70,6 +72,7 @@ async function click(event: MouseEvent, assetUuid?: string): Promise<void> {
     if (target) {
       event.preventDefault()
       dismissLink()
+      if (openTab) { openTab(target); return }
       try {
         const result = await window.taskflow.openIssueWindow(target.context, target.number)
         if (!result.ok) ElMessage.error(result.error.message)
@@ -88,8 +91,8 @@ async function click(event: MouseEvent, assetUuid?: string): Promise<void> {
     const href = new URL(anchor.getAttribute('href') || '', props.baseUrl).href
     const uuid = assetUuid || attachmentId(href)
     if (uuid && window.taskflow.saveIssueAttachment) {
-      if (!store.context || !props.issueNumber) return
-      const result = await window.taskflow.saveIssueAttachment(plain(store.context), props.issueNumber, uuid)
+      if (!store.detailContext || !props.issueNumber) return
+      const result = await window.taskflow.saveIssueAttachment(plain(store.detailContext), props.issueNumber, uuid)
       if (!result.ok) ElMessage.error(result.error.message)
       else if (result.data) ElMessage.success('附件已保存')
       return
