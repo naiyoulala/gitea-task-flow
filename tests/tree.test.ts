@@ -3,6 +3,26 @@ import { buildTree, filterIssues } from '../src/shared/tree'
 import { issue, milestone, project } from './fixtures'
 const all = { state: 'all' as const, search: '', assignees: [] }
 describe('三级工作树', () => {
+  it('按字段独立匹配缩写、连续片段和词内顺序跳字', () => {
+    const item = { ...issue, number: 1001, title: 'system_exception_log', body: 'orders' }
+    const search = (query: string) => filterIssues([item], { ...all, search: query }, undefined,
+      () => ['测试网关连接', 'pumpSensorHistory.csv', 'system_user'])
+    for (const q of ['SEL', 'exclog', 'syslog', 'emex', 'odr', '#101', '测关接', 'PSH']) expect(search(q)).toEqual([item])
+    for (const q of ['sredro', 'sysu', '接关测', 'orders测', 'csvsystem', 'logorders']) expect(search(q)).toEqual([])
+  })
+  it('连续包含保留标点且字符相邻，精准匹配逐字段比较完整值', () => {
+    const item = { ...issue, number: 1001, title: '修订计划', body: '验收标准' }
+    for (const [query, smart, contains, exact] of [
+      ['101', true, false, false], ['#1001', true, true, true],
+      ['修计', true, false, false], ['计划', true, true, false], ['修订计划', true, true, true],
+      ['rlt', true, false, false], ['run_log', true, true, false], ['RUN_LOG.TXT', true, true, true],
+      ['#确认', true, true, true], ['#确', true, true, false], ['确认', true, true, false]
+    ] as const) {
+      const modes = (['smart', 'contains', 'exact'] as const).map(searchMode =>
+        filterIssues([item], { ...all, search: query, searchMode }, undefined, () => ['run_log.txt', '#确认']).length === 1)
+      expect(modes, query).toEqual([smart, contains, exact])
+    }
+  })
   it('按工作内容的截止日筛选，含未关闭的逾期项，清空后包含无日期项', () => {
     const today = '2026-12-31'
     const dates = [null, '2026-12-30', today, '2027-01-06', '2027-01-07', '0001-01-01', '2026-12-30']

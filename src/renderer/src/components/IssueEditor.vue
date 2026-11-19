@@ -54,7 +54,7 @@ async function save(): Promise<boolean> {
       createdPending.value = true
       store.acceptIssue(plain(baseline.value), false)
     }
-    if (pendingImages.value && baseline.value) await images.upload(() => form.body, body => { form.body = body }, async image => unwrap(await window.taskflow.uploadIssueAttachment(context, baseline.value!.number, image)))
+    if (pendingImages.value && baseline.value) await images.upload(() => form.body, body => { form.body = body }, image => store.uploadAttachment(context, baseline.value!.number, image))
     const result = unwrap(await window.taskflow.saveIssue(context, plain(form), baseline.value ? plain(baseline.value) : undefined))
     await store.syncIssueChanges(context)
     initial.value = JSON.stringify(form); emit('dirty', false); emit('update:modelValue', false); emit('saved', result); ElMessage.success('工作内容已保存'); return true

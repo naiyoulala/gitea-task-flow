@@ -19,6 +19,23 @@ describe('登录时选择仓库并锁定会话', () => {
     }))
   })
   afterEach(() => { vi.unstubAllGlobals(); vi.restoreAllMocks() })
+  it('搜索读取所有评论页和附件名，拒绝越界仓库和非业务路径', async () => {
+    const { methods } = createOperations(new MemoryConfig(), async () => {})
+    await methods.connect({ ...connection, repository: 'team/repo' })
+    const { context } = await methods.selectRepository('team/repo')
+    const calls = vi.mocked(fetch).mockClear().mockImplementation(async input => {
+      const url = new URL(String(input))
+      if (url.pathname.endsWith('/assets')) return Response.json([{ name: '正文附件.txt' }])
+      const page = Number(url.searchParams.get('page'))
+      return Response.json([{ id: page, body: `评论${page}`, assets: [{ name: `附件${page}.txt` }] }], { headers: { 'x-total-count': '2' } })
+    })
+    expect(await methods.issueSearchFields(context, 1, 'comments')).toEqual(['评论1', '附件1.txt', '评论2', '附件2.txt'])
+    expect(await methods.issueSearchFields(context, 1, 'attachments')).toEqual(['正文附件.txt'])
+    await expect(methods.issueSearchFields({ ...context, repo: 'team/other' }, 1, 'comments')).rejects.toMatchObject({ code: 'CANCELLED' })
+    expect(() => methods.issueSearchFields(context, -1, 'attachments')).toThrow()
+    await expect(methods.issueSearchFields(context, 1, 'unknown' as 'attachments')).rejects.toMatchObject({ code: 'VALIDATION' })
+    expect(calls).toHaveBeenCalledTimes(3)
+  })
   it('筛选切换复用分组数据，手动刷新、过期和分组写入重新加载', async () => {
     let now = Date.now()
     vi.spyOn(Date, 'now').mockImplementation(() => now)

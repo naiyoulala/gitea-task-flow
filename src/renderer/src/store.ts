@@ -1,7 +1,8 @@
 import { defineStore } from 'pinia'
-import { computed, nextTick, ref } from 'vue'
+import { computed, nextTick, ref, shallowReactive } from 'vue'
+import { commentSearchFields } from '../../shared/issueSearch'
 import { inIssueRange, recentIssueRange } from '../../shared/issueRange'
-import type { Comment, Context, Issue, IssueChanges, IssueDateRange, IssueState, Label, PublicConfig, Repository, Result, Snapshot, TimelineEvent, User } from '../../shared/types'
+import type { AttachmentUpload, Comment, Context, Issue, IssueChanges, IssueDateRange, IssueState, Label, PublicConfig, Repository, Result, Snapshot, TimelineEvent, User } from '../../shared/types'
 
 export class UiError extends Error { constructor(public code: string, message: string) { super(message) } }
 export function unwrap<T>(result: Result<T>): T { if (!result.ok) throw new UiError(result.error.code, result.error.message); return result.data }
@@ -9,6 +10,7 @@ export function plain<T>(value: T): T { return JSON.parse(JSON.stringify(value))
 export const useWorkspace = defineStore('workspace', () => {
   const user = ref<User>(), repositories = ref<Repository[]>([]), config = ref<PublicConfig>()
   const context = ref<Context>(), snapshot = ref<Snapshot>(), issue = ref<Issue>(), comments = ref<Comment[]>([])
+  const localCommentFields = shallowReactive(new WeakMap<Issue, string[]>())
   const changes = ref<TimelineEvent[]>([]), timelineWarning = ref<string>()
   const busy = ref(false), detailLoading = ref(false), stale = ref(false), syncedAt = ref('')
   const issueState = ref<IssueState>('open')
@@ -97,11 +99,14 @@ export const useWorkspace = defineStore('workspace', () => {
     clearDetail()
     const token = ++detailRevision, repoToken = revision; detailLoading.value = true
     const requestedContext = plain(context.value)
+    const requestedSnapshot = snapshot.value
     issue.value = undefined; comments.value = []
     try {
       const detail = unwrap(await window.taskflow.detail(requestedContext, number))
       if (token !== detailRevision || repoToken !== revision) return
-      issue.value = detail.issue; comments.value = detail.comments; changes.value = detail.changes; timelineWarning.value = detail.timelineWarning
+      issue.value = detail.issue; changes.value = detail.changes; timelineWarning.value = detail.timelineWarning
+      if (snapshot.value === requestedSnapshot) acceptComments(detail.comments)
+      else comments.value = detail.comments
       detailLoading.value = false
       await nextTick()
       if (acknowledge && detail.changeToken && token === detailRevision && repoToken === revision) {
@@ -124,6 +129,32 @@ export const useWorkspace = defineStore('workspace', () => {
       else snapshot.value.issues.unshift(value)
     }
   }
+  function acceptComments(value: Comment[]): void {
+    if (!issue.value) return
+    comments.value = value
+    issue.value.comments = value.length
+    const listed = snapshot.value?.issues.find(item => item.number === issue.value!.number)
+    if (listed) {
+      listed.comments = value.length
+      localCommentFields.set(listed, commentSearchFields(value))
+    }
+  }
+  async function uploadAttachment(target: Context, number: number, file: AttachmentUpload) {
+    const asset = unwrap(await window.taskflow.uploadIssueAttachment(target, number, file))
+    const workspace = workspaces.value[target.repo]
+    if (workspace?.context.generation === target.generation) {
+      const items = workspace.snapshot.issues
+      const index = items.findIndex(item => item.number === number)
+      if (index >= 0) {
+        const item = items[index]
+        items[index] = { ...item, assets: item.assets ? [...item.assets, asset] : undefined }
+      }
+    }
+    if (context.value?.generation === target.generation && context.value.repo === target.repo && issue.value?.number === number && issue.value.assets) {
+      issue.value.assets = [...issue.value.assets, asset]
+    }
+    return asset
+  }
   function acceptLabel(value: Label): void {
     if (snapshot.value) {
       const index = snapshot.value.labels.findIndex(label => label.id === value.id)
@@ -132,6 +163,6 @@ export const useWorkspace = defineStore('workspace', () => {
     }
     if (issue.value) issue.value.labels = (issue.value.labels || []).map(label => label.id === value.id ? value : label)
   }
-  return { workspaces, localChanges, changeWarning, syncIssueChanges, activate, user, repositories, config, context, snapshot, issue, comments, changes, timelineWarning, busy, detailLoading, stale, syncedAt, issueState, issueRange, canWrite, clear, clearDetail, select, refresh, resetIssueChanges, selectIssue, acceptIssue, acceptLabel }
+  return { workspaces, localChanges, changeWarning, syncIssueChanges, activate, user, repositories, config, context, snapshot, issue, comments, changes, timelineWarning, busy, detailLoading, stale, syncedAt, issueState, issueRange, canWrite, clear, clearDetail, select, refresh, resetIssueChanges, selectIssue, acceptIssue, acceptLabel, uploadAttachment, acceptComments, localCommentFields }
 })
 

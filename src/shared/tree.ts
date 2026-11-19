@@ -1,5 +1,6 @@
 import type { Issue, IssueFilter, Milestone, Project, TreeNode, Workspace } from './types'
 import { calendarDate, localDay, matchesDeadline } from './dates'
+import { matchesIssueText } from './issueSearch'
 
 function compareDueDates(a: TreeNode, b: TreeNode): number {
   if (!a.dueDate) return b.dueDate ? 1 : 0
@@ -27,22 +28,26 @@ export function projectOptions(workspaces: Workspace[]): ProjectOption[] {
   })
 }
 
-export function filterIssues(issues: Issue[], filter: IssueFilter, today = localDay(new Date())): Issue[] {
-  const q = filter.search.trim().toLocaleLowerCase().replace(/^#/, '')
+type SearchFields = (issue: Issue) => string[]
+export function filterIssues(issues: Issue[], filter: IssueFilter, today = localDay(new Date()), searchFields?: SearchFields): Issue[] {
+  const q = filter.search.trim().toLowerCase()
+  const numberQuery = /^#\d+$/.test(q) ? q.slice(1) : q
+  const matches = (text: string) => matchesIssueText(text, q, filter.searchMode)
   return issues.filter(i => !i.pull_request && (filter.state === 'all' || i.state === filter.state)
     && (!filter.projectIds?.length || filter.projectIds.includes(i.project_id || 0))
     && (!filter.milestoneIds?.length || filter.milestoneIds.includes(i.milestone?.id || 0))
     && (!filter.labelIds?.length || (filter.labelIds.includes(0) && !i.labels?.length) || i.labels?.some(label => filter.labelIds!.includes(label.id)))
     && (!filter.assignees.length || i.assignees?.some(a => filter.assignees.includes(a.login)))
     && (!filter.deadline || matchesDeadline(i.due_date, i.state, filter.deadline, today))
-    && (!q || `${i.number} ${i.title} ${i.body || ''}`.toLocaleLowerCase().includes(q)))
+    && (!q || matchesIssueText(String(i.number), numberQuery, filter.searchMode) || matches(i.title) || matches(i.body || '')
+      || i.assets?.some(asset => matches(asset.name)) || searchFields?.(i).some(matches)))
 }
-export function buildTree(repo: string, issues: Issue[], projects: Project[], milestones: Milestone[], filter: IssueFilter, today?: string): TreeNode[] {
+export function buildTree(repo: string, issues: Issue[], projects: Project[], milestones: Milestone[], filter: IssueFilter, today?: string, searchFields?: SearchFields): TreeNode[] {
   const roots = new Map<number, TreeNode>()
   const groups = new Map<string, TreeNode>()
   const projectMap = new Map(projects.map(p => [p.id, p]))
   const milestoneMap = new Map(milestones.map(m => [m.id, m]))
-  for (const issue of filterIssues(issues, filter, today).sort((a, b) => b.updated_at.localeCompare(a.updated_at) || b.number - a.number)) {
+  for (const issue of filterIssues(issues, filter, today, searchFields).sort((a, b) => b.updated_at.localeCompare(a.updated_at) || b.number - a.number)) {
     const p = issue.project_id || 0, m = issue.milestone?.id || 0
     if (issue.milestone && !milestoneMap.has(m)) milestoneMap.set(m, issue.milestone)
     if (!roots.has(p)) roots.set(p, { key: `${repo}:p:${p}`, kind: 'project', projectId: p, label: p ? projectMap.get(p)?.title || `未知项目 #${p}` : '未分配项目', count: 0, children: [] })

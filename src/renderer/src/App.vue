@@ -1,10 +1,10 @@
 <script setup lang="ts">
 import { computed, nextTick, onMounted, onBeforeUnmount, reactive, ref, watch } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
-import { Plus, Refresh, Search, Setting, Folder, Flag, Document, ArrowRight, Connection, SwitchButton, Link, CopyDocument, Edit, CircleCheck, CircleClose, ChatDotRound, DataBoard } from '@element-plus/icons-vue'
+import { Plus, Refresh, Search, Setting, Folder, Flag, Document, ArrowRight, Operation, Check, Connection, SwitchButton, Link, CopyDocument, Edit, CircleCheck, CircleClose, ChatDotRound, DataBoard } from '@element-plus/icons-vue'
 import { buildTree, filterIssues, projectOptions } from '../../shared/tree'
 import { readIssueWindow } from '../../shared/issueWindow'
-import type { Issue, IssueFilter, TreeNode } from '../../shared/types'
+import type { Issue, IssueFilter, IssueSearchMode, TreeNode } from '../../shared/types'
 import { useWorkspace, plain, unwrap } from './store'
 import { labelStyle } from './labelColors'
 import { assigneeSearchKeys, matchesAssignee } from './assigneeSearch'
@@ -22,6 +22,7 @@ import ThemeSwitch from './components/ThemeSwitch.vue'
 import WorkTree from './components/WorkTree.vue'
 import WorkDashboard from './components/WorkDashboard.vue'
 import { usePanelResize } from './usePanelResize'
+import { useIssueSearch } from './useIssueSearch'
 import { useCommentImages } from './useCommentImages'
 import AttachmentButton from './components/AttachmentButton.vue'
 import OverflowToolbar from './components/OverflowToolbar.vue'
@@ -69,6 +70,22 @@ const creationTarget = ref<{ projectId?: number; milestoneId?: number }>({})
 const displayName = computed(() => store.user?.full_name?.trim() || store.user?.login || '')
 const activeRepository = computed(() => store.context?.repo || store.config?.repository || '')
 const filters = reactive<IssueFilter>({ state: 'open', search: '', assignees: [], labelIds: [], milestoneIds: [] })
+const searchMode = ref<IssueSearchMode>('smart')
+const searchModes = { smart: '智能匹配', contains: '连续包含', exact: '精准匹配名称' } as const
+const modeHelp = {
+  smart: '支持缩写和按顺序跳字，例如“网连”可找到“网关连接”。',
+  contains: '搜索词必须连续出现，例如“101”不能匹配“1001”。',
+  exact: '整个字段必须与搜索词相同，例如搜索附件时需输入含扩展名的完整文件名。'
+}
+const searchModeKey = 'gitea-task-flow.search-match-mode'
+try {
+  const saved = localStorage.getItem(searchModeKey)
+  if (saved === 'contains' || saved === 'exact') searchMode.value = saved
+} catch { /* Use the default when storage is unavailable. */ }
+watch(searchMode, mode => {
+  try { localStorage.setItem(searchModeKey, mode) } catch { ElMessage.warning('无法保存搜索匹配设置，本次选择仍然有效。') }
+})
+const { searchFields, loading: searchLoading, incomplete: searchIncomplete } = useIssueSearch(computed(() => !!filters.search.trim()))
 const projectKeys = ref<string[]>([])
 const projects = computed(() => projectOptions(Object.values(store.workspaces)))
 const selectedProjects = computed(() => projects.value.filter(project => projectKeys.value.includes(project.key)))
@@ -98,7 +115,7 @@ try { onlyMine.value = localStorage.getItem('gitea-task-flow.only-mine') === 'tr
 watch(onlyMine, value => {
   try { localStorage.setItem('gitea-task-flow.only-mine', String(value)) } catch { ElMessage.warning('无法保存筛选偏好，本次筛选仍然有效。') }
 })
-const effectiveFilters = computed<IssueFilter>(() => ({ ...filters, assignees: onlyMine.value && store.user ? [store.user.login] : filters.assignees }))
+const effectiveFilters = computed<IssueFilter>(() => ({ ...filters, searchMode: searchMode.value, assignees: onlyMine.value && store.user ? [store.user.login] : filters.assignees }))
 function repositoryFilters(repo: string): IssueFilter | undefined {
   const selected = selectedProjects.value.filter(project => project.repo === repo)
   if (selectedProjects.value.length && !selected.length) return
@@ -148,11 +165,11 @@ const tree = computed<TreeNode[]>(() => {
   const entries = Object.entries(store.workspaces)
   if (entries.length <= 1) {
     const repo = store.context?.repo || '', filter = repositoryFilters(repo)
-    return filter ? buildTree(repo, store.snapshot?.issues || [], store.snapshot?.projects || [], store.snapshot?.milestones || [], filter, day) : []
+    return filter ? buildTree(repo, store.snapshot?.issues || [], store.snapshot?.projects || [], store.snapshot?.milestones || [], filter, day, searchFields) : []
   }
   return entries.map(([repo, workspace]) => {
     const filter = repositoryFilters(repo)
-    const children = filter ? buildTree(repo, workspace.snapshot.issues, workspace.snapshot.projects, workspace.snapshot.milestones, filter, day) : []
+    const children = filter ? buildTree(repo, workspace.snapshot.issues, workspace.snapshot.projects, workspace.snapshot.milestones, filter, day, searchFields) : []
     const mark = (nodes: TreeNode[]) => { for (const node of nodes) { node.repo = repo; if (node.children) mark(node.children) } }
     mark(children)
     return { key: `repository:${repo}`, kind: 'repository', repo, label: repo, count: children.reduce((sum, node) => sum + node.count, 0), projectId: 0, children } as TreeNode
@@ -169,7 +186,8 @@ watch(dirty, value => window.taskflow.setDirty(value))
 const selectedVisible = computed(() => {
   if (!store.issue) return true
   const filter = repositoryFilters(store.context?.repo || '')
-  return !!filter && filterIssues([store.issue], filter).length > 0 && (store.issueState === 'open' || inIssueRange(store.issue.updated_at, store.issueRange))
+  const listed = store.snapshot?.issues.find(item => item.number === store.issue!.number)
+  return !!filter && filterIssues([listed || store.issue], filter, undefined, searchFields).length > 0 && (store.issueState === 'open' || inIssueRange(store.issue.updated_at, store.issueRange))
 })
 const projectName = computed(() => store.issue?.project_id ? store.snapshot?.projects.find(p => p.id === store.issue!.project_id)?.title || `未知项目 #${store.issue.project_id}` : '未分配项目')
 function report(error: unknown): void { ElMessage.error((error as Error).message || '操作失败，请重试。') }
@@ -180,9 +198,10 @@ async function postComment(): Promise<boolean> {
   if (!store.context || !store.issue || mutating.value || !commentDraft.value.trim()) return false
   mutating.value = true
   try {
-    const context = plain(store.context)
-    const comment = unwrap(await window.taskflow.addComment(context, store.issue.number, commentDraft.value))
-    store.comments.push(comment); store.issue.comments++; commentDraft.value = ''; ElMessage.success('评论已发表')
+    const context = plain(store.context), number = store.issue.number
+    const comment = unwrap(await window.taskflow.addComment(context, number, commentDraft.value))
+    if (store.context?.generation !== context.generation || store.context.repo !== context.repo || store.issue?.number !== number) return false
+    store.acceptComments([...store.comments, comment]); commentDraft.value = ''; ElMessage.success('评论已发表')
     await store.syncIssueChanges(context)
     return true
   } catch (error) { report(error); return false }
@@ -346,8 +365,24 @@ onBeforeUnmount(() => {
       <div class="brand"><img class="brand-icon" src="/icon.svg" alt=""/><div><strong>Gitea工作管理</strong><span>GITEA TASK FLOW</span></div></div>
       <div class="header-separator"></div>
       <OverflowToolbar v-if="store.user" :items="toolbarItems">
-        <template #search>
-        <el-input v-model="filters.search" :prefix-icon="Search" clearable placeholder="搜索标题、编号、正文" class="search-input" aria-label="搜索工作内容"/>
+        <template #search="{ setPopupOpen }">
+          <el-input v-model="filters.search" :prefix-icon="Search" clearable placeholder="搜索工作内容" title="搜索编号、标题、正文、评论及附件文件名" class="search-input" aria-label="搜索工作内容">
+            <template #append>
+              <el-dropdown trigger="click" placement="bottom-end" @command="searchMode = $event" @visible-change="setPopupOpen">
+                <button type="button" class="search-mode-button" aria-label="搜索匹配" :title="`搜索匹配：${searchModes[searchMode]}`"><el-icon aria-hidden="true"><Operation/></el-icon></button>
+                <template #dropdown>
+                  <div class="search-mode-heading">搜索匹配</div>
+                  <el-dropdown-menu aria-label="搜索匹配">
+                    <el-dropdown-item v-for="(label, mode) in searchModes" :key="mode" class="search-mode-option" :command="mode" :aria-description="modeHelp[mode]" :aria-current="mode === searchMode">
+                      <el-tooltip :content="modeHelp[mode]" placement="right" :show-after="200" :enterable="false">
+                        <span class="search-mode-row"><span class="search-mode-check"><el-icon v-if="mode === searchMode"><Check/></el-icon></span>{{ label }}</span>
+                      </el-tooltip>
+                    </el-dropdown-item>
+                  </el-dropdown-menu>
+                </template>
+              </el-dropdown>
+            </template>
+          </el-input>
         </template>
         <template #state="{ setPopupOpen }">
         <el-select :model-value="store.issueState" :disabled="mutating || booting" class="state-select" aria-label="工作状态" @visible-change="setPopupOpen" @update:model-value="selectState"><el-option label="未关闭" value="open"/><el-option label="全部状态" value="all"/><el-option label="已关闭" value="closed"/></el-select>
@@ -397,6 +432,8 @@ onBeforeUnmount(() => {
 
     <main v-else class="workspace">
       <el-alert v-if="store.stale" title="刷新失败，当前显示上次完整数据。请检查网络后重试。" type="warning" :closable="false"/>
+      <el-alert v-if="searchLoading" title="正在搜索评论和附件文件名…" type="info" :closable="false"/>
+      <el-alert v-else-if="searchIncomplete" title="部分评论或附件文件名加载失败，搜索结果可能不完整。请刷新重试。" type="warning" :closable="false"/>
       <el-alert v-if="store.changeWarning" :title="store.changeWarning" type="warning" :closable="false"/>
       <el-alert v-if="store.snapshot?.repository.archived" title="仓库已归档，当前为只读模式。" type="info" :closable="false"/>
       <WorkDashboard v-if="dashboard" :tree="tree" :today="today" :projects="projects" v-model:project-keys="projectKeys" :pending="pending" @select="selectDashboardNode" @back="dashboard = false"/>
@@ -433,6 +470,14 @@ onBeforeUnmount(() => {
 </template>
 
 <style scoped>
+.search-input :deep(.el-input-group__append) { padding: 0; }
+.search-mode-button { display: flex; align-items: center; gap: 5px; height: 30px; padding: 0 8px; border: 0; border-radius: 0 6px 6px 0; background: transparent; color: var(--tf-secondary); font-size: 12px; white-space: nowrap; cursor: pointer; }
+.search-mode-button:hover { color: var(--el-color-primary); }
+.search-mode-check { display: inline-flex; width: 20px; color: var(--el-color-primary); }
+.search-mode-heading { padding: 8px 16px 0; font-size: 12px; color: var(--tf-muted); }
+.search-mode-option.el-dropdown-menu__item { padding: 0; }
+.search-mode-row { display: flex; align-items: center; width: 100%; padding: 0 16px; }
+.search-mode-button .el-icon { font-size: 16px; }
 .detail-panel { container-type: inline-size }
 .workspace-panels.detached-panel { grid-template-columns: minmax(0, 1fr); }
 .detached-toolbar { display: flex; align-items: center; justify-content: space-between; padding: 4px 12px; border-bottom: 1px solid var(--tf-divider); }

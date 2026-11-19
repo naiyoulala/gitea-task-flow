@@ -59,7 +59,7 @@ async function save(field: MetadataField): Promise<void> {
         const detail = unwrap(await window.taskflow.detail(context, baseline.number))
         if (current()) {
           store.acceptIssue(detail.issue, false)
-          store.comments = detail.comments
+          store.acceptComments(detail.comments)
           store.changes = detail.changes
           store.timelineWarning = detail.timelineWarning
         }

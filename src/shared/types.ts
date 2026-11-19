@@ -10,9 +10,10 @@ export interface Issue {
   id: number; number: number; title: string; body: string; state: 'open' | 'closed';
   project_id: number; milestone: Milestone | null; assignees: User[] | null; labels: Label[];
   user: User; created_at: string; updated_at: string; due_date: string | null;
-  html_url: string; content_version?: number; pull_request?: unknown; comments: number; is_locked?: boolean
+  html_url: string; content_version?: number; pull_request?: unknown; comments: number; is_locked?: boolean; assets?: Attachment[]
 }
 export interface Comment { id: number; body: string; user: User; created_at: string; updated_at: string; assets?: Attachment[] }
+export type IssueSearchSource = 'comments' | 'attachments'
 export interface TimelineEvent {
   id: number; type: string; body: string; user: User | null; created_at: string; updated_at: string
   old_project_id?: number; project_id?: number; old_milestone?: Milestone | null; milestone?: Milestone | null
@@ -29,7 +30,8 @@ export interface GroupInput { title: string; description: string; dueDate?: stri
 export type IssueState = 'open' | 'closed' | 'all'
 export interface IssueDateRange { since: string; before: string }
 export type DeadlineFilter = 'dated' | 'week' | 'today' | 'overdue'
-export interface IssueFilter { state: IssueState; search: string; assignees: string[]; projectIds?: number[]; labelIds?: number[]; milestoneIds?: number[]; deadline?: DeadlineFilter }
+export type IssueSearchMode = 'smart' | 'contains' | 'exact'
+export interface IssueFilter { state: IssueState; search: string; searchMode?: IssueSearchMode; assignees: string[]; projectIds?: number[]; labelIds?: number[]; milestoneIds?: number[]; deadline?: DeadlineFilter }
 export interface TreeNode { key: string; repo?: string; kind: 'repository' | 'project' | 'milestone' | 'issue'; label: string; count: number; projectId: number; milestoneId?: number; dueDate?: string; issueNumber?: number; issueId?: number; state?: string; assignees?: User[]; labels?: Label[]; children?: TreeNode[] }
 export interface AttachmentUpload { name: string; mimeType: string; base64: string }
 export type ImageUpload = AttachmentUpload
@@ -51,6 +53,7 @@ export interface TaskFlowApi {
   selectRepository(repo: string, state?: IssueState, range?: IssueDateRange): Promise<Result<Workspace>>
   refresh(context: Context, state?: IssueState, range?: IssueDateRange, issuesOnly?: boolean): Promise<Result<Snapshot>>
   detail(context: Context, number: number): Promise<Result<IssueDetail>>
+  issueSearchFields(context: Context, number: number, source: IssueSearchSource): Promise<Result<string[]>>
   ackIssueChanges(context: Context, number: number, token: string): Promise<Result<IssueChanges>>
   issueChanges(context: Context): Promise<Result<IssueChanges>>
   resetIssueChanges(context: Context): Promise<Result<Workspace[]>>

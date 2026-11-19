@@ -1,7 +1,8 @@
 import { ApiError, GiteaClient, normalizeBaseUrl } from './api'
 import { SessionGuard } from './session'
+import { commentSearchFields } from '../shared/issueSearch'
 import { changeScope, IssueChangeTracker, type ChangeStorage } from './issueChanges'
-import type { AttachmentUpload, ConnectionInput, Context, GroupInput, ImageUpload, Issue, IssueInput, IssueDateRange, IssueState, Label, LabelInput, Milestone, Project, PublicConfig, Repository, Snapshot, User } from '../shared/types'
+import type { Attachment, AttachmentUpload, Comment, ConnectionInput, Context, GroupInput, ImageUpload, Issue, IssueInput, IssueDateRange, IssueSearchSource, IssueState, Label, LabelInput, Milestone, Project, PublicConfig, Repository, Snapshot, User } from '../shared/types'
 
 export interface ConfigBackend {
   public(): PublicConfig
@@ -122,6 +123,19 @@ const methods = {
   },
   refresh: async (context: Context, state: IssueState = 'open', range?: IssueDateRange, issuesOnly = false, view = '') => {
     const snapshot = await loadSnapshot(context, state, range, issuesOnly === true, view); selected = snapshot.repository; repositories = repositories.map(r => r.full_name === context.repo ? snapshot.repository : r); return snapshot
+  },
+  issueSearchFields: (context: Context, number: number, source: IssueSearchSource) => {
+    positive(number)
+    return scoped(context, async client => {
+      const path = `${client.repoPath(context.repo)}/issues/${number}`
+      if (source === 'comments') {
+        const comments = await client.list<Comment>(`${path}/comments`)
+        return commentSearchFields(comments)
+      }
+      if (source !== 'attachments') throw new ApiError('VALIDATION', '搜索范围无效。')
+      const { data } = await client.request<Attachment[]>(`${path}/assets`)
+      return data.map(asset => asset.name)
+    })
   },
   detail: async (context: Context, number: number) => {
     positive(number)

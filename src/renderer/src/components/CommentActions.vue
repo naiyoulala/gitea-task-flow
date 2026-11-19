@@ -53,14 +53,12 @@ async function submit(deleting: boolean): Promise<void> {
       unwrap(await window.taskflow.deleteComment(context, number, id, previous))
       await store.syncIssueChanges(context)
       if (!current(context, number)) return
-      store.comments = store.comments.filter(comment => comment.id !== id)
-      const issue = store.issue!
-      store.acceptIssue({ ...issue, comments: Math.max(0, issue.comments - 1) })
+      store.acceptComments(store.comments.filter(comment => comment.id !== id))
       ElMessage.success('评论已删除')
     } else {
       const saved = unwrap(await window.taskflow.editComment(context, number, id, previous, draft.value))
       if (!current(context, number)) return
-      store.comments = store.comments.map(comment => comment.id === id ? saved : comment)
+      store.acceptComments(store.comments.map(comment => comment.id === id ? saved : comment))
       editing.value = false
       ElMessage.success('评论已更新')
     }

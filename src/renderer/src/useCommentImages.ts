@@ -2,7 +2,7 @@ import { nextTick, ref, type Ref } from 'vue'
 import { ElMessage } from 'element-plus'
 import { attachmentMarkdown } from '../../shared/attachments'
 import { readAttachment } from './attachmentFiles'
-import { plain, unwrap, useWorkspace } from './store'
+import { plain, useWorkspace } from './store'
 import type MarkdownEditor from './components/MarkdownEditor.vue'
 
 export function useCommentImages(editorRef: Ref<InstanceType<typeof MarkdownEditor> | undefined>, mutating: Ref<boolean>) {
@@ -17,7 +17,7 @@ export function useCommentImages(editorRef: Ref<InstanceType<typeof MarkdownEdit
     try {
       for (const file of files) {
         const input = await readAttachment(file)
-        const attachment = unwrap(await window.taskflow.uploadIssueAttachment(context, number, input))
+        const attachment = await store.uploadAttachment(context, number, input)
         if (store.context?.generation !== context.generation || store.context.repo !== context.repo || store.issue?.number !== number) return
         insert(attachmentMarkdown(attachment.name, input.mimeType, attachment.browser_download_url))
         uploaded++

@@ -22,7 +22,7 @@ issue.labels = [{ id: 1, name: '待验收', color: 'abcdef' }, { id: 2, name: '�
 const labels = [...issue.labels, { id: 4, name: '已验证', color: '00aa00' }]
 issue.due_date = '2026-12-01T00:00:00Z'
 const otherProject = { ...project, id: 2, title: '另一个项目' }
-const otherIssue = { ...issue, id: 2, number: 2, title: '右键操作目标', project_id: 2, due_date: '2026-11-10T00:00:00Z' }
+const otherIssue = { ...issue, id: 2, number: 2, title: '右键操作目标', project_id: 2, comments: 1, due_date: '2026-11-10T00:00:00Z' }
 const issues = [issue, otherIssue, { ...issue, id: 3, number: 3, title: '未分配工作', project_id: 0, milestone: pastMilestone, assignees: null, labels: [] }]
 const secondIssue = { ...issue, title: '第二仓库同编号工作', html_url: 'https://example.test/team/other/issues/1' }
 const comments = []
@@ -164,6 +164,7 @@ const mock = createHttpServer(async (req, res) => {
     res.setHeader('X-Total-Count', String(history.length))
     return send(history.slice((page - 1) * 2, page * 2))
   }
+  if (path.endsWith('/issues/2/comments')) return send([{ id: 88, user, body: '现场联调成功', assets: [{ id: 31, name: 'pumpSensorHistory.csv' }], created_at: issue.created_at, updated_at: issue.updated_at }])
   if (path.endsWith('/comments')) { res.setHeader('X-Total-Count', String(comments.length)); return send(comments) }
   const target = issues.find(item => path.endsWith(`/issues/${item.number}`))
   if (target) return send(target)
@@ -199,7 +200,7 @@ async function runWorkflows() {
   const issueBase = `http://127.0.0.1:${mock.address().port}/team/web/issues/`
   const previewUuid = 'af200000-0000-4000-8000-000000000002'
   const previewBytes = await readFile(resolve('src/renderer/public/icon.png'))
-  const previewImage = { id: 92, name: 'image.png', uuid: previewUuid, size: previewBytes.length,
+  const previewImage = { id: 92, name: 'gateway_exception_log.png', uuid: previewUuid, size: previewBytes.length,
     browser_download_url: `http://127.0.0.1:${mock.address().port}/attachments/${previewUuid}` }
   imageFiles.set(previewUuid, { attachment: previewImage, type: 'image/png', bytes: previewBytes, number: 2 })
   issue.body += `\n\n[关联工作](${issueBase}2)`
@@ -268,6 +269,56 @@ async function runWorkflows() {
   await screenshot('login-repository.png')
   await dialog.getByRole('button', { name: '保存并连接' }).click()
   const firstIssue = page.locator('.tree-node.issue[data-issue-number="1"]')
+  if (process.argv.includes('--issue-search')) await page.setViewportSize({ width: 1234, height: 955 })
+  const searchBox = page.getByRole('textbox', { name: '搜索工作内容', exact: true })
+  for (const query of ['现调功', 'PSH', 'exclog']) {
+    await searchBox.fill('功调现')
+    await page.waitForFunction(() => document.querySelectorAll('.tree-node.issue').length === 0)
+    await searchBox.fill(query)
+    await page.waitForFunction(() => {
+      const rows = document.querySelectorAll('.tree-node.issue')
+      return rows.length === 1 && rows[0].dataset.issueNumber === '2'
+    })
+  }
+  async function setSearchMode(label) {
+    const matchButton = page.getByRole('button', { name: '搜索匹配', exact: true })
+    const inputRect = await searchBox.boundingBox(), buttonRect = await matchButton.boundingBox()
+    assert.ok(buttonRect.x >= inputRect.x + inputRect.width && Math.abs(inputRect.y + inputRect.height / 2 - buttonRect.y - buttonRect.height / 2) < 2)
+    assert.equal(await matchButton.innerText(), '')
+    await matchButton.click()
+    const choice = page.getByRole('menuitem', { name: label, exact: true })
+    await choice.hover()
+    const description = await choice.getAttribute('aria-description')
+    await page.waitForFunction(text => [...document.querySelectorAll('.el-popper.is-dark')].some(el =>
+      el.textContent.trim() === text && el.getBoundingClientRect().width > 0 && getComputedStyle(el).opacity === '1'), description)
+    if (label === '连续包含') {
+      await choice.waitFor()
+      await screenshot('search-match-settings.png')
+    }
+    await choice.click()
+    assert.equal(await matchButton.getAttribute('title'), '搜索匹配：' + label)
+  }
+  const searchTarget = page.locator('.tree-node.issue[data-issue-number="2"]')
+  await setSearchMode('连续包含')
+  await searchTarget.waitFor({ state: 'hidden' })
+  await searchBox.fill('exception_log')
+  await searchTarget.waitFor()
+  await setSearchMode('精准匹配名称')
+  await searchTarget.waitFor({ state: 'hidden' })
+  await searchBox.fill('GATEWAY_EXCEPTION_LOG.PNG')
+  await searchTarget.waitFor()
+  if (process.argv.includes('--issue-search')) {
+    await page.reload()
+    await searchBox.fill('gateway_exception_log.png')
+    await searchTarget.waitFor()
+    await searchBox.fill('exception_log')
+    await searchTarget.waitFor({ state: 'hidden' })
+    assert.deepEqual(errors, [])
+    console.log(mode + ': all three search modes, unopened comments, filenames and persisted mode passed.')
+    return
+  }
+  await setSearchMode('智能匹配')
+  await searchBox.fill('')
   await firstIssue.click()
   await page.getByRole('heading', { name: '浏览器调试工作内容', exact: true }).waitFor()
   const linked = page.getByRole('link', { name: '关联工作', exact: true })
@@ -650,7 +701,7 @@ async function runWorkflows() {
   await labelFilter.locator('.el-select__clear').click()
   await firstIssue.waitFor()
   assert.equal(await page.locator('.tree-node.issue').count(), 3)
-  assert.deepEqual(await page.evaluate(() => ({ localKeys: Object.keys(localStorage), session: sessionStorage.length, node: typeof window.require })), { localKeys: ['gitea-task-flow.theme'], session: 0, node: 'undefined' })
+  assert.deepEqual(await page.evaluate(() => ({ localKeys: Object.keys(localStorage).sort(), session: sessionStorage.length, node: typeof window.require })), { localKeys: ['gitea-task-flow.search-match-mode', 'gitea-task-flow.theme'], session: 0, node: 'undefined' })
   await page.setViewportSize({ width: 1219, height: 871 })
   await page.waitForFunction(() => Math.abs(document.querySelector('.tree-panel').getBoundingClientRect().width - Math.round(document.querySelector('.workspace-panels').clientWidth * 0.35)) < 2)
   await page.locator('.el-message').first().waitFor({ state: 'hidden' })
