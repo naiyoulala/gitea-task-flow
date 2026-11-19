@@ -92,6 +92,10 @@ html.dark {
 }
 
 * { scrollbar-color: var(--tf-scrollbar) transparent; }
+html[data-theme="light"] .detail-scroll .markdown,
+html[data-theme="light"] .detail-scroll .markdown blockquote {
+  color: #000;
+}
 html.dark .el-select-dropdown__item.is-hovering:not(.is-disabled) {
   background-color: var(--tf-hover);
 }
