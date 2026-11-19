@@ -40,6 +40,7 @@ export interface Context { generation: number; repo: string }
 export interface Workspace { context: Context; snapshot: Snapshot }
 export interface TaskFlowApi {
   openIssueWindow(context: Context, number: number): Promise<Result<void>>
+  issuePreview(context: Context, number: number): Promise<Result<Pick<Issue, 'title' | 'body' | 'html_url'>>>
   issueWindowMetadata(context: Context): Promise<Result<Omit<Snapshot, 'issues'>>>
   saveDashboardImage(dataUrl: string): Promise<Result<boolean>>
   setZoom(percent: number): Promise<Result<void>>

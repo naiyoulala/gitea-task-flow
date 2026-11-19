@@ -82,6 +82,7 @@ async function changeConnection<T>(work: () => Promise<T>): Promise<T> {
 let dirty = false
 window.addEventListener('beforeunload', event => { if (dirty) { event.preventDefault(); event.returnValue = '' } })
 const api: TaskFlowApi = {
+  issuePreview: (context, number) => call('issuePreview', context, number),
   openIssueWindow: async (context, number) => {
     try {
       const url = new URL(window.location.href)

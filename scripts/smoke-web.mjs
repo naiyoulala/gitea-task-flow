@@ -194,8 +194,17 @@ async function screenshot(name) {
   if (application) await captureElectronWindow(application, path)
   else await page.screenshot({ path, animations: 'disabled' })
 }
-try {
+async function runWorkflows() {
   await new Promise(resolve => mock.listen(0, '127.0.0.1', resolve))
+  const issueBase = `http://127.0.0.1:${mock.address().port}/team/web/issues/`
+  const previewUuid = 'af200000-0000-4000-8000-000000000002'
+  const previewBytes = await readFile(resolve('src/renderer/public/icon.png'))
+  const previewImage = { id: 92, name: 'image.png', uuid: previewUuid, size: previewBytes.length,
+    browser_download_url: `http://127.0.0.1:${mock.address().port}/attachments/${previewUuid}` }
+  imageFiles.set(previewUuid, { attachment: previewImage, type: 'image/png', bytes: previewBytes, number: 2 })
+  issue.body += `\n\n[关联工作](${issueBase}2)`
+  otherIssue.html_url = issueBase + '2'
+  otherIssue.body = `查看原始需求。\n\n![image.png](/attachments/${previewUuid})\n\n[返回需求](${issueBase}1)`
   await mkdir(output, { recursive: true })
   let url
   if (desktop) {
@@ -261,6 +270,44 @@ try {
   const firstIssue = page.locator('.tree-node.issue[data-issue-number="1"]')
   await firstIssue.click()
   await page.getByRole('heading', { name: '浏览器调试工作内容', exact: true }).waitFor()
+  const linked = page.getByRole('link', { name: '关联工作', exact: true })
+  await linked.hover()
+  await page.locator('.issue-link-preview').getByText(`#2 ${otherIssue.title}`, { exact: true }).waitFor()
+  await page.locator('.issue-link-preview').getByText('查看原始需求。', { exact: true }).waitFor()
+  const verifyPreviewImage = async source => {
+    const img = source.locator('.issue-link-preview img[alt="image.png"]')
+    await img.waitFor()
+    await source.waitForFunction(() => {
+      const image = document.querySelector('.issue-link-preview img')
+      return image?.complete && image.naturalWidth > 0
+    })
+    assert.equal(await img.getAttribute('src'), 'data:image/png;base64,' + previewBytes.toString('base64'))
+  }
+  await verifyPreviewImage(page)
+  await screenshot('linked-issue-preview.png')
+  const openLinked = async link => {
+    const [child] = await Promise.all([application ? application.waitForEvent('window') : page.context().waitForEvent('page'), link.click()])
+    return child
+  }
+  const linkedWindow = await openLinked(linked)
+  await linkedWindow.getByRole('heading', { name: otherIssue.title, exact: true }).waitFor()
+  const backlink = linkedWindow.getByRole('link', { name: '返回需求', exact: true })
+  await backlink.focus()
+  await linkedWindow.locator('.issue-link-preview').getByText(issue.title, { exact: false }).waitFor()
+  const returnWindow = await openLinked(backlink)
+  await returnWindow.getByRole('heading', { name: issue.title, exact: true }).waitFor()
+  await returnWindow.getByRole('link', { name: '关联工作', exact: true }).hover()
+  await verifyPreviewImage(returnWindow)
+  await returnWindow.close()
+  await linkedWindow.close()
+  imageFiles.delete(previewUuid)
+  otherIssue.body = '查看原始需求。'
+  await page.getByRole('heading', { name: issue.title, exact: true }).waitFor()
+  if (process.argv.includes('--issue-links')) {
+    assert.deepEqual(errors, [])
+    console.log(`${mode}: linked issue previews, authenticated images and nested windows passed.`)
+    return
+  }
   await page.locator('.timeline-entry.change').nth(3).waitFor()
   assert.equal(await page.locator('.timeline-entry.change').count(), 4)
   await page.locator('.issue-timeline').getByText(/添加里程碑/).waitFor()
@@ -1182,6 +1229,9 @@ try {
   assert.equal(issue.due_date, null)
   assert.deepEqual(errors, [])
   console.log(JSON.stringify({ mode, login: true, repositorySelectionBeforeLogin: true, repositoryLockedAfterLogin: true, tree: { expandCollapse: true, projectFilter: true, assigneesAndLabels: true, milestoneCreate: true, contextClose: true, otherDetailDraftPreserved: true }, editing: true, comments: true, attachments: true, deadlines: true, reload: true, logout: true, rendererErrors: errors }, null, 2))
+}
+try {
+  await runWorkflows()
 } catch (error) {
   if (page) await screenshot(`smoke-${mode}-failure.png`).catch(() => {})
   throw error

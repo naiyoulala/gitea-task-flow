@@ -1,13 +1,14 @@
 <script setup lang="ts">
-import { computed, onBeforeUnmount, ref, watch } from 'vue'
-import { marked } from 'marked'
-import DOMPurify from 'dompurify'
+import { computed, onBeforeUnmount, ref, shallowRef, watch } from 'vue'
+import { useMarkdownBody } from '../useMarkdownBody'
 import { ElMessage } from 'element-plus'
 import { Paperclip } from '@element-plus/icons-vue'
 import type { Attachment } from '../../../shared/types'
+import { linkedIssueTarget, type IssueWindowTarget } from '../../../shared/issueWindow'
 import { plain, useWorkspace } from '../store'
+import IssueLinkPreview from './IssueLinkPreview.vue'
 const props = defineProps<{ text: string; baseUrl?: string; issueNumber?: number; attachments?: Attachment[] }>()
-const store = useWorkspace(), images = ref<Record<string, string>>({}), failed = ref<string[]>([])
+const store = useWorkspace()
 const previewSrc = ref('')
 const downloads = computed(() => (props.attachments || []).flatMap(asset => {
   if (!asset.browser_download_url) return []
@@ -19,56 +20,68 @@ const downloads = computed(() => (props.attachments || []).flatMap(asset => {
   } catch { /* Ignore invalid attachment links returned by Gitea. */ }
   return []
 }))
-const sanitized = computed(() => DOMPurify.sanitize(marked.parse(props.text || '', { async: false, breaks: true }), { FORBID_TAGS: ['style', 'form', 'input', 'button', 'iframe'], FORBID_ATTR: ['style'] }))
-function attachmentId(src: string): string | undefined {
-  if (!store.config || !props.issueNumber) return
-  try {
-    const url = new URL(src, props.baseUrl), base = new URL(`${store.config.baseUrl.replace(/\/$/, '')}/attachments/`)
-    if (url.origin !== base.origin || !url.pathname.startsWith(base.pathname)) return
-    const uuid = url.pathname.slice(base.pathname.length)
-    if (/^[a-f\d]{8}-[a-f\d]{4}-[a-f\d]{4}-[a-f\d]{4}-[a-f\d]{12}$/i.test(uuid)) return uuid
-  } catch { /* Invalid URLs remain subject to Markdown sanitization. */ }
-}
-const html = computed(() => {
-  const body = new DOMParser().parseFromString(sanitized.value, 'text/html').body
-  for (const image of body.querySelectorAll('img')) {
-    const raw = image.getAttribute('src') || '', uuid = attachmentId(raw)
-    if (uuid && images.value[uuid]) image.setAttribute('src', images.value[uuid])
-    else if (uuid && !failed.value.includes(uuid)) { image.removeAttribute('src'); image.title = '正在加载图片…' }
-    else {
-      try { image.setAttribute('src', new URL(raw, props.baseUrl).href) } catch { image.removeAttribute('src') }
-      if (uuid) image.title = '图片加载失败，可在 Gitea 中查看'
-    }
-  }
-  return body.innerHTML
+const { html, attachmentId } = useMarkdownBody({
+  text: () => props.text, documentUrl: () => props.baseUrl, serverUrl: () => store.config?.baseUrl,
+  context: () => store.context, number: () => props.issueNumber
 })
-let revision = 0
-onBeforeUnmount(() => { revision++ })
-watch([sanitized, () => props.issueNumber, () => store.context?.generation, () => store.context?.repo], async () => {
-  const token = ++revision
-  previewSrc.value = ''
-  images.value = {}; failed.value = []
-  if (!store.context || !props.issueNumber) return
-  const context = plain(store.context), number = props.issueNumber
-  const body = new DOMParser().parseFromString(sanitized.value, 'text/html').body
-  const ids = new Set(Array.from(body.querySelectorAll('img')).map(image => attachmentId(image.getAttribute('src') || '')).filter((id): id is string => !!id))
-  for (const uuid of ids) {
-    try {
-      const result = await window.taskflow.issueImage(context, number, uuid)
-      if (token !== revision) return
-      if (result.ok) images.value[uuid] = result.data
-      else failed.value.push(uuid)
-    } catch { if (token !== revision) return; failed.value.push(uuid) }
-  }
-}, { immediate: true })
+const linkPreview = shallowRef<{ anchor: HTMLAnchorElement; target: IssueWindowTarget }>()
+const cachedIssue = computed(() => {
+  const target = linkPreview.value?.target
+  if (!target) return
+  return store.workspaces[target.context.repo]?.snapshot.issues.find(issue => issue.number === target.number)
+})
+let showTimer: ReturnType<typeof setTimeout>, hideTimer: ReturnType<typeof setTimeout>
+function dismissLink(): void {
+  clearTimeout(showTimer)
+  clearTimeout(hideTimer)
+  linkPreview.value = undefined
+}
+function leaveLink(event?: MouseEvent | FocusEvent): void {
+  if (event && !(event.target instanceof Element && event.target.closest('a'))) return
+  if (event?.relatedTarget instanceof Node && linkPreview.value?.anchor.contains(event.relatedTarget)) return
+  clearTimeout(showTimer)
+  clearTimeout(hideTimer)
+  hideTimer = setTimeout(dismissLink, 160)
+}
+function keepLink(): void { clearTimeout(hideTimer) }
+function issueLink(anchor: HTMLAnchorElement): IssueWindowTarget | undefined {
+  const raw = anchor.getAttribute('href')
+  if (!raw || !store.config || !store.context) return
+  return linkedIssueTarget(raw, store.config.baseUrl, store.config.selectedRepositories || [store.context.repo],
+    store.context.generation, props.baseUrl)
+}
+function enterLink(event: MouseEvent | FocusEvent): void {
+  const anchor = event.target instanceof Element ? event.target.closest('a') : null
+  if (!anchor) return
+  clearTimeout(hideTimer)
+  if (linkPreview.value?.anchor === anchor) return
+  dismissLink()
+  const target = issueLink(anchor)
+  if (target) showTimer = setTimeout(() => { linkPreview.value = { anchor, target } }, 220)
+}
+watch([html, () => props.baseUrl, () => props.issueNumber, () => store.context], dismissLink, { flush: 'sync' })
+watch([() => props.text, () => props.issueNumber, () => store.context], () => { previewSrc.value = '' })
+onBeforeUnmount(dismissLink)
 async function click(event: MouseEvent, assetUuid?: string): Promise<void> {
   const image = event.target
+  const anchor = image instanceof Element ? image.closest('a') : null
+  if (anchor && !assetUuid) {
+    const target = issueLink(anchor)
+    if (target) {
+      event.preventDefault()
+      dismissLink()
+      try {
+        const result = await window.taskflow.openIssueWindow(target.context, target.number)
+        if (!result.ok) ElMessage.error(result.error.message)
+      } catch { ElMessage.error('无法打开独立窗口，请重试。') }
+      return
+    }
+  }
   if (image instanceof HTMLImageElement && image.naturalWidth > 0) {
     event.preventDefault()
     previewSrc.value = image.currentSrc
     return
   }
-  const anchor = (event.target as HTMLElement).closest('a')
   if (!anchor) return
   event.preventDefault()
   try {
@@ -87,7 +100,10 @@ async function click(event: MouseEvent, assetUuid?: string): Promise<void> {
 }
 </script>
 <template>
-  <div class="markdown" v-html="html" @click="click"></div>
+  <div class="markdown" v-html="html" @click="click" @mouseover="enterLink" @mouseout="leaveLink"
+    @focusin="enterLink" @focusout="leaveLink" @keydown.esc="dismissLink"></div>
+  <IssueLinkPreview v-if="linkPreview" v-bind="linkPreview" :cached="cachedIssue"
+    @enter="keepLink" @leave="leaveLink()" />
   <el-image-viewer v-if="previewSrc" :url-list="[previewSrc]" teleported hide-on-click-modal @close="previewSrc = ''" />
   <ul v-if="downloads.length" class="comment-attachments" aria-label="评论附件">
     <li v-for="file in downloads" :key="file.id">

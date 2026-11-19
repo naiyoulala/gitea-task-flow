@@ -75,6 +75,13 @@ async function loadSnapshot(context: Context, state: IssueState, range?: IssueDa
   } finally { if (snapshotClients.get(view) === next) snapshotClients.delete(view) }
 }
 const methods = {
+  issuePreview: (context: Context, number: number) => {
+    positive(number)
+    return scoped(context, async client => {
+      const { data } = await client.request<Issue>(`${client.repoPath(context.repo)}/issues/${number}`)
+      return { title: data.title, body: data.body, html_url: data.html_url }
+    })
+  },
   issueWindowMetadata: (context: Context) => scoped(context, client => client.repositoryMetadata(context.repo, account?.user)),
   config: () => config.public(),
   testConnection: async (input: ConnectionInput) => {
@@ -220,7 +227,7 @@ async function prepareIssueAttachment(context: Context, number: number, uuid: st
       scoped(context, c => c.downloadAttachment(asset, consume))
   }
 }
-return { methods, prepareIssueAttachment, dispose: () => { metadataCache.clear(); changeTracker.clearReceipts(); cancelSnapshots(); client?.cancel() } }
+return { methods, prepareIssueAttachment, checkContext: (context: Context) => guard.check(context), dispose: () => { metadataCache.clear(); changeTracker.clearReceipts(); cancelSnapshots(); client?.cancel() } }
 }
 
 

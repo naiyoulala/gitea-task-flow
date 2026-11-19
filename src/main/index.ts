@@ -24,6 +24,7 @@ const backend = createOperations(config, url => shell.openExternal(url), new Fil
 const operations = {
   ...backend.methods,
   openIssueWindow: async (context: Context, number: number) => {
+    backend.checkContext(context)
     await createWindow({ context, number })
   },
   copyIssueLink: async (value: string): Promise<void> => {
@@ -70,7 +71,9 @@ async function createWindow(target?: IssueWindowTarget): Promise<void> {
 function allowedInIssueWindow(target: IssueWindowTarget, name: string, args: unknown[]): boolean {
   if (['config', 'setZoom', 'copyIssueLink', 'openExternal'].includes(name)) return true
   const context = args[0] as Context | undefined
-  if (context?.generation !== target.context.generation || context.repo !== target.context.repo) return false
+  if (context?.generation !== target.context.generation) return false
+  if (name === 'issuePreview' || name === 'issueImage' || name === 'openIssueWindow') return true
+  if (context.repo !== target.context.repo) return false
   switch (name) {
     case 'issueWindowMetadata':
     case 'issueChanges':
@@ -80,7 +83,6 @@ function allowedInIssueWindow(target: IssueWindowTarget, name: string, args: unk
     case 'deleteComment':
     case 'addComment':
     case 'uploadIssueAttachment':
-    case 'issueImage':
     case 'saveIssueAttachment':
       return args[1] === target.number
     case 'saveIssue':
