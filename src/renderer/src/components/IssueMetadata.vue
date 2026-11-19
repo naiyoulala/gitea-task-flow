@@ -5,7 +5,7 @@ import { EditPen } from '@element-plus/icons-vue'
 import type { Issue } from '../../../shared/types'
 import { calendarDate } from '../../../shared/dates'
 import { plain, UiError, unwrap, useWorkspace } from '../store'
-import { issueForm, type MetadataField } from '../issueForm'
+import { issueForm, type MetadataField } from '../../../shared/issueForm'
 import { labelStyle } from '../labelColors'
 import IssueMetadataInput from './IssueMetadataInput.vue'
 

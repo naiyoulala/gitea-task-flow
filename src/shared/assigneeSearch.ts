@@ -1,5 +1,5 @@
 import { pinyin } from 'pinyin-pro'
-import type { User } from '../../shared/types'
+import type { User } from './types'
 
 function normalize(value: string): string {
   return value.toLowerCase().replace(/ü/g, 'v').normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/[\s'’-]/g, '')

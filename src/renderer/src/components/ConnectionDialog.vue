@@ -6,6 +6,7 @@ import type { Repository } from '../../../shared/types'
 import { appInfo } from '../../../shared/appInfo'
 import { useZoom } from '../zoom'
 import { useWorkspace, unwrap, plain } from '../store'
+import McpSettings from './McpSettings.vue'
 const about = ref(appInfo)
 const { percent: zoomPercent, changing: zoomChanging, zoomOptions, setZoom } = useZoom()
 async function changeZoom(value: number): Promise<void> {
@@ -99,6 +100,7 @@ async function run(save: boolean): Promise<boolean> {
           <el-checkbox v-else :model-value="form.remember" @update:model-value="setRemember" :disabled="loading">记住密码（{{ isWeb ? '仅在此浏览器保存' : '使用系统加密存储' }}）</el-checkbox>
         </el-form>
         <el-alert v-if="testResult" :title="testResult" type="success" :closable="false" class="mt" />
+        <McpSettings v-if="modelValue && !isWeb" :key="String(locked)"/>
       </section>
       <aside v-if="locked" class="settings-sidebar">
         <section class="display-settings" aria-label="显示设置">

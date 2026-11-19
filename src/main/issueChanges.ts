@@ -194,11 +194,16 @@ export class IssueChangeTracker {
     return this.run(async () => { const loaded = await this.state(key); check(); return Object.values(loaded.state.entries).find(entry => entry.number === number)?.version })
   }
   receipt(key: string, issue: Issue, version?: string): string {
-    // Only the latest detail receipt per issue is useful. Bound memory for long-running sessions.
-    for (const [token, receipt] of this.receipts) if (receipt.key === key && receipt.id === issue.id) this.receipts.delete(token)
+    // Desktop and agent can read the same version before either acknowledges it.
+    const baseline = fingerprint(issue), open = issue.state === 'open'
+    for (const [token, receipt] of this.receipts) {
+      if (receipt.key !== key || receipt.id !== issue.id) continue
+      if (receipt.version === version && receipt.open === open && receipt.baseline.body === baseline.body && receipt.baseline.comments === baseline.comments) return token
+      this.receipts.delete(token)
+    }
     if (this.receipts.size >= 256) this.receipts.delete(this.receipts.keys().next().value!)
     const token = randomUUID()
-    this.receipts.set(token, { key, id: issue.id, number: issue.number, version, baseline: fingerprint(issue), open: issue.state === 'open' })
+    this.receipts.set(token, { key, id: issue.id, number: issue.number, version, baseline, open })
     return token
   }
   acknowledge(key: string, number: number, token: string, check: () => void): Promise<IssueChanges> {

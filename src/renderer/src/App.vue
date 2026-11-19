@@ -4,10 +4,10 @@ import { ElMessage, ElMessageBox } from 'element-plus'
 import { Plus, Refresh, Search, Setting, Folder, Flag, Document, ArrowRight, Operation, Check, Connection, SwitchButton, Link, CopyDocument, Edit, CircleCheck, CircleClose, ChatDotRound, DataBoard } from '@element-plus/icons-vue'
 import { buildTree, filterIssues, projectOptions } from '../../shared/tree'
 import { readIssueWindow } from '../../shared/issueWindow'
-import type { Issue, IssueFilter, IssueSearchMode, TreeNode } from '../../shared/types'
+import type { Issue, IssueFilter, IssueSearchMode, McpChangeNotice, TreeNode } from '../../shared/types'
 import { useWorkspace, plain, unwrap } from './store'
 import { labelStyle } from './labelColors'
-import { assigneeSearchKeys, matchesAssignee } from './assigneeSearch'
+import { assigneeSearchKeys, matchesAssignee } from '../../shared/assigneeSearch'
 import { textSearchKeys, matchesText } from './textSearch'
 import { inIssueRange, issueDateRange, recentIssueRange } from '../../shared/issueRange'
 import { calendarDate, localDay } from '../../shared/dates'
@@ -389,7 +389,35 @@ async function copyIssueUrl(url: string): Promise<void> {
     ElMessage.success('Gitea 链接已复制')
   } catch (error) { report(error) }
 }
+let unsubscribeMcp: (() => void) | undefined
+const notices: McpChangeNotice[] = []
+let applyingNotices = false
+const deferMcp = computed(() => pending.value || !!editor.value || !!manager.value || editingComment.value)
+async function applyNotices() {
+  if (applyingNotices || deferMcp.value || !notices.length) return
+  applyingNotices = true
+  const batch = notices.splice(0).filter(event => event.generation === store.context?.generation)
+  try {
+    const updates = batch.filter(event => !event.marksOnly)
+    if (updates.length && !detached) await store.refresh()
+    for (const repo of new Set(batch.flatMap(event => event.repos))) {
+      const context = store.workspaces[repo]?.context ?? (store.context?.repo === repo ? store.context : undefined)
+      if (context) await store.syncIssueChanges(context)
+    }
+    const ctx = store.detailContext, number = store.issue?.number
+    if (!ctx || !number || !updates.some(e => e.repos.includes(ctx.repo) && (!e.number || e.number === number))) return
+    const detail = unwrap(await window.taskflow.detail(plain(ctx), number))
+    if (store.detailContext?.generation !== ctx.generation || store.detailContext.repo !== ctx.repo || store.issue?.number !== number || expired) return
+    store.acceptIssue(detail.issue, false)
+    store.acceptComments(detail.comments)
+    store.changes = detail.changes
+    store.timelineWarning = detail.timelineWarning
+  } catch (error) { report(error) }
+  finally { applyingNotices = false; if (notices.length && !deferMcp.value) void applyNotices() }
+}
+watch(deferMcp, blocked => { if (!blocked) void applyNotices() })
 onMounted(async () => {
+  unsubscribeMcp = window.taskflow.mcp?.onChange(notice => { notices.push(notice); void applyNotices() })
   dayTimer = setInterval(updateDay, 60000)
   window.addEventListener('focus', updateDay)
   window.addEventListener('keydown', refreshShortcut)
@@ -407,6 +435,7 @@ onMounted(async () => {
   finally { booting.value = false }
 })
 onBeforeUnmount(() => {
+  unsubscribeMcp?.()
   clearInterval(dayTimer)
   window.removeEventListener('focus', updateDay)
   window.removeEventListener('keydown', refreshShortcut)

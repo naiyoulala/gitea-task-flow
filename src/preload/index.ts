@@ -1,6 +1,18 @@
 import { contextBridge, ipcRenderer } from 'electron'
 import type { TaskFlowApi } from '../shared/types'
 const api: TaskFlowApi = {
+  mcp: {
+    status: () => ipcRenderer.invoke('taskflow:mcpStatus'),
+    listen: address => ipcRenderer.invoke('taskflow:mcpListen', address),
+    issueKey: () => ipcRenderer.invoke('taskflow:mcpIssueKey'),
+    copyConfig: format => ipcRenderer.invoke('taskflow:mcpCopyConfig', format),
+    revoke: () => ipcRenderer.invoke('taskflow:mcpRevoke'),
+    onChange: listener => {
+      const notify = (_: Electron.IpcRendererEvent, event: import('../shared/types').McpChangeNotice) => listener(event)
+      ipcRenderer.on('taskflow:mcpChange', notify)
+      return () => { ipcRenderer.removeListener('taskflow:mcpChange', notify) }
+    }
+  },
   issuePreview: (context, number) => ipcRenderer.invoke('taskflow:issuePreview', context, number),
   openIssueWindow: (context, number) => ipcRenderer.invoke('taskflow:openIssueWindow', context, number),
   issueWindowMetadata: context => ipcRenderer.invoke('taskflow:issueWindowMetadata', context),
@@ -33,4 +45,9 @@ const api: TaskFlowApi = {
   copyIssueLink: url => ipcRenderer.invoke('taskflow:copyIssueLink', url),
   setDirty: dirty => ipcRenderer.send('taskflow:dirty', dirty)
 }
-contextBridge.exposeInMainWorld('taskflow', api)
+if (process.argv.includes('--taskflow-dashboard-export')) {
+  contextBridge.exposeInMainWorld('dashboardExport', {
+    data: () => ipcRenderer.invoke('dashboard:data'),
+    finish: (result: { image?: string; error?: string }) => ipcRenderer.send('dashboard:result', result)
+  })
+} else contextBridge.exposeInMainWorld('taskflow', api)

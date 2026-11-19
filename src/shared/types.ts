@@ -35,12 +35,26 @@ export interface IssueFilter { state: IssueState; search: string; searchMode?: I
 export interface TreeNode { key: string; repo?: string; kind: 'repository' | 'project' | 'milestone' | 'issue'; label: string; count: number; projectId: number; milestoneId?: number; dueDate?: string; issueNumber?: number; issueId?: number; state?: string; assignees?: User[]; labels?: Label[]; children?: TreeNode[] }
 export interface AttachmentUpload { name: string; mimeType: string; base64: string }
 export type ImageUpload = AttachmentUpload
-export interface Attachment { id: number; uuid: string; name: string; size: number; browser_download_url: string }
+export interface Attachment { id: number; uuid: string; name: string; size: number; type?: string; browser_download_url: string }
 export interface Fault { code: string; message: string; status?: number }
 export type Result<T> = { ok: true; data: T } | { ok: false; error: Fault }
 export interface Context { generation: number; repo: string }
 export interface Workspace { context: Context; snapshot: Snapshot }
+export interface McpStatus {
+  address: string; endpoint?: string; error?: string; interfaces: { address: string; name: string }[]
+  login?: string; repos: string[]; hasKey: boolean
+}
+export interface McpChangeNotice { generation: number; repos: string[]; number?: number; marksOnly?: boolean }
+export interface DashboardData { tree: TreeNode[]; syncedAt: string; changes: Record<string, IssueChanges> }
 export interface TaskFlowApi {
+  mcp?: {
+    status(): Promise<Result<McpStatus>>
+    listen(address?: string): Promise<Result<McpStatus>>
+    issueKey(): Promise<Result<string>>
+    copyConfig(format: 'codex' | 'json'): Promise<Result<void>>
+    revoke(): Promise<Result<void>>
+    onChange(listener: (event: McpChangeNotice) => void): () => void
+  }
   openIssueWindow(context: Context, number: number): Promise<Result<void>>
   issuePreview(context: Context, number: number): Promise<Result<Pick<Issue, 'title' | 'body' | 'html_url'>>>
   issueWindowMetadata(context: Context): Promise<Result<Omit<Snapshot, 'issues'>>>

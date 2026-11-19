@@ -1,6 +1,7 @@
 import { computed, ref, shallowRef, triggerRef, watch, type Ref } from 'vue'
 import type { Context, Issue, IssueSearchSource } from '../../shared/types'
 import { plain, unwrap, useWorkspace } from './store'
+import { searchSources } from '../../shared/issueSearch'
 
 export function useIssueSearch(active: Ref<boolean>) {
   const store = useWorkspace()
@@ -21,8 +22,9 @@ export function useIssueSearch(active: Ref<boolean>) {
     const jobs: { context: Context; issue: Issue; source: IssueSearchSource }[] = []
     for (const { context, issue } of items) {
       const known = fields.value.get(issue)
-      if (issue.comments !== 0 && !known?.comments && !store.localCommentFields.has(issue)) jobs.push({ context, issue, source: 'comments' })
-      if (!Array.isArray(issue.assets) && !known?.attachments) jobs.push({ context, issue, source: 'attachments' })
+      for (const source of searchSources(issue)) {
+        if (!known?.[source] && !(source === 'comments' && store.localCommentFields.has(issue))) jobs.push({ context, issue, source })
+      }
     }
     loading.value = jobs.length > 0
     incomplete.value = false

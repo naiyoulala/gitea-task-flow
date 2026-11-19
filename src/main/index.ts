@@ -1,10 +1,13 @@
-import { app, BrowserWindow, clipboard, dialog, ipcMain, shell } from 'electron'
+import { app, BrowserWindow, clipboard, dialog, ipcMain, safeStorage, shell } from 'electron'
 import { join } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { ApiError } from './api'
 import { createOperations } from './operations'
 import { ConfigStore } from './config'
 import { FileChangeStorage } from './issueChanges'
+import { DesktopMcp } from './mcp/server'
+import { clientConfig } from './mcp/clientConfig'
+import { dashboardRenderer } from './mcp/dashboard'
 import { installCopyMenu } from './contextMenu'
 import type { Context, Result } from '../shared/types'
 import { issueWindowHash, type IssueWindowTarget } from '../shared/issueWindow'
@@ -21,8 +24,44 @@ let window: BrowserWindow | null = null
 const windows = new Map<BrowserWindow, { dirty: boolean; target?: IssueWindowTarget }>()
 const config = new ConfigStore()
 const backend = createOperations(config, url => shell.openExternal(url), new FileChangeStorage(join(profilePath, 'issue-changes')))
+const rendererFile = join(__dirname, '../renderer/index.html')
+const devUrl = process.env.ELECTRON_RENDERER_URL
+const mcp = new DesktopMcp(profilePath, backend, notice => {
+  for (const [view, { target }] of windows) {
+    if (target && (target.context.generation !== notice.generation || !notice.repos.includes(target.context.repo) || (notice.number && target.number !== notice.number))) continue
+    if (!view.isDestroyed()) view.webContents.send('taskflow:mcpChange', notice)
+  }
+}, dashboardRenderer(join(__dirname, '../preload/index.js'), rendererFile, devUrl), {
+  async encrypt(secret) {
+    if (!await safeStorage.isAsyncEncryptionAvailable()) return
+    if (process.platform === 'linux' && safeStorage.getSelectedStorageBackend() === 'basic_text') return
+    return (await safeStorage.encryptStringAsync(secret)).toString('base64')
+  },
+  async decrypt(ciphertext) { return (await safeStorage.decryptStringAsync(Buffer.from(ciphertext, 'base64'))).result }
+})
 const operations = {
   ...backend.methods,
+  mcpStatus: () => mcp.status(),
+  mcpListen: (address?: string) => mcp.listen(address),
+  mcpIssueKey: () => mcp.access.issue(),
+  mcpRevoke: () => mcp.access.revoke(),
+  mcpCopyConfig: async (format: 'codex' | 'json') => {
+    if (format !== 'codex' && format !== 'json') throw new ApiError('VALIDATION', '配置格式无效。')
+    const secret = await mcp.access.keyForConfig()
+    const { endpoint } = mcp.status()
+    if (!endpoint || !mcp.access.authenticate('Bearer ' + secret)) throw new ApiError('VALIDATION', '连接地址或密钥已失效。')
+    await clipboard.writeText(clientConfig(format, endpoint, secret))
+  },
+  logout: async () => {
+    const pending = backend.pendingRemoteWrite
+    if (pending) {
+      // Stop the caller before waiting for it to leave the shared write guard.
+      await mcp.access.revoke()
+      await pending
+    }
+    const loggedOut = backend.methods.logout()
+    await Promise.all([loggedOut, !backend.identity() && mcp.access.revoke()])
+  },
   openIssueWindow: async (context: Context, number: number) => {
     backend.checkContext(context)
     await createWindow({ context, number })
@@ -35,8 +74,6 @@ const operations = {
     catch { throw new ApiError('CLIPBOARD', '复制失败，请稍后重试。') }
   }
 }
-const rendererFile = join(__dirname, '../renderer/index.html')
-const devUrl = process.env.ELECTRON_RENDERER_URL
 function senderWindow(event: Electron.IpcMainInvokeEvent | Electron.IpcMainEvent): BrowserWindow | undefined {
   const sender = BrowserWindow.fromWebContents(event.sender)
   if (!sender || !windows.has(sender) || event.senderFrame !== sender.webContents.mainFrame) return
@@ -95,6 +132,7 @@ function allowedInIssueWindow(target: IssueWindowTarget, name: string, args: unk
 }
 void app.whenReady().then(async () => {
   await config.load()
+  await mcp.start()
   const windowOperations = {
     setZoom: (sender: BrowserWindow, percent: number) => {
       if (!isZoomPercent(percent)) throw new ApiError('VALIDATION', '不支持的界面缩放比例。')
@@ -134,4 +172,5 @@ void app.whenReady().then(async () => {
   await createWindow()
   app.on('activate', () => { if (!window) void createWindow() })
 })
-app.on('window-all-closed', () => { backend.dispose(); if (process.platform !== 'darwin') app.quit() })
+app.on('window-all-closed', () => { if (process.platform !== 'darwin') app.quit() })
+app.on('will-quit', () => { mcp.close(); backend.dispose() })

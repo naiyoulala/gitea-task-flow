@@ -1,5 +1,11 @@
-import type { Comment, IssueSearchMode } from './types'
+import type { Comment, Issue, IssueSearchMode, IssueSearchSource } from './types'
 
+export function searchSources(issue: Issue): IssueSearchSource[] {
+  const sources: IssueSearchSource[] = []
+  if (issue.comments !== 0) sources.push('comments')
+  if (!Array.isArray(issue.assets)) sources.push('attachments')
+  return sources
+}
 export function commentSearchFields(comments: Comment[]): string[] {
   return comments.flatMap(comment => [comment.body, ...(comment.assets || []).map(asset => asset.name)]).filter(Boolean)
 }

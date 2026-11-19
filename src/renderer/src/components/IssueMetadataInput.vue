@@ -4,8 +4,8 @@ import type { Issue, IssueInput } from '../../../shared/types'
 import { useWorkspace } from '../store'
 import { labelStyle } from '../labelColors'
 import { textSearchKeys, matchesText } from '../textSearch'
-import { assigneeSearchKeys, matchesAssignee } from '../assigneeSearch'
-import type { MetadataField } from '../issueForm'
+import { assigneeSearchKeys, matchesAssignee } from '../../../shared/assigneeSearch'
+import type { MetadataField } from '../../../shared/issueForm'
 
 const props = defineProps<{ field: MetadataField; form: IssueInput; original?: Issue; inline?: boolean }>()
 const emit = defineEmits<{ change: []; close: [] }>()

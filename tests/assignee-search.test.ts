@@ -1,5 +1,5 @@
 import { expect, it } from 'vitest'
-import { assigneeSearchKeys, matchesAssignee } from '../src/renderer/src/assigneeSearch'
+import { assigneeSearchKeys, matchesAssignee } from '../src/shared/assigneeSearch'
 
 it('按中文、账号、全拼、部分拼音和首字母查找负责人', () => {
   const keys = assigneeSearchKeys({ id: 1, login: 'account01', full_name: '周学杰' })

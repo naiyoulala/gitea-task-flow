@@ -102,7 +102,7 @@ const methods = {
     if (!Array.isArray(chosen) || !chosen.length || chosen.some(name => typeof name !== 'string' || !repos.some(repo => repo.full_name === name))) throw new ApiError('VALIDATION', '请先验证账号并选择可访问的仓库。')
     value.selectedRepositories = [...new Set(chosen)]; value.repository = value.selectedRepositories[0]
     if (client) throw new ApiError('REPO_LOCKED', '另一连接已进入工作区，请先退出登录后再更换仓库。')
-    guard.change(); selected = undefined
+    guard.change(value.repository); selected = undefined
     const warning = await config.save(value)
     await config.select(value.repository)
     client = next; account = { baseUrl: value.baseUrl, user }; repositories = repos; lockedRepository = value.repository; allowedRepositories = value.selectedRepositories
@@ -149,7 +149,8 @@ const methods = {
     return changeTracker.acknowledge(scope(context), number, token, () => guard.check(context))
   },
   issueChanges: async (context: Context) => changeTracker.read(scope(context), () => guard.check(context)),
-  resetIssueChanges: (context: Context) => guard.write(context, async () => {
+  resetIssueChanges: (context: Context, targets = allowedRepositories) => guard.write(context, async () => {
+    if (!targets.length || targets.some(repo => !allowedRepositories.includes(repo))) throw new ApiError('FORBIDDEN', '仓库超出工作区范围。')
     const next = new GiteaClient(connection())
     resettingChanges = true
     cancelSnapshots()
@@ -161,7 +162,7 @@ const methods = {
     try {
       // Fetch every repository completely before clearing any existing notifications.
       const workspaces = []
-      for (const repo of allowedRepositories) {
+      for (const repo of targets) {
         const target = { generation: context.generation, repo }, key = scope(target)
         const snapshot = await next.snapshot(repo, 'open', undefined, undefined, account?.user)
         check()
@@ -236,12 +237,30 @@ async function prepareIssueAttachment(context: Context, number: number, uuid: st
   positive(number)
   const asset = await scoped(context, c => c.issueAttachment(context.repo, number, uuid))
   return {
-    name: asset.name,
-    download: (consume: (body: ReadableStream<Uint8Array>) => Promise<void>) =>
+    name: asset.name, size: asset.size, mimeType: asset.type || 'application/octet-stream',
+    download: (consume: (body: ReadableStream<Uint8Array>, contentType?: string) => Promise<void>) =>
       scoped(context, c => c.downloadAttachment(asset, consume))
   }
 }
-return { methods, prepareIssueAttachment, checkContext: (context: Context) => guard.check(context), dispose: () => { metadataCache.clear(); changeTracker.clearReceipts(); cancelSnapshots(); client?.cancel() } }
+function identity() {
+  if (!account) return
+  return { ...account, generation: guard.generation, repositories: repositories.filter(r => allowedRepositories.includes(r.full_name)) }
 }
+return { methods, identity, prepareIssueAttachment, get pendingRemoteWrite() { return guard.pendingRemoteWrite },
+  async accessibleRepositories() {
+    const generation = guard.generation
+    const current = await service().repos()
+    if (generation !== guard.generation) throw new ApiError('CANCELLED', '连接已切换。')
+    return current
+  },
+  listAttachments: (context: Context, number: number) => scoped(context, async client => {
+    positive(number)
+    return (await client.request<Attachment[]>(`${client.repoPath(context.repo)}/issues/${number}/assets`)).data
+  }),
+  checkContext: (context: Context) => guard.check(context), dispose: () => { metadataCache.clear(); changeTracker.clearReceipts(); cancelSnapshots(); client?.cancel() } }
+}
+
+export type Operations = ReturnType<typeof createOperations>
+export type WorkspaceIdentity = NonNullable<ReturnType<Operations['identity']>>
 
 

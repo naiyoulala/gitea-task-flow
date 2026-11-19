@@ -1,6 +1,6 @@
 {
   "name": "gitea-task-flow",
-  "version": "1.7.1",
+  "version": "1.8.0",
   "description": "基于 Gitea 的工作管理工具",
   "author": "倪加奇",
   "private": true,
@@ -19,7 +19,8 @@
     "build:win": "npm run pack",
     "build:mac": "npm run typecheck && npm run build && electron-builder --mac --publish never",
     "smoke": "node scripts/smoke.mjs",
-    "smoke:web": "node scripts/smoke-web.mjs"
+    "smoke:web": "node scripts/smoke-web.mjs",
+    "smoke:mcp": "node scripts/smoke-mcp.mjs"
   },
   "dependencies": {
     "@element-plus/icons-vue": "^2.3.2",
@@ -32,6 +33,9 @@
     "vue": "^3.5.22"
   },
   "devDependencies": {
+    "@modelcontextprotocol/client": "^2.4.0",
+    "@modelcontextprotocol/node": "^2.1.2",
+    "@modelcontextprotocol/server": "^2.4.0",
     "@types/node": "^22.18.0",
     "@vitejs/plugin-vue": "^6.0.1",
     "electron": "45.3.0",
@@ -41,7 +45,8 @@
     "typescript": "5.9.3",
     "vite": "8.3.8",
     "vitest": "^4.0.0",
-    "vue-tsc": "^3.1.1"
+    "vue-tsc": "^3.1.1",
+    "zod": "^4.6.7"
   },
   "build": {
     "appId": "local.gitea.taskflow",

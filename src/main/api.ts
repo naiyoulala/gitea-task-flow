@@ -1,11 +1,13 @@
 import type { Attachment, AttachmentUpload, Comment, ConnectionInput, GroupInput, ImageUpload, Issue, IssueInput, IssueDateRange, IssueState, Label, LabelInput, Milestone, Project, Repository, Snapshot, User } from '../shared/types'
 import { recentIssueRange } from '../shared/issueRange'
+import { AsyncLocalStorage } from 'node:async_hooks'
 import { calendarDate } from '../shared/dates'
 import { IMAGE_MIME_TYPES, imageMime } from '../shared/images'
 import type { IssueDetail, TimelineEvent } from '../shared/types'
 
+export const requestLifetime = new AsyncLocalStorage<AbortSignal>()
 export class ApiError extends Error {
-  constructor(public code: string, message: string, public status?: number) { super(message) }
+  constructor(public code: string, message: string, public status?: number, public outcome?: 'unknown') { super(message) }
 }
 export function normalizeBaseUrl(value: string): string {
   const url = new URL(value)
@@ -20,7 +22,7 @@ export function dateValue(value: string): string | undefined {
   if (calendarDate(value) !== value) throw new ApiError('VALIDATION', '日期格式应为 YYYY-MM-DD。')
   return `${value}T00:00:00Z`
 }
-function issueComparable(i: Issue): string {
+export function issueComparable(i: Issue): string {
   return JSON.stringify([i.title, i.body || '', i.state, i.project_id || 0, i.milestone?.id || 0, (i.assignees || []).map(a => a.login).sort(), calendarDate(i.due_date), labelIds(i.labels)])
 }
 function labelIds(labels: Label[] | null | undefined): number[] { return (labels || []).map(label => label.id).sort((a, b) => a - b) }
@@ -57,28 +59,31 @@ export class GiteaClient {
   }
   private async withResponse<T>(path: string, method: string, body: unknown, accept: string, read: (response: Response) => Promise<T>): Promise<T> {
     const controller = new AbortController(); this.controllers.add(controller)
+    const lifetime = requestLifetime.getStore()
+    const signal = lifetime ? AbortSignal.any([lifetime, controller.signal]) : controller.signal
     let timedOut = false
     const timer = setTimeout(() => { timedOut = true; controller.abort() }, this.timeout)
     try {
       const multipart = body instanceof FormData
       const response = await this.fetcher(`${this.baseUrl}${path}`, {
-        method, signal: controller.signal, redirect: 'error',
+        method, signal, redirect: 'error',
         headers: { Accept: accept, Authorization: `Basic ${Buffer.from(`${this.connection.username}:${this.connection.password}`).toString('base64')}`, ...(body === undefined || multipart ? {} : { 'Content-Type': 'application/json' }) },
         body: multipart ? body : body === undefined ? undefined : JSON.stringify(body)
       })
       if (!response.ok) {
         if (response.status === 413) throw new ApiError('HTTP', '提交内容超过服务器允许的大小。', 413)
         const messages: Record<number, string> = { 401: '账号或密码不正确，请检查连接配置。', 403: '没有执行此操作的权限，或登录已失效。', 404: '目标不存在或当前账号无权访问。', 409: '内容已被其他人修改，请加载最新内容后重新编辑；当前草稿已保留。', 412: '当前数据状态不允许此操作。', 422: '提交的数据未通过 Gitea 校验，请检查字段。', 423: '仓库已归档或内容已锁定，无法修改。', 429: '请求过于频繁，请稍后重试。' }
-        throw new ApiError(response.status === 409 ? 'CONFLICT' : 'HTTP', messages[response.status] || `Gitea 请求失败（${response.status}）。`, response.status)
+        throw new ApiError(response.status === 409 ? 'CONFLICT' : 'HTTP', messages[response.status] || `Gitea 请求失败（${response.status}）。`, response.status, method !== 'GET' && response.status >= 500 ? 'unknown' : undefined)
       }
       // File transfers may take longer than the API timeout once headers arrive.
       if (accept === 'application/octet-stream') clearTimeout(timer)
       return await read(response)
     } catch (error) {
       if (error instanceof ApiError) throw error
-      if (timedOut) throw new ApiError('TIMEOUT', method === 'GET' ? '连接超时，请检查网络后刷新。' : '提交超时，结果未知。请先刷新核对，避免重复创建或发表评论；草稿已保留。')
-      if (controller.signal.aborted) throw new ApiError('CANCELLED', '操作已取消。')
-      throw new ApiError('NETWORK', method === 'GET' ? '无法连接 Gitea，请检查服务地址和网络。' : '网络异常，提交结果未知。请先刷新核对后再操作；草稿已保留。')
+      const outcome = method === 'GET' ? undefined : 'unknown'
+      if (timedOut) throw new ApiError('TIMEOUT', method === 'GET' ? '连接超时，请检查网络后刷新。' : '提交超时，结果未知。请先刷新核对，避免重复创建或发表评论；草稿已保留。', undefined, outcome)
+      if (signal.aborted) throw new ApiError('CANCELLED', '操作已取消。', undefined, outcome)
+      throw new ApiError('NETWORK', method === 'GET' ? '无法连接 Gitea，请检查服务地址和网络。' : '网络异常，提交结果未知。请先刷新核对后再操作；草稿已保留。', undefined, outcome)
     } finally { clearTimeout(timer); this.controllers.delete(controller) }
   }
   async list<T extends { id: number }>(path: string): Promise<T[]> {
@@ -302,10 +307,10 @@ export class GiteaClient {
       return `data:${mime};base64,${bytes.toString('base64')}`
     })
   }
-  async downloadAttachment(asset: Attachment, consume: (body: ReadableStream<Uint8Array>) => Promise<void>): Promise<void> {
+  async downloadAttachment(asset: Attachment, consume: (body: ReadableStream<Uint8Array>, contentType?: string) => Promise<void>): Promise<void> {
     await this.withResponse(`/attachments/${asset.uuid}`, 'GET', undefined, 'application/octet-stream', async response => {
       if (!response.body) throw new ApiError('FORMAT', '附件下载响应缺少文件内容。')
-      await consume(response.body)
+      await consume(response.body, response.headers.get('content-type')?.split(';')[0])
     })
   }
   async checkGroup(repo: string, kind: 'project' | 'milestone', original: Project | Milestone): Promise<void> {

@@ -1,5 +1,5 @@
-import { calendarDate } from '../../shared/dates'
-import type { Issue, IssueInput } from '../../shared/types'
+import { calendarDate } from './dates'
+import type { Issue, IssueInput } from './types'
 
 export const metadataFields = [
   { key: 'project', formLabel: '项目' },

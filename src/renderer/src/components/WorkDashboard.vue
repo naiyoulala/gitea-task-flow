@@ -4,6 +4,7 @@ import { ElMessage } from 'element-plus'
 import { ArrowLeft, Download, Folder, Flag, User as UserIcon } from '@element-plus/icons-vue'
 import type { TreeNode } from '../../../shared/types'
 import type { ProjectOption } from '../../../shared/tree'
+import { dashboardGroups } from '../../../shared/tree'
 import { milestoneTiming } from '../../../shared/milestones'
 import { localDay } from '../../../shared/dates'
 import IssueDeadline from './IssueDeadline.vue'
@@ -32,10 +33,11 @@ async function exportImage(): Promise<void> {
   finally { exporting.value = false }
 }
 // Reuse the directory's filtered nodes and ordering, including repository-qualified keys.
-const projects = computed(() => props.tree.flatMap(node => node.kind === 'repository' ? node.children || [] : [node]))
-const groups = computed(() => projects.value.flatMap(project => (project.children || []).map(milestone => ({ project, milestone }))))
-const issues = computed(() => groups.value.flatMap(({ milestone }) => milestone.children || []))
-const openCount = computed(() => issues.value.filter(node => node.state === 'open').length)
+const layout = computed(() => dashboardGroups(props.tree))
+const projects = computed(() => layout.value.projects)
+const groups = computed(() => layout.value.groups)
+const issues = computed(() => layout.value.issues)
+const openCount = computed(() => layout.value.openCount)
 function change(node: TreeNode) {
   return node.state === 'open' && node.issueId !== undefined ? store.localChanges[node.repo || store.context?.repo || '']?.items[node.issueId] : undefined
 }

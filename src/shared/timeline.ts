@@ -1,5 +1,8 @@
-import type { Comment, Project, TimelineEvent, User } from './types'
+import type { Comment, CommentAccess, Project, TimelineEvent, User } from './types'
 
+export function canManageComment(access: CommentAccess | undefined, comment: Comment): boolean {
+  return !!access && (access.canWriteIssues || access.viewerId === comment.user?.id)
+}
 export function userName(user?: User | null): string { return user?.full_name?.trim() || user?.login || '已删除用户' }
 export function changeText(event: TimelineEvent, projects: Project[]): string {
   const project = (id: number) => projects.find(item => item.id === id)?.title || `项目 #${id}`

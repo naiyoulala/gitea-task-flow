@@ -29,6 +29,12 @@ export function projectOptions(workspaces: Workspace[]): ProjectOption[] {
 }
 
 type SearchFields = (issue: Issue) => string[]
+export function dashboardGroups(tree: TreeNode[]) {
+  const projects = tree.flatMap(node => node.kind === 'repository' ? node.children || [] : [node])
+  const groups = projects.flatMap(project => (project.children || []).map(milestone => ({ project, milestone })))
+  const issues = groups.flatMap(({ milestone }) => milestone.children || [])
+  return { projects, groups, issues, openCount: issues.filter(node => node.state === 'open').length }
+}
 export function filterIssues(issues: Issue[], filter: IssueFilter, today = localDay(new Date()), searchFields?: SearchFields): Issue[] {
   const q = filter.search.trim().toLowerCase()
   const numberQuery = /^#\d+$/.test(q) ? q.slice(1) : q
