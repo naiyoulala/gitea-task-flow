@@ -20,7 +20,7 @@ async function reveal(page, selector) {
 try {
   vite = await createServer({ configFile: resolve('vite.web.config.ts'), server: { port: 0, open: false }, logLevel: 'error' })
   await vite.listen()
-  browser = await chromium.launch({ channel: 'msedge', headless: true })
+  browser = await chromium.launch({ channel: 'msedge', headless: true, ignoreDefaultArgs: ['--hide-scrollbars'] })
   const page = await browser.newPage()
   page.on('pageerror', error => errors.push(error.message))
   await page.route('**/__taskflow', async route => {
@@ -32,6 +32,27 @@ try {
   await page.locator('.connected-user').waitFor()
   await mkdir('test-results', { recursive: true })
   await page.setViewportSize({ width: 1314, height: 955 })
+  const settings = page.getByRole('button', { name: '连接设置', exact: true })
+  const tooltip = page.getByRole('tooltip', { name: '连接设置', exact: true })
+  for (const zoom of [50, 75, 125, 150, 100]) {
+    await page.evaluate(zoom => window.taskflow.setZoom(zoom), zoom)
+    await settings.hover()
+    await tooltip.waitFor()
+    const popup = await tooltip.boundingBox()
+    const button = await settings.boundingBox()
+    const center = button.x + button.width / 2
+    assert.ok(popup.x <= center && center <= popup.x + popup.width, `Tooltip misses settings at ${zoom}%`)
+    assert.ok(popup.y >= button.y + button.height, `Tooltip overlaps settings at ${zoom}%`)
+    const bounds = await page.evaluate(() => {
+      const root = document.documentElement
+      return { width: root.clientWidth, height: root.clientHeight, scrollWidth: root.scrollWidth, scrollHeight: root.scrollHeight }
+    })
+    assert.ok(popup.x >= 0 && popup.x + popup.width <= bounds.width)
+    assert.equal(bounds.scrollWidth, bounds.width, JSON.stringify(bounds))
+    assert.equal(bounds.scrollHeight, bounds.height, JSON.stringify(bounds))
+    await page.mouse.move(0, 200)
+    await tooltip.waitFor({ state: 'hidden' })
+  }
   const deadline = page.locator('.header-filters [data-filter="onlyMine"] + [data-filter="deadline"] .deadline-select')
   await deadline.waitFor()
   assert.equal((await deadline.boundingBox()).width, (await page.locator('.header-filters .milestone-select').boundingBox()).width)

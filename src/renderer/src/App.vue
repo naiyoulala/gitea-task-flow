@@ -528,7 +528,10 @@ onBeforeUnmount(() => {
         <el-tooltip v-if="store.user" content="数据看板"><el-button class="dashboard-toggle" :icon="DataBoard" :type="dashboard ? 'primary' : 'default'" circle :aria-pressed="dashboard" aria-label="数据看板" @click="dashboard = !dashboard"/></el-tooltip>
         <el-tooltip v-if="store.user" content="刷新（F5）"><el-button :icon="Refresh" :loading="store.busy" :disabled="mutating || !activeRepository" circle aria-label="刷新" aria-keyshortcuts="F5" @click="refresh"/></el-tooltip>
         <ThemeSwitch/>
-        <el-tooltip content="连接设置"><el-button :icon="Setting" circle :disabled="pending" aria-label="连接设置" @click="openSettings"/></el-tooltip>
+        <!-- The last button anchors the tooltip inward. Viewport-based shifting misplaces it under CSS zoom. -->
+        <el-tooltip content="连接设置" placement="bottom-end" :teleported="false" :popper-options="{ modifiers: [{ name: 'preventOverflow', enabled: false }] }">
+          <el-button :icon="Setting" circle :disabled="pending" aria-label="连接设置" @click="openSettings"/>
+        </el-tooltip>
       </div>
     </header>
 

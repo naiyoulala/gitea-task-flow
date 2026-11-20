@@ -17,6 +17,7 @@
 body.is-resizing-workspace,body.is-resizing-workspace *{cursor:col-resize!important;user-select:none!important}
 .header-filters .assignee-select{width:125px}
 .header-filters>.el-button{flex-shrink:0}
+.header-right{position:relative}
 .with-workspace .header-right{gap:10px;margin-left:0}
 .with-workspace .header-right>.el-button+.el-button{margin-left:0}
 .with-workspace .user-chip{max-width:120px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
