@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, ref, watch } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
-import { Connection, Folder, Lock, User as UserIcon } from '@element-plus/icons-vue'
+import { Connection, Folder, Lock, SwitchButton, User as UserIcon } from '@element-plus/icons-vue'
 import type { Repository } from '../../../shared/types'
 import { appInfo } from '../../../shared/appInfo'
 import { useZoom } from '../zoom'
@@ -12,8 +12,8 @@ const { percent: zoomPercent, changing: zoomChanging, zoomOptions, setZoom } = u
 async function changeZoom(value: number): Promise<void> {
   try { await setZoom(value) } catch (error) { ElMessage.error((error as Error).message) }
 }
-const props = defineProps<{ modelValue: boolean }>()
-const emit = defineEmits<{ 'update:modelValue': [boolean]; connected: []; dirty: [boolean] }>()
+const props = defineProps<{ modelValue: boolean; logoutDisabled: boolean }>()
+const emit = defineEmits<{ 'update:modelValue': [boolean]; connected: []; dirty: [boolean]; logout: [] }>()
 const store = useWorkspace()
 const loading = ref(false), testResult = ref('')
 const clearingChanges = ref(false)
@@ -99,8 +99,9 @@ async function run(save: boolean): Promise<boolean> {
           <el-alert v-if="locked" title="当前工作区仓库已固定，如需更换请先退出登录。" type="info" :closable="false"/>
           <el-checkbox v-else :model-value="form.remember" @update:model-value="setRemember" :disabled="loading">记住密码（{{ isWeb ? '仅在此浏览器保存' : '使用系统加密存储' }}）</el-checkbox>
         </el-form>
+        <el-button v-if="locked" class="mt" type="danger" plain :icon="SwitchButton" :disabled="logoutDisabled || clearingChanges" @click="emit('logout')">退出登录</el-button>
         <el-alert v-if="testResult" :title="testResult" type="success" :closable="false" class="mt" />
-        <McpSettings v-if="modelValue && !isWeb" :key="String(locked)"/>
+        <McpSettings v-if="modelValue && !isWeb && !locked"/>
       </section>
       <aside v-if="locked" class="settings-sidebar">
         <section class="display-settings" aria-label="显示设置">
@@ -114,6 +115,7 @@ async function run(save: boolean): Promise<boolean> {
           <el-button :loading="clearingChanges" :disabled="!canClearChanges" @click="clearChanges">一键清理变更标识</el-button>
           <p>同步当前工作区所有仓库的最新未关闭清单，并清除全部变更标识；之后的新变化仍会提示。</p>
         </section>
+        <McpSettings v-if="modelValue && !isWeb"/>
         <section class="about-section" aria-label="关于 Gitea工作管理">
           <h3>关于</h3>
           <div class="about-brand"><img src="/icon.svg" alt=""/><strong>{{ about.name }}</strong></div>

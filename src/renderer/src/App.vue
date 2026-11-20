@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, nextTick, onMounted, onBeforeUnmount, provide, reactive, ref, watch } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
-import { Plus, Refresh, Search, Setting, Folder, Flag, Document, ArrowRight, Operation, Check, Connection, SwitchButton, Link, CopyDocument, Edit, CircleCheck, CircleClose, ChatDotRound, DataBoard } from '@element-plus/icons-vue'
+import { Plus, Refresh, Search, Setting, Folder, Flag, Document, ArrowRight, Operation, Check, Connection, Link, CopyDocument, Edit, CircleCheck, CircleClose, ChatDotRound, DataBoard } from '@element-plus/icons-vue'
 import { buildTree, filterIssues, projectOptions } from '../../shared/tree'
 import { readIssueWindow } from '../../shared/issueWindow'
 import type { Issue, IssueFilter, IssueSearchMode, McpChangeNotice, TreeNode } from '../../shared/types'
@@ -318,10 +318,21 @@ async function selectDashboardNode(node: TreeNode): Promise<void> {
   if (!dashboard.value) { await nextTick(); await workTree.value?.revealIssue(node.issueNumber!) }
 }
 async function openSettings(): Promise<void> { if (await guardComment()) settings.value = true }
+const loggingOut = ref(false)
 async function logout(): Promise<void> {
-  for (const item of tabs.value) if (!await guardComment(item)) return
-  try { unwrap(await window.taskflow.logout()); sessionEvents.postMessage('logout'); store.clear(); store.user = undefined; store.repositories = []; store.config = unwrap(await window.taskflow.config()); ElMessage.success('已退出登录') }
+  if (pending.value || loggingOut.value || !store.user) return
+  loggingOut.value = true
+  try {
+    for (const item of tabs.value) if (!await guardComment(item)) return
+    unwrap(await window.taskflow.logout())
+    settings.value = false
+    sessionEvents.postMessage('logout')
+    store.clear(); store.user = undefined; store.repositories = []
+    store.config = unwrap(await window.taskflow.config())
+    ElMessage.success('已退出登录')
+  }
   catch (error) { report(error) }
+  finally { loggingOut.value = false }
 }
 async function createAt(node?: TreeNode): Promise<void> {
   if (pending.value || !await guardComment(fixed.value)) return
@@ -371,6 +382,19 @@ async function treeChangeState(node: TreeNode): Promise<void> {
 async function openExternal(): Promise<void> { if (store.issue) { try { unwrap(await window.taskflow.openExternal(store.issue.html_url)) } catch (error) { report(error) } } }
 async function copyIssueLink(): Promise<void> {
   if (store.issue) await copyIssueUrl(store.issue.html_url)
+}
+async function copyDetailMcpReference(): Promise<void> {
+  const issue = store.issue, repo = store.detailContext?.repo
+  if (!issue || !repo) return
+  try {
+    unwrap(await window.taskflow.copyMcpReference({
+      repo,
+      project: { id: issue.project_id || 0, title: projectName.value },
+      milestone: { id: issue.milestone?.id || 0, title: issue.milestone?.title || '未分配里程碑' },
+      issue: { number: issue.number, title: issue.title }
+    }))
+    ElMessage.success('MCP 信息已复制')
+  } catch (error) { report(error) }
 }
 async function treeCopyLink(node: TreeNode): Promise<void> {
   const snapshot = node.repo ? store.workspaces[node.repo]?.snapshot : store.snapshot
@@ -505,7 +529,6 @@ onBeforeUnmount(() => {
         <el-tooltip v-if="store.user" content="刷新（F5）"><el-button :icon="Refresh" :loading="store.busy" :disabled="mutating || !activeRepository" circle aria-label="刷新" aria-keyshortcuts="F5" @click="refresh"/></el-tooltip>
         <ThemeSwitch/>
         <el-tooltip content="连接设置"><el-button :icon="Setting" circle :disabled="pending" aria-label="连接设置" @click="openSettings"/></el-tooltip>
-        <el-tooltip v-if="store.user" content="退出登录"><el-button :icon="SwitchButton" circle :disabled="pending" aria-label="退出登录" @click="logout"/></el-tooltip>
       </div>
     </header>
 
@@ -547,7 +570,14 @@ onBeforeUnmount(() => {
           </div>
           <div v-if="detached" class="detached-toolbar"><strong>{{ detached.context.repo }} · #{{ detached.number }}</strong><el-button text :icon="Refresh" :disabled="pending || expired" @click="refresh">刷新</el-button></div>
           <template v-if="store.issue">
-            <div class="detail-breadcrumb"><template v-if="Object.keys(store.workspaces).length > 1">{{ store.detailContext?.repo }}<el-icon><ArrowRight/></el-icon></template>{{ projectName }}<el-icon><ArrowRight/></el-icon>{{ store.issue.milestone?.title || '未分配里程碑' }}<el-icon><ArrowRight/></el-icon>#{{ store.issue.number }}<div class="detail-link-actions"><el-button text :icon="CopyDocument" class="external-button" @click="copyIssueLink">复制 Gitea 链接地址</el-button><el-button text :icon="Link" class="external-button" @click="openExternal">在 Gitea 中打开</el-button></div></div>
+            <div class="detail-breadcrumb">
+              <template v-if="Object.keys(store.workspaces).length > 1">{{ store.detailContext?.repo }}<el-icon><ArrowRight/></el-icon></template>{{ projectName }}<el-icon><ArrowRight/></el-icon>{{ store.issue.milestone?.title || '未分配里程碑' }}<el-icon><ArrowRight/></el-icon>#{{ store.issue.number }}
+              <div class="detail-link-actions">
+                <el-button text :icon="CopyDocument" class="external-button" @click="copyDetailMcpReference">复制MCP信息</el-button>
+                <el-button text :icon="CopyDocument" class="external-button" @click="copyIssueLink">复制 Gitea 链接地址</el-button>
+                <el-button text :icon="Link" class="external-button" @click="openExternal">在 Gitea 中打开</el-button>
+              </div>
+            </div>
             <div ref="scrollArea" class="detail-scroll">
               <el-alert v-if="!detached && !selectedVisible" title="此工作内容不符合当前筛选条件，已从左侧目录隐藏。" type="info" :closable="false"/>
               <div class="issue-title-row"><el-tag :type="store.issue.state === 'open' ? 'success' : 'info'" effect="light">{{ store.issue.state === 'open' ? '未关闭' : '已关闭' }}</el-tag><span class="issue-id">工作内容 #{{ store.issue.number }}</span></div>
@@ -566,7 +596,7 @@ onBeforeUnmount(() => {
         </section>
       </section>
     </main>
-    <ConnectionDialog v-model="settings" @connected="afterConnect" @dirty="settingsDirty = $event"/>
+    <ConnectionDialog v-model="settings" :logout-disabled="pending || loggingOut" @logout="logout" @connected="afterConnect" @dirty="settingsDirty = $event"/>
     <IssueEditor v-model="editor" :original="editOriginal" :project-id="creationTarget.projectId" :milestone-id="creationTarget.milestoneId" @saved="afterSave" @dirty="editorDirty = $event" @busy="mutating = $event"/>
     <GroupManager v-model="manager" @dirty="managerDirty = $event" @busy="mutating = $event"/>
   </div>

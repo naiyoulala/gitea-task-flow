@@ -258,7 +258,9 @@ try {
     page.on('pageerror', error => errors.push(error.stack || error.message))
     await page.locator('.tree-node.issue').first().waitFor({ timeout: 60000 })
     assert.equal(await page.locator('.user-chip').innerText(), user.full_name || user.login)
-    await page.getByRole('button', { name: '退出登录', exact: true }).click()
+    assert.equal(await page.getByRole('button', { name: '退出登录', exact: true }).count(), 0)
+    await page.getByRole('button', { name: '连接设置' }).click()
+    await page.getByRole('region', { name: 'Gitea 连接信息' }).getByRole('button', { name: '退出登录', exact: true }).click()
     await page.getByRole('button', { name: '连接 Gitea 仓库' }).waitFor()
     assert.equal(JSON.parse(await readFile(join(userData, 'connection.json'), 'utf8')).secret, undefined)
   }

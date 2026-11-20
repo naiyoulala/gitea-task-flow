@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { onMounted, ref } from 'vue'
 import { ElMessage } from 'element-plus'
+import { ArrowRight } from '@element-plus/icons-vue'
 import type { McpStatus } from '../../../shared/types'
 import { unwrap } from '../store'
 
@@ -28,37 +29,56 @@ function copy(format: 'codex' | 'json') {
 
 <template>
   <details class="mcp-settings">
-    <summary>MCP 服务</summary>
-    <template v-if="status">
-      <p role="status">{{ status.error || (status.endpoint ? '正在监听' : '等待网络') }}</p>
-      <label>监听网卡
-        <select :value="status.address" :disabled="busy" @change="listen(($event.target as HTMLSelectElement).value)">
-          <option v-for="item in status.interfaces" :key="item.address" :value="item.address">{{ item.name }} · {{ item.address }}</option>
-        </select>
-      </label>
-      <el-button size="small" :disabled="busy" @click="listen()">重试监听</el-button>
-      <p v-if="status.endpoint"><code>{{ status.endpoint }}</code></p>
-      <p v-if="status.login">{{ status.login }} · {{ status.repos.join('、') }}</p>
+    <summary>
+      <strong>MCP 服务</strong>
+      <span v-if="status" class="listener-status" role="status">
+        <i :class="{ listening: status.endpoint }"/>{{ status.endpoint ? '正在监听' : status.error ? '监听失败' : '等待网络' }}
+      </span>
+      <el-icon class="chevron"><ArrowRight/></el-icon>
+    </summary>
+    <div v-if="status" class="mcp-body">
+      <label for="mcp-interface">监听网卡</label>
+      <el-select id="mcp-interface" :model-value="status.address" :disabled="busy" aria-label="监听网卡" @change="listen">
+        <el-option v-for="item in status.interfaces" :key="item.address" :value="item.address" :label="item.name + ' · ' + item.address"/>
+      </el-select>
+      <span>连接地址</span>
+      <div class="endpoint"><code>{{ status.endpoint || '—' }}</code><el-button link type="primary" :disabled="busy" @click="listen()">重试监听</el-button></div>
+      <p v-if="status.error" class="error" role="alert">{{ status.error }}</p>
+      <template v-if="status.login"><span>授权范围</span><div class="scope">{{ status.login }} · {{ status.repos.join('、') }}</div></template>
       <p v-else>登录并勾选仓库后可生成个人密钥。</p>
-      <div v-if="status.login" class="mcp-actions">
-        <el-button size="small" :disabled="busy" @click="issue">{{ status.hasKey ? '重置个人密钥' : '生成个人密钥' }}</el-button>
-        <el-button v-if="status.hasKey" size="small" :disabled="busy" @click="revoke">撤销密钥</el-button>
-        <el-button size="small" :disabled="busy || !status.endpoint || !status.hasKey" @click="copy('codex')">复制 Codex 配置</el-button>
-        <el-button size="small" :disabled="busy || !status.endpoint || !status.hasKey" @click="copy('json')">复制通用 JSON</el-button>
-      </div>
-      <label v-if="secret">个人密钥（仅本次显示）
-        <input :value="secret" readonly aria-label="新生成的 MCP 密钥" @focus="($event.target as HTMLInputElement).select()">
-      </label>
-    </template>
-    <p v-if="error" role="alert">{{ error }}</p>
+      <template v-if="status.login">
+        <span>个人密钥</span>
+        <div class="mcp-actions">
+          <el-button size="small" :disabled="busy" @click="issue">{{ status.hasKey ? '重置个人密钥' : '生成个人密钥' }}</el-button>
+          <el-button v-if="status.hasKey" size="small" :disabled="busy" @click="revoke">撤销密钥</el-button>
+        </div>
+        <span>客户端配置</span>
+        <div class="mcp-actions">
+          <el-button size="small" :disabled="busy || !status.endpoint || !status.hasKey" @click="copy('codex')">复制 Codex 配置</el-button>
+          <el-button size="small" :disabled="busy || !status.endpoint || !status.hasKey" @click="copy('json')">复制通用 JSON</el-button>
+        </div>
+      </template>
+      <template v-if="secret"><label for="mcp-secret">新密钥</label>
+        <el-input id="mcp-secret" :model-value="secret" readonly show-password type="password" aria-label="新生成的 MCP 密钥" @focus="($event.target as HTMLInputElement).select()"/>
+      </template>
+    </div>
+    <p v-if="error" class="error" role="alert">{{ error }}</p>
   </details>
 </template>
 
 <style scoped>
-.mcp-settings { margin: 12px 0; padding: 10px 0; border-top: 1px solid var(--tf-divider); color: var(--tf-secondary); overflow-wrap: anywhere; }
-summary { cursor: pointer; font-weight: 600; }
-label { display: block; margin: 8px 0; }
-select, input { display: block; width: 100%; margin: 4px 0; color: inherit; background: var(--tf-surface); border: 1px solid var(--tf-divider); padding: 5px; }
-.mcp-actions { display: flex; flex-wrap: wrap; gap: 6px; }
+.mcp-settings { margin-top: 16px; padding-top: 14px; border-top: 1px solid var(--tf-divider); color: var(--tf-text); }
+summary { display: flex; align-items: center; gap: 8px; cursor: pointer; font-size: 14px; }
+summary::-webkit-details-marker { display: none; }
+.listener-status { margin-left: auto; display: inline-flex; align-items: center; gap: 6px; font-size: 12px; color: var(--tf-secondary); }
+.listener-status i { width: 7px; height: 7px; border-radius: 50%; background: var(--tf-muted); }
+.listener-status i.listening { background: var(--el-color-success); }
+.chevron { color: var(--tf-muted); }
+details[open] .chevron { transform: rotate(90deg); }
+.mcp-body { display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: 12px; align-items: center; margin-top: 14px; font-size: 13px; }
+.endpoint, .mcp-actions { display: flex; align-items: center; flex-wrap: wrap; gap: 6px; }
+.endpoint code, .scope { font-size: 12px; color: var(--tf-secondary); overflow-wrap: anywhere; }
+.mcp-body p { grid-column: 1 / -1; margin: 0; color: var(--tf-muted); }
+.mcp-settings .error { color: var(--el-color-danger); }
 .mcp-actions .el-button { margin: 0; }
 </style>

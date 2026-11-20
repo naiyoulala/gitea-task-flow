@@ -1161,7 +1161,8 @@ async function runWorkflows() {
   await updated.waitFor({ state: 'detached' })
   assert.equal(await page.locator('.timeline-entry.comment').count(), count - 1)
   assert.equal(comments.some(comment => comment.id === postedId), false)
-  await page.getByRole('button', { name: '退出登录', exact: true }).click()
+  await page.getByRole('button', { name: '连接设置' }).click()
+  await dialog.getByRole('button', { name: '退出登录', exact: true }).click()
   await page.getByRole('button', { name: '连接 Gitea 仓库' }).waitFor()
   // Multiple repositories may contain identical project, milestone and issue IDs.
   await page.getByRole('button', { name: '连接 Gitea 仓库' }).click()

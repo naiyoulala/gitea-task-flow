@@ -6,6 +6,7 @@ import { _electron as electron } from 'playwright'
 import electronPath from 'electron'
 import { Client, StreamableHTTPClientTransport } from '@modelcontextprotocol/client'
 import { startMock } from './mcp-mock.mjs'
+import { captureElectronWindow } from './electron-screenshot.mjs'
 
 const root = resolve('test-results')
 await mkdir(root, { recursive: true })
@@ -13,6 +14,12 @@ const directory = await mkdtemp(join(root, 'mcp-'))
 if (process.argv.includes('--loopback')) await writeFile(join(directory, 'mcp.json'), JSON.stringify({ address: '127.0.0.1' }))
 const mock = await startMock()
 const repo = 'team/one', second = 'team/two'
+const secondStore = mock.stores.get(second)
+const referenceProject = { id: 8, title: '协作项目', is_closed: false, description: '' }
+const referenceMilestone = { id: 9, title: '第一周', state: 'open', due_on: null, description: '' }
+secondStore.projects.push(referenceProject)
+secondStore.milestones.push(referenceMilestone)
+Object.assign(secondStore.issues[0], { project_id: referenceProject.id, milestone: referenceMilestone })
 const env = { ...process.env, TASKFLOW_USER_DATA: directory, TASKFLOW_TEST_HIDE: '1' }
 delete env.ELECTRON_RUN_AS_NODE
 let app, page, client, endpoint, key, blocker
@@ -36,7 +43,15 @@ async function login(username = 'tester') {
 async function mint() {
   await page.getByRole('button', { name: '连接设置' }).click()
   await page.locator('summary').filter({ hasText: 'MCP 服务' }).click()
-  await page.getByRole('button', { name: /^(生成|重置)个人密钥$/ }).click()
+  const section = page.locator('.settings-sidebar .mcp-settings')
+  await section.locator('.el-select__wrapper').click()
+  await page.getByRole('option', { name: /本机回环.*127\.0\.0\.1/ }).waitFor()
+  await section.locator('.el-select__wrapper').click()
+  await page.getByRole('option', { name: /本机回环.*127\.0\.0\.1/ }).waitFor({ state: 'hidden' })
+  const issueKeyButton = section.getByRole('button', { name: /^(生成|重置)个人密钥$/ })
+  await issueKeyButton.hover()
+  await captureElectronWindow(app, join(directory, 'mcp-settings.png'))
+  await issueKeyButton.click()
   const input = page.getByLabel('新生成的 MCP 密钥')
   await input.waitFor()
   const token = await input.inputValue()
@@ -70,6 +85,7 @@ async function probe(token = '', headers = {}) {
 try {
   await launch()
   let initial = await status()
+  assert.equal(initial.address, '127.0.0.1')
   if (!initial.endpoint && initial.error?.includes('占用')) {
     for (const { address } of initial.interfaces.filter(item => item.address !== initial.address)) {
       initial = (await page.evaluate(address => window.taskflow.mcp.listen(address), address)).data
@@ -97,12 +113,24 @@ try {
   await invoke('issue_list', { repos: ['team/hidden'] }, 'FORBIDDEN')
   assert.equal((await invoke('issue_get', { repo, number: 1 })).record.title, 'one 初始事项')
   assert.equal((await invoke('issue_get', { repo: second, number: 1 })).record.title, 'two 初始事项')
+  for (const [kind, repository, path] of [
+    ['project', second, '项目: 协作项目'],
+    ['milestone', second, '项目: 协作项目 -> 里程碑: 第一周'],
+    ['issue', second, '项目: 协作项目 -> 里程碑: 第一周 -> 工单: #1 two 初始事项'],
+    ['project', repo, '项目: 未分配项目'],
+    ['milestone', repo, '项目: 未分配项目 -> 里程碑: 未分配里程碑']
+  ]) {
+    const row = page.locator(`.tree-node.${kind}[data-repo="${repository}"]`).first()
+    await row.click({ button: 'right' })
+    await page.getByRole('menuitem', { name: '复制MCP信息', exact: true }).click()
+    assert.equal(await app.evaluate(() => globalThis.copiedMcpConfig), 'mcp: gitea-task-flow -> ' + path)
+  }
   const first = await invoke('issue_list', { limit: 1 })
   assert.equal((await invoke('issue_list', { limit: 1, cursor: first.nextCursor })).items[0].repo, second)
   const url = mock.baseUrl + '/' + second + '/issues/1'
   assert.equal((await invoke('issue_preview', { url })).html_url, url)
   await page.locator('.tree-node.issue').first().click()
-  const draft = page.locator('.comment-editor .ProseMirror')
+  const draft = page.locator('.comment-editor .ProseMirror[contenteditable="true"]')
   await draft.fill('尚未发表的桌面草稿')
   let project = await invoke('project_create', { repo, title: 'MCP 项目' })
   let milestone = await invoke('milestone_create', { repo, friday: '2026-11-20' })
@@ -166,6 +194,7 @@ try {
   assert.equal(Buffer.concat(bytes).readUInt16BE(), 0xffd8)
   assert.equal(Buffer.concat(bytes).readUInt16BE(jpeg.size - 2), 0xffd9)
   assert.equal(await draft.innerText(), '尚未发表的桌面草稿')
+  await draft.fill('')
   const remote = mock.stores.get(repo).issues.find(i => i.number === 1)
   remote.body = '外部更新'; remote.content_version++; remote.updated_at = new Date().toISOString()
   await invoke('workspace_refresh', { repos: [repo] })
@@ -195,7 +224,6 @@ try {
   await connect({ pin: '2026-07-28' })
   assert.deepEqual((await client.listTools()).tools.map(t => t.name).sort(), [...seen].sort())
   assert.equal((await invoke('issue_get', target)).record.number, target.number)
-  await draft.fill('')
   const previous = key
   key = (await page.evaluate(() => window.taskflow.mcp.issueKey())).data
   assert.equal(await probe(previous), 401)
@@ -216,10 +244,15 @@ try {
     const api = window.taskflow.mcp
     const result = await api.listen('127.0.0.1')
     if (!result.ok) throw new Error(result.error.message)
-    return result.data.endpoint
+    return result.data
   })
-  assert.equal(local, 'http://127.0.0.1:61133/mcp')
-  endpoint = local
+  if (local.endpoint) {
+    assert.equal(local.endpoint, 'http://127.0.0.1:61133/mcp')
+    endpoint = local.endpoint
+  } else {
+    assert.match(local.error, /61133.*占用/)
+    assert.equal((await page.evaluate(address => window.taskflow.mcp.listen(address), new URL(endpoint).hostname)).data.endpoint, endpoint)
+  }
   await connect()
   assert.equal((await invoke('workspace_get')).user.login, 'tester')
   if (await app.evaluate(({ safeStorage }) => safeStorage.isAsyncEncryptionAvailable())) {

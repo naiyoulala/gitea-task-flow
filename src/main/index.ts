@@ -7,6 +7,7 @@ import { ConfigStore } from './config'
 import { FileChangeStorage } from './issueChanges'
 import { DesktopMcp } from './mcp/server'
 import { clientConfig } from './mcp/clientConfig'
+import { formatMcpReference, type McpReference } from '../shared/mcpReference'
 import { dashboardRenderer } from './mcp/dashboard'
 import { installCopyMenu } from './contextMenu'
 import type { Context, Result } from '../shared/types'
@@ -72,6 +73,10 @@ const operations = {
     if (!['http:', 'https:'].includes(url.protocol) || url.username || url.password) throw new ApiError('VALIDATION', '仅支持复制 HTTP/HTTPS 工作内容链接。')
     try { await clipboard.writeText(url.toString()) }
     catch { throw new ApiError('CLIPBOARD', '复制失败，请稍后重试。') }
+  },
+  copyMcpReference: async (reference: McpReference): Promise<void> => {
+    try { await clipboard.writeText(formatMcpReference(reference)) }
+    catch { throw new ApiError('CLIPBOARD', '复制 MCP 信息失败，请稍后重试。') }
   }
 }
 function senderWindow(event: Electron.IpcMainInvokeEvent | Electron.IpcMainEvent): BrowserWindow | undefined {
@@ -106,6 +111,10 @@ async function createWindow(target?: IssueWindowTarget): Promise<void> {
 }
 
 function allowedInIssueWindow(target: IssueWindowTarget, name: string, args: unknown[]): boolean {
+  if (name === 'copyMcpReference') {
+    const reference = args[0] as McpReference | undefined
+    return reference?.repo === target.context.repo && reference.issue?.number === target.number
+  }
   if (['config', 'setZoom', 'copyIssueLink', 'openExternal'].includes(name)) return true
   const context = args[0] as Context | undefined
   if (context?.generation !== target.context.generation) return false

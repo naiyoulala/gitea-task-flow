@@ -1,5 +1,4 @@
 import { createServer, type Server } from 'node:http'
-import { createSocket } from 'node:dgram'
 import { networkInterfaces } from 'node:os'
 import { createMcpHandler } from '@modelcontextprotocol/server'
 import { toNodeHandler } from '@modelcontextprotocol/node'
@@ -19,7 +18,7 @@ function interfaces(zeroLoopback: boolean) {
   const lan = Object.entries(networkInterfaces()).flatMap(([name, entries]) =>
     (entries || []).filter(ip => ip.family === 'IPv4' && !ip.internal).map(ip => ({ name, address: ip.address })))
   const loopbacks = zeroLoopback ? ['127.0.0.1', '127.0.0.0'] : ['127.0.0.1']
-  return [...lan, ...loopbacks.map(address => ({ name: '本机回环（127.0.0.0/8）', address }))]
+  return [...loopbacks.map(address => ({ name: '本机回环', address })), ...lan]
 }
 function supportsZeroLoopback() {
   return new Promise<boolean>(resolve => {
@@ -27,16 +26,6 @@ function supportsZeroLoopback() {
     probe.once('error', () => resolve(false))
     probe.listen(0, '127.0.0.0', () => probe.close(() => resolve(true)))
   })
-}
-async function primaryAddress() {
-  const socket = createSocket('udp4')
-  try {
-    // UDP connect resolves the outbound interface without sending a datagram.
-    return await new Promise<string | undefined>(resolve => {
-      socket.once('error', () => resolve(undefined))
-      socket.connect(9, '192.0.2.1', () => resolve(socket.address().address))
-    })
-  } finally { socket.close() }
 }
 export class DesktopMcp {
   private server?: Server
@@ -64,14 +53,13 @@ export class DesktopMcp {
     const bind = this.binding.then(async () => {
       if (this.closed) return
       const available = interfaces(this.zeroLoopback)
-      if (address && !available.some(item => item.address === address)) throw new ApiError('VALIDATION', '请选择当前电脑上的局域网 IPv4 地址。')
-      const wanted = address ?? this.access.address ?? await primaryAddress()
-      this.address = available.find(item => item.address === wanted)?.address || (wanted === '127.0.0.0' ? '127.0.0.1' : available[0].address)
+      if (address && !available.some(item => item.address === address)) throw new ApiError('VALIDATION', '请选择当前电脑可用的监听地址。')
+      const wanted = address ?? this.access.address
+      this.address = available.find(item => item.address === wanted)?.address ?? '127.0.0.1'
       if (address) await this.access.setAddress(address)
       if (this.closed) return
       this.stopListener()
       this.error = undefined
-      if (!this.address) { this.error = '没有可用的局域网 IPv4 地址。'; return }
       const host = this.address + ':' + mcpPort
       const server = createServer(async (req, res) => {
         res.setHeader('Cache-Control', 'no-store')

@@ -5,6 +5,7 @@ import { isZoomPercent } from '../../shared/zoom'
 import { applyWebZoom } from './zoom'
 import { issueWindowHash } from '../../shared/issueWindow'
 import { dashboardImageName, dashboardJpegBytes } from '../../shared/dashboardExport'
+import { formatMcpReference } from '../../shared/mcpReference'
 import { ElMessage } from 'element-plus'
 
 let scopes: Record<string, string> = {}
@@ -152,26 +153,29 @@ const api: TaskFlowApi = {
       window.open(url.toString(), '_blank', 'noopener,noreferrer'); return { ok: true, data: undefined }
     } catch { return { ok: false, error: { code: 'VALIDATION', message: '仅允许打开 HTTP/HTTPS 链接。' } } }
   },
-  copyIssueLink: async value => {
-    try {
-      if (navigator.clipboard) await navigator.clipboard.writeText(value)
-      else {
-        // Plain HTTP exposes synchronous copy during a user gesture.
-        let copied = false
-        const onCopy = (event: ClipboardEvent) => {
-          if (!event.clipboardData) return
-          event.clipboardData.setData('text/plain', value)
-          event.preventDefault()
-          copied = true
-        }
-        document.addEventListener('copy', onCopy)
-        try {
-          if (!document.execCommand('copy') || !copied) throw new Error('Clipboard unavailable')
-        } finally { document.removeEventListener('copy', onCopy) }
-      }
-      return { ok: true, data: undefined }
-    } catch { return { ok: false, error: { code: 'CLIPBOARD', message: '复制失败，请检查剪贴板权限后重试。' } } }
-  },
+  copyIssueLink: copyText,
+  copyMcpReference: reference => copyText(formatMcpReference(reference)),
   setDirty: value => { dirty = value }
+}
+
+async function copyText(value: string): Promise<Result<void>> {
+  try {
+    if (navigator.clipboard) await navigator.clipboard.writeText(value)
+    else {
+      // Plain HTTP exposes synchronous copy during a user gesture.
+      let copied = false
+      const onCopy = (event: ClipboardEvent) => {
+        if (!event.clipboardData) return
+        event.clipboardData.setData('text/plain', value)
+        event.preventDefault()
+        copied = true
+      }
+      document.addEventListener('copy', onCopy)
+      try {
+        if (!document.execCommand('copy') || !copied) throw new Error('Clipboard unavailable')
+      } finally { document.removeEventListener('copy', onCopy) }
+    }
+    return { ok: true, data: undefined }
+  } catch { return { ok: false, error: { code: 'CLIPBOARD', message: '复制失败，请检查剪贴板权限后重试。' } } }
 }
 window.taskflow = api

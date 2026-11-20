@@ -86,5 +86,6 @@ export interface TaskFlowApi {
   setGroupState(context: Context, kind: 'project' | 'milestone', original: Project | Milestone, closed: boolean): Promise<Result<Project | Milestone>>
   openExternal(url: string): Promise<Result<void>>
   copyIssueLink(url: string): Promise<Result<void>>
+  copyMcpReference(reference: import('./mcpReference').McpReference): Promise<Result<void>>
   setDirty(dirty: boolean): void
 }

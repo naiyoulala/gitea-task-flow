@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
-import { ElTree, ElTreeV2, type TreeInstance, type TreeV2Instance } from 'element-plus'
+import { ElMessage, ElTree, ElTreeV2, type TreeInstance, type TreeV2Instance } from 'element-plus'
 import { webZoomFactor } from '../zoom'
 import { Folder, Flag, Plus, SetUp, User as UserIcon } from '@element-plus/icons-vue'
 import type { IssueChange, TreeNode } from '../../../shared/types'
@@ -134,7 +134,7 @@ let menuTrigger: HTMLElement | null = null
 function closeMenu(): void { menu.value = undefined }
 async function openMenu(event: MouseEvent, node: TreeNode): Promise<void> {
   closeMenu()
-  if (node.kind === 'project' || node.kind === 'repository') return
+  if (node.kind === 'repository') return
   event.preventDefault()
   menuTrigger = (event.target as HTMLElement).closest<HTMLElement>('[role="treeitem"]')
   const scale = webZoomFactor()
@@ -151,6 +151,28 @@ function issueMenuAction(action: 'copy' | 'open'): void {
   if (node?.kind !== 'issue') return
   if (action === 'open') emit('openTab', node)
   else emit('copyLink', node)
+}
+async function copyMcpReference(): Promise<void> {
+  const node = menu.value?.node
+  closeMenu()
+  if (!node) return
+  const repo = node.repo || store.context?.repo
+  const projects = props.tree.find(root => root.kind === 'repository' && root.repo === repo)?.children || props.tree
+  const project = projects.find(item => item.kind === 'project' && item.projectId === node.projectId)
+  const milestone = project?.children?.find(item => item.milestoneId === node.milestoneId)
+  if (!repo || !project || (node.kind !== 'project' && !milestone)) {
+    ElMessage.error('目录已更新，请重新选择要复制的项目。')
+    return
+  }
+  try {
+    const result = await window.taskflow.copyMcpReference({
+      repo, project: { id: project.projectId, title: project.label },
+      milestone: milestone && { id: milestone.milestoneId!, title: milestone.label },
+      issue: node.kind === 'issue' ? { number: node.issueNumber!, title: node.label } : undefined
+    })
+    if (result.ok) ElMessage.success('MCP 信息已复制')
+    else ElMessage.error(result.error.message)
+  } catch { ElMessage.error('复制 MCP 信息失败，请重试。') }
 }
 function focusMenuItem(direction: number): void {
   const items = [...(menuRef.value?.querySelectorAll<HTMLButtonElement>('button:not(:disabled)') || [])]
@@ -236,11 +258,10 @@ onBeforeUnmount(() => {
   </aside>
   <Teleport to="body">
     <div v-if="menu" ref="menuRef" class="tree-context-menu" role="menu" aria-label="目录操作" tabindex="-1" :style="{ left: `${menu.x}px`, top: `${menu.y}px` }" @keydown.down.prevent="focusMenuItem(1)" @keydown.up.prevent="focusMenuItem(-1)">
-      <template v-if="menu.node.kind === 'issue'">
-        <button role="menuitem" @click="issueMenuAction('copy')">复制Gitea链接地址</button>
-        <button role="menuitem" @click="issueMenuAction('open')">新标签页打开</button>
-      </template>
-      <button role="menuitem" :disabled="pending || !store.canWrite" @click="runMenu">{{ menu.node.kind === 'milestone' ? '新建工作内容' : menu.node.state === 'open' ? '关闭工作内容' : '重新打开工作内容' }}</button>
+      <button v-if="menu.node.kind === 'issue'" role="menuitem" @click="issueMenuAction('copy')">复制Gitea链接地址</button>
+      <button role="menuitem" @click="copyMcpReference">复制MCP信息</button>
+      <button v-if="menu.node.kind === 'issue'" role="menuitem" @click="issueMenuAction('open')">新标签页打开</button>
+      <button v-if="menu.node.kind !== 'project'" role="menuitem" :disabled="pending || !store.canWrite" @click="runMenu">{{ menu.node.kind === 'milestone' ? '新建工作内容' : menu.node.state === 'open' ? '关闭工作内容' : '重新打开工作内容' }}</button>
     </div>
   </Teleport>
 </template>

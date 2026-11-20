@@ -43,6 +43,7 @@ const api: TaskFlowApi = {
   setGroupState: (context, kind, original, closed) => ipcRenderer.invoke('taskflow:setGroupState', context, kind, original, closed),
   openExternal: url => ipcRenderer.invoke('taskflow:openExternal', url),
   copyIssueLink: url => ipcRenderer.invoke('taskflow:copyIssueLink', url),
+  copyMcpReference: reference => ipcRenderer.invoke('taskflow:copyMcpReference', reference),
   setDirty: dirty => ipcRenderer.send('taskflow:dirty', dirty)
 }
 if (process.argv.includes('--taskflow-dashboard-export')) {

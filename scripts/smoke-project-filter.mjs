@@ -76,10 +76,31 @@ try {
     const targetNumber = Number(await target.getAttribute('data-issue-number'))
     const targetUrl = `https://example.test/test/beta/issues/${targetNumber}`
     const heading = await page.locator('.detail-panel h2').innerText()
+    const projectPath = 'mcp: gitea-task-flow -> 项目: 同名项目'
+    const milestonePath = projectPath + ' -> 里程碑: 未分配里程碑'
+    for (const [kind, expectedText] of [
+      ['project', projectPath],
+      ['milestone', milestonePath],
+      ['issue', `${milestonePath} -> 工单: #${targetNumber} beta 工作 ${targetNumber}`]
+    ]) {
+      const row = page.locator(`.tree-node.${kind}[data-repo="test/beta"]`).first()
+      await row.click({ button: 'right' })
+      await page.getByRole('menuitem', { name: '复制MCP信息', exact: true }).click()
+      assert.equal(await page.evaluate(() => window.copiedIssueUrl), expectedText)
+    }
+    const treeMcpText = await page.evaluate(() => window.copiedIssueUrl)
+    const detailCopy = page.getByRole('button', { name: '复制MCP信息', exact: true })
+    await detailCopy.click()
+    const detailNumber = await page.locator('.detail-panel .issue-id').innerText()
+    assert.equal(await page.evaluate(() => window.copiedIssueUrl), `${milestonePath} -> 工单: ${detailNumber.match(/#\d+/)[0]} ${heading}`)
+    assert.equal(await page.locator('.detail-panel h2').innerText(), heading)
+    assert.equal(await page.locator('.comment-editor .ProseMirror').innerText(), '保留这份评论草稿')
     await target.click({ button: 'right' })
     const openTarget = page.getByRole('menuitem', { name: '新标签页打开', exact: true })
     await openTarget.click()
     await page.getByRole('heading', { name: `beta 工作 ${targetNumber}`, exact: true }).waitFor()
+    await detailCopy.click()
+    assert.equal(await page.evaluate(() => window.copiedIssueUrl), treeMcpText)
     await target.click({ button: 'right' })
     await openTarget.click()
     assert.equal(await page.getByRole('tab').count(), 2)
@@ -104,6 +125,9 @@ try {
       assert.equal(await menu.getByRole('menuitem').first().innerText(), '复制Gitea链接地址')
       await page.keyboard.press('ArrowDown')
       assert.equal(await page.getByRole('menuitem', { name: '复制Gitea链接地址', exact: true }).evaluate(node => node === document.activeElement), true)
+      await page.keyboard.press('ArrowDown')
+      assert.equal(await menu.getByRole('menuitem', { name: '复制MCP信息', exact: true }).evaluate(node => node === document.activeElement), true)
+      await page.keyboard.press('ArrowUp')
       await page.keyboard.press('Enter')
       await menu.waitFor({ state: 'hidden' })
       assert.equal(await page.evaluate(() => window.copiedIssueUrl), targetUrl)
@@ -182,7 +206,7 @@ try {
       await page.locator('.detail-tab.selected .tab-close').click()
       assert.equal(await buttons.count(), 8)
       await page.locator('.detail-scroll h2').waitFor()
-      await page.locator('.detail-panel > .el-loading-mask').waitFor({ state: 'hidden' })
+      await page.locator('.detail-panel > .el-loading-mask:visible').first().waitFor({ state: 'hidden' })
       await page.screenshot({ path: resolve('test-results/detail-tabs-wrapped.png'), animations: 'disabled' })
       const pinnedTitle = await buttons.nth(2).innerText()
       await buttons.nth(2).click({ button: 'right' })
