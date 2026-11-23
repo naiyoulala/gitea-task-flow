@@ -80,6 +80,30 @@ async function mint() {
   await page.getByText('通用 JSON 配置已复制', { exact: true }).waitFor()
   assert.ok(await app.evaluate((_, token) => JSON.parse(globalThis.copiedMcpConfig).mcpServers['gitea-task-flow'].headers.Authorization === 'Bearer ' + token, token))
   await page.getByRole('button', { name: '完成', exact: true }).click()
+  await page.getByRole('button', { name: '连接设置' }).click()
+  await section.locator('summary').click()
+  await section.getByRole('button', { name: '重置个人密钥' }).waitFor()
+  for (const theme of ['light', 'dark']) {
+    await page.emulateMedia({ colorScheme: theme })
+    await page.waitForFunction(value => document.documentElement.dataset.theme === value, theme)
+    await section.scrollIntoViewIfNeeded()
+    await section.evaluate(async el => {
+      await Promise.allSettled(el.getAnimations({ subtree: true }).filter(animation =>
+        animation.effect?.getComputedTiming().endTime !== Infinity).map(animation => animation.finished))
+    })
+    const network = await section.locator('.el-select__wrapper').boundingBox()
+    const port = await section.locator('.el-input-number').boundingBox()
+    assert.ok(Math.abs(network.y - port.y) < 1 && Math.abs(network.height - port.height) < 1)
+    assert.ok(await section.evaluate(el => el.scrollWidth <= el.clientWidth))
+    const bounds = await section.boundingBox()
+    const png = await app.evaluate(async ({ BrowserWindow }, bounds) => {
+      const rect = { x: Math.floor(bounds.x), y: Math.floor(bounds.y), width: Math.ceil(bounds.width), height: Math.ceil(bounds.height) }
+      return (await BrowserWindow.getAllWindows()[0].capturePage(rect, { stayHidden: true })).toPNG()
+    }, bounds)
+    await writeFile(join(directory, 'mcp-panel-' + theme + '.png'), Buffer.from(png))
+  }
+  await page.emulateMedia({ colorScheme: null })
+  await page.getByRole('button', { name: '完成', exact: true }).click()
   return token
 }
 async function connect(mode = 'legacy') {

@@ -449,7 +449,9 @@ async function runWorkflows() {
     await modeButton.click()
     const row = (number, repository = 'team/web') => page.locator(`.tree-node.issue[data-issue-number="${number}"][data-repo="${repository}"]`)
     await row(1).getByRole('checkbox').check()
+    await page.getByRole('button', { name: '批量操作1项', exact: true }).waitFor()
     await row(2).click()
+    await page.getByRole('button', { name: '批量操作2项', exact: true }).waitFor()
     const untouched = structuredClone(issues[2])
     const otherRepoOriginal = structuredClone(secondIssue)
     const begin = async name => {
@@ -522,22 +524,32 @@ async function runWorkflows() {
     })
   }
   const matchButton = page.getByRole('button', { name: '搜索匹配', exact: true })
-  assert.equal(await matchButton.innerText(), '智')
+  async function checkSearchButton(character) {
+    assert.equal(await matchButton.innerText(), character)
+    assert.equal(await matchButton.locator('svg').count(), 0)
+  }
+  await checkSearchButton('智')
   async function setSearchMode(label) {
     const inputRect = await searchBox.boundingBox(), buttonRect = await matchButton.boundingBox()
-    assert.ok(buttonRect.x >= inputRect.x + inputRect.width && Math.abs(inputRect.y + inputRect.height / 2 - buttonRect.y - buttonRect.height / 2) < 2)
+    const iconRect = await page.locator('.search-input .el-input__prefix .el-icon').boundingBox()
+    assert.ok(iconRect.x + iconRect.width <= buttonRect.x && buttonRect.x + buttonRect.width <= inputRect.x)
+    assert.ok(Math.abs(inputRect.y + inputRect.height / 2 - buttonRect.y - buttonRect.height / 2) < 2)
     await matchButton.click()
     const choice = page.getByRole('menuitem', { name: label, exact: true })
     await choice.hover()
     const description = await choice.getAttribute('aria-description')
     await page.waitForFunction(text => [...document.querySelectorAll('.el-popper.is-dark')].some(el =>
       el.textContent.trim() === text && el.getBoundingClientRect().width > 0 && getComputedStyle(el).opacity === '1'), description)
+    const selected = page.locator('.search-match-menu [aria-current="true"]')
+    const item = await selected.boundingBox(), text = await selected.locator('.search-mode-row > span').boundingBox()
+    const check = await selected.locator('.search-mode-check').boundingBox()
+    assert.ok(text.x - item.x <= 12 && check.x >= text.x + text.width)
     if (label === '连续包含') {
       await choice.waitFor()
       await screenshot('search-match-settings.png')
     }
     await choice.click()
-    assert.equal(await matchButton.innerText(), label[0])
+    await checkSearchButton(label[0])
     assert.equal(await matchButton.getAttribute('title'), '搜索匹配：' + label)
   }
   const searchTarget = page.locator('.tree-node.issue[data-issue-number="2"]')

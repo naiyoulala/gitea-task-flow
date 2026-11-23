@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { onMounted, ref } from 'vue'
 import { ElMessage } from 'element-plus'
-import { ArrowRight } from '@element-plus/icons-vue'
+import { ArrowRight, CopyDocument, Refresh } from '@element-plus/icons-vue'
 import type { McpStatus } from '../../../shared/types'
 import { unwrap } from '../store'
 
@@ -34,39 +34,53 @@ function copy(format: 'codex' | 'json') {
   <details class="mcp-settings">
     <summary>
       <strong>MCP 服务</strong>
-      <span v-if="status" class="listener-status" role="status">
-        <i :class="{ listening: status.endpoint }"/>{{ status.endpoint ? '正在监听' : status.error ? '监听失败' : '等待网络' }}
+      <span v-if="status" class="listener-status" :class="{ listening: status.endpoint, failed: !status.endpoint && status.error }" role="status">
+        <i aria-hidden="true"/>{{ status.endpoint ? '正在监听' : status.error ? '监听失败' : '等待网络' }}
       </span>
       <el-icon class="chevron"><ArrowRight/></el-icon>
     </summary>
     <div v-if="status" class="mcp-body">
-      <label for="mcp-interface">监听网卡</label>
-      <el-select id="mcp-interface" :model-value="status.address" :disabled="busy" aria-label="监听网卡" @change="listen">
-        <el-option v-for="item in status.interfaces" :key="item.address" :value="item.address" :label="item.name + ' · ' + item.address"/>
-      </el-select>
-      <label for="mcp-port">监听端口</label>
-      <el-input-number id="mcp-port" :model-value="status.port" :min="1" :max="65535" :precision="0" :controls="false" :disabled="busy"
-        aria-label="监听端口" :value-on-clear="status.port" @change="changePort"/>
-      <span>连接地址</span>
-      <div class="endpoint"><code>{{ status.endpoint || '—' }}</code><el-button link type="primary" :disabled="busy" @click="listen()">重试监听</el-button></div>
-      <p v-if="status.error" class="error" role="alert">{{ status.error }}</p>
-      <template v-if="status.login"><span>授权范围</span><div class="scope">{{ status.login }} · {{ status.repos.join('、') }}</div></template>
-      <p v-else>登录并勾选仓库后可生成个人密钥。</p>
-      <template v-if="status.login">
-        <span>个人密钥</span>
-        <div class="mcp-actions">
-          <el-button size="small" :disabled="busy" @click="issue">{{ status.hasKey ? '重置个人密钥' : '生成个人密钥' }}</el-button>
-          <el-button v-if="status.hasKey" size="small" :disabled="busy" @click="revoke">撤销密钥</el-button>
+      <div class="network">
+        <div class="listener-fields">
+          <div class="field">
+            <label for="mcp-interface">监听网卡</label>
+            <el-select id="mcp-interface" :model-value="status.address" :disabled="busy" aria-label="监听网卡" @change="listen">
+              <el-option v-for="item in status.interfaces" :key="item.address" :value="item.address" :label="item.name + ' · ' + item.address"/>
+            </el-select>
+          </div>
+          <div class="field">
+            <label for="mcp-port">监听端口</label>
+            <el-input-number id="mcp-port" :model-value="status.port" :min="1" :max="65535" :precision="0" :controls="false" :disabled="busy"
+              aria-label="监听端口" :value-on-clear="status.port" @change="changePort"/>
+          </div>
         </div>
-        <span>客户端配置</span>
-        <div class="mcp-actions">
-          <el-button size="small" :disabled="busy || !status.endpoint || !status.hasKey" @click="copy('codex')">复制 Codex 配置</el-button>
-          <el-button size="small" :disabled="busy || !status.endpoint || !status.hasKey" @click="copy('json')">复制通用 JSON</el-button>
+        <div class="field">
+          <div class="endpoint-heading"><span>连接地址</span><el-button link type="primary" :icon="Refresh" :disabled="busy" @click="listen()">重试监听</el-button></div>
+          <code class="endpoint">{{ status.endpoint || '—' }}</code>
         </div>
-      </template>
-      <template v-if="secret"><label for="mcp-secret">新密钥</label>
-        <el-input id="mcp-secret" :model-value="secret" readonly show-password type="password" aria-label="新生成的 MCP 密钥" @focus="($event.target as HTMLInputElement).select()"/>
-      </template>
+        <p v-if="status.error" class="error" role="alert">{{ status.error }}</p>
+      </div>
+      <div v-if="status.login" class="access">
+        <div class="access-row"><span>授权范围</span><span class="scope">{{ status.login }} · {{ status.repos.join('、') }}</span></div>
+        <div class="access-row">
+          <span>个人密钥</span>
+          <div class="mcp-actions">
+            <el-button size="small" :disabled="busy" @click="issue">{{ status.hasKey ? '重置个人密钥' : '生成个人密钥' }}</el-button>
+            <el-button v-if="status.hasKey" size="small" link type="danger" :disabled="busy" @click="revoke">撤销密钥</el-button>
+          </div>
+        </div>
+        <div v-if="secret" class="field"><label for="mcp-secret">新密钥</label>
+          <el-input id="mcp-secret" :model-value="secret" readonly show-password type="password" aria-label="新生成的 MCP 密钥" @focus="($event.target as HTMLInputElement).select()"/>
+        </div>
+        <div class="access-row">
+          <span>客户端配置</span>
+          <div class="mcp-actions">
+            <el-button size="small" :icon="CopyDocument" :disabled="busy || !status.endpoint || !status.hasKey" @click="copy('codex')">复制 Codex 配置</el-button>
+            <el-button size="small" :icon="CopyDocument" :disabled="busy || !status.endpoint || !status.hasKey" @click="copy('json')">复制通用 JSON</el-button>
+          </div>
+        </div>
+      </div>
+      <p v-else class="login-hint">登录并勾选仓库后可生成个人密钥。</p>
     </div>
     <p v-if="error" class="error" role="alert">{{ error }}</p>
   </details>
@@ -78,13 +92,35 @@ summary { display: flex; align-items: center; gap: 8px; cursor: pointer; font-si
 summary::-webkit-details-marker { display: none; }
 .listener-status { margin-left: auto; display: inline-flex; align-items: center; gap: 6px; font-size: 12px; color: var(--tf-secondary); }
 .listener-status i { width: 7px; height: 7px; border-radius: 50%; background: var(--tf-muted); }
-.listener-status i.listening { background: var(--el-color-success); }
+.listener-status.listening i { background: var(--el-color-success); }
+.listener-status.failed i { background: var(--el-color-danger); }
 .chevron { color: var(--tf-muted); }
 details[open] .chevron { transform: rotate(90deg); }
-.mcp-body { display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: 12px; align-items: center; margin-top: 14px; font-size: 13px; }
-.endpoint, .mcp-actions { display: flex; align-items: center; flex-wrap: wrap; gap: 6px; }
-.endpoint code, .scope { font-size: 12px; color: var(--tf-secondary); overflow-wrap: anywhere; }
-.mcp-body p { grid-column: 1 / -1; margin: 0; color: var(--tf-muted); }
-.mcp-settings .error { color: var(--el-color-danger); }
-.mcp-actions .el-button { margin: 0; }
+.mcp-body { container-type: inline-size; margin-top: 12px; border: 1px solid var(--tf-border); border-radius: 8px; font-size: 13px; line-height: 1.5; }
+.network, .access { display: grid; gap: 12px; padding: 14px; }
+.network { background: var(--tf-surface-soft); border-radius: inherit; }
+.network:not(:last-child) { border-radius: 8px 8px 0 0; }
+.listener-fields { display: grid; grid-template-columns: minmax(0, 1fr) 88px; gap: 12px; }
+.field { display: grid; min-width: 0; gap: 5px; }
+.field :is(.el-select, .el-input-number) { width: 100%; }
+.field :deep(.el-input-number .el-input__inner) { text-align: left; font-variant-numeric: tabular-nums; }
+.endpoint-heading, .mcp-actions { display: flex; align-items: center; gap: 8px; }
+.endpoint-heading { justify-content: space-between; }
+.endpoint-heading .el-button { font-size: 12px; }
+.endpoint { color: var(--tf-secondary); font: 12px/1.5 Consolas, monospace; overflow-wrap: anywhere; user-select: all; }
+.access, .login-hint { border-top: 1px solid var(--tf-divider); }
+.access-row { display: grid; grid-template-columns: 5em minmax(0, 1fr); gap: 10px; align-items: baseline; }
+.scope { color: var(--tf-secondary); overflow-wrap: anywhere; }
+.mcp-actions { flex-wrap: wrap; }
+.mcp-actions .el-button { margin: 0; min-height: 26px; }
+.login-hint, .error { margin: 0; color: var(--tf-muted); font-size: 12px; }
+.login-hint { padding: 10px 14px; }
+.error { color: var(--el-color-danger); }
+.mcp-settings > .error { margin-top: 8px; }
+@container (max-width: 340px) {
+  .access-row { grid-template-columns: minmax(0, 1fr); gap: 5px; }
+}
+@container (max-width: 260px) {
+  .listener-fields { grid-template-columns: minmax(0, 1fr); }
+}
 </style>

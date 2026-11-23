@@ -533,16 +533,17 @@ onBeforeUnmount(() => {
       <div class="header-separator"></div>
       <OverflowToolbar v-if="store.user" :items="toolbarItems">
         <template #search="{ setPopupOpen }">
-          <el-input v-model="filters.search" :prefix-icon="Search" clearable placeholder="搜索工作内容" title="搜索编号、标题、正文、评论及附件文件名" class="search-input" aria-label="搜索工作内容">
-            <template #append>
-              <el-dropdown trigger="click" placement="bottom-end" @command="searchMode = $event" @visible-change="setPopupOpen">
-                <button type="button" class="search-mode-button" aria-label="搜索匹配" :aria-description="searchModes[searchMode]" :title="`搜索匹配：${searchModes[searchMode]}`">{{ searchModes[searchMode][0] }}</button>
+          <el-input v-model="filters.search" clearable placeholder="搜索工作内容" title="搜索编号、标题、正文、评论及附件文件名" class="search-input" aria-label="搜索工作内容">
+            <template #prefix>
+              <el-icon aria-hidden="true"><Search/></el-icon>
+              <el-dropdown trigger="click" placement="bottom-start" popper-class="search-match-menu" @command="searchMode = $event" @visible-change="setPopupOpen">
+                <button type="button" class="search-mode-button" aria-label="搜索匹配" :aria-description="searchModes[searchMode]" :title="`搜索匹配：${searchModes[searchMode]}`" @click.stop>{{ searchModes[searchMode][0] }}</button>
                 <template #dropdown>
                   <div class="search-mode-heading">搜索匹配</div>
                   <el-dropdown-menu aria-label="搜索匹配">
-                    <el-dropdown-item v-for="(label, mode) in searchModes" :key="mode" class="search-mode-option" :command="mode" :aria-description="modeHelp[mode]" :aria-current="mode === searchMode">
+                    <el-dropdown-item v-for="(label, mode) in searchModes" :key="mode" :command="mode" :aria-description="modeHelp[mode]" :aria-current="mode === searchMode">
                       <el-tooltip :content="modeHelp[mode]" placement="right" :show-after="200" :enterable="false">
-                        <span class="search-mode-row"><span class="search-mode-check"><el-icon v-if="mode === searchMode"><Check/></el-icon></span>{{ label }}</span>
+                        <span class="search-mode-row"><span>{{ label }}</span><el-icon v-if="mode === searchMode" class="search-mode-check" aria-hidden="true"><Check/></el-icon></span>
                       </el-tooltip>
                     </el-dropdown-item>
                   </el-dropdown-menu>
@@ -677,13 +678,13 @@ onBeforeUnmount(() => {
 </template>
 
 <style scoped>
-.search-input :deep(.el-input-group__append) { padding: 0; }
-.search-mode-button { display: grid; place-items: center; width: 32px; height: 30px; padding: 0; border: 0; border-radius: 0 6px 6px 0; background: var(--tf-accent-soft); color: var(--tf-link); font-size: 13px; font-weight: 600; cursor: pointer; }
+.search-input :deep(.el-input__prefix-inner) { gap: 4px; }
+.search-mode-button { display: grid; place-items: center; width: 24px; height: 24px; padding: 0; border: 0; border-radius: 4px; background: var(--tf-accent-soft); color: var(--tf-link); font-size: 13px; font-weight: 600; cursor: pointer; }
 .search-mode-button:is(:hover, :focus-visible, [aria-expanded="true"]) { background: #3668db; color: white; }
-.search-mode-check { display: inline-flex; width: 20px; color: var(--el-color-primary); }
-.search-mode-heading { padding: 8px 16px 0; font-size: 12px; color: var(--tf-muted); }
-.search-mode-option.el-dropdown-menu__item { padding: 0; }
-.search-mode-row { display: flex; align-items: center; width: 100%; padding: 0 16px; }
+.search-mode-heading { padding: 8px 10px 0; font-size: 12px; color: var(--tf-muted); }
+:global(.search-match-menu .el-dropdown-menu__item) { padding-inline: 10px; }
+.search-mode-row { display: grid; grid-template-columns: 1fr 1em; align-items: center; gap: 8px; width: 100%; }
+.search-mode-row .search-mode-check { margin: 0; color: var(--el-color-primary); }
 .detail-tabs { display: flex; flex-wrap: wrap; flex-shrink: 0; position: relative; z-index: 2; border-bottom: 1px solid var(--tf-divider); background: var(--tf-surface-soft); }
 .detail-tab { display: flex; flex: none; max-width: min(210px, 100%); min-width: 0; align-items: center; border-right: 1px solid var(--tf-divider); border-bottom: 2px solid transparent; }
 .detail-tab.selected { border-bottom-color: var(--el-color-primary); background: var(--tf-surface); }

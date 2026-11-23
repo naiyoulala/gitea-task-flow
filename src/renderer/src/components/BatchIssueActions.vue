@@ -91,7 +91,7 @@ async function apply() {
 </script>
 <template>
   <el-dropdown class="batch-menu" trigger="click" :disabled="pending || !nodes.length" @command="choose">
-    <button type="button" aria-label="批量操作" title="批量操作" :disabled="pending || !nodes.length">已选 {{ nodes.length }} 项<el-icon><ArrowDown/></el-icon></button>
+    <button type="button" title="批量操作" :disabled="pending || !nodes.length">批量操作{{ nodes.length }}项<el-icon aria-hidden="true"><ArrowDown/></el-icon></button>
     <template #dropdown><el-dropdown-menu>
       <el-dropdown-item v-for="(label, key) in actions" :key="key" :command="key">{{ label }}</el-dropdown-item>
     </el-dropdown-menu></template>
