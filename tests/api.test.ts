@@ -155,9 +155,18 @@ describe('Gitea API', () => {
   })
   it('发表评论并按时间排序已有评论', async () => {
     const older = { id: 1, body: '早', created_at: '2026-11-01T00:00:00Z' }, newer = { id: 2, body: '晚', created_at: '2026-11-02T00:00:00Z' }
-    const { client, fetcher } = clientWith([response([]), response(issue), response([newer, older], 200, { 'x-total-count': '2' }), response(newer, 201)])
+    const { client, fetcher } = clientWith([response([]), response(issue), response([newer, older], 200, { 'x-total-count': '2' }), response([]), response(newer, 201)])
     expect((await client.detail('team/repo', 1)).comments.map(c => c.id)).toEqual([1, 2])
-    await client.addComment('team/repo', 1, '进展'); expect(JSON.parse(fetcher.mock.calls[3][1]!.body as string)).toEqual({ body: '进展' })
+    await client.addComment('team/repo', 1, '进展'); expect(JSON.parse(fetcher.mock.calls[4][1]!.body as string)).toEqual({ body: '进展' })
+  })
+  it('核对所属工作内容和评论后删除附件，重复删除无需再次写入', async () => {
+    const { client, fetcher } = clientWith([response([]), response([{ id: 8 }], 200, { 'x-total-count': '1' }), response([{ id: 42 }]), new Response(null, { status: 204 }), response([])])
+    await expect(client.deleteAttachment('team/repo', 3, 42, 8)).rejects.toMatchObject({ status: 404 })
+    await client.deleteAttachment('team/repo', 3, 42, 8)
+    await client.deleteAttachment('team/repo', 3, 42)
+    const deletions = fetcher.mock.calls.filter(([, options]) => options?.method === 'DELETE')
+    expect(deletions).toHaveLength(1)
+    expect(deletions[0][0]).toContain('/issues/comments/8/assets/42')
   })
   it('评论归属或原文不符时停止编辑和删除，服务端拒绝时不重复提交', async () => {
     const list = response([{ id: 8, body: '最新' }], 200, { 'x-total-count': '1' })

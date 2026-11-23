@@ -212,6 +212,11 @@ const methods = {
     writable(context); positive(number)
     return guard.write(context, () => service().uploadIssueImage(context.repo, number, image))
   },
+  deleteAttachment: (context: Context, number: number, id: number, commentId?: number) => {
+    writable(context); positive(number); positive(id)
+    if (commentId !== undefined) positive(commentId)
+    return guard.write(context, () => service().deleteAttachment(context.repo, number, id, commentId))
+  },
   uploadIssueAttachment: (context: Context, number: number, file: AttachmentUpload) => {
     writable(context); positive(number)
     return guard.write(context, () => service().uploadIssueAttachment(context.repo, number, file))

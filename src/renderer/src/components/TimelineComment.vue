@@ -7,6 +7,9 @@ import { plain, unwrap, useWorkspace } from '../store'
 import MarkdownEditor from './MarkdownEditor.vue'
 import MarkdownBody from './MarkdownBody.vue'
 import AttachmentButton from './AttachmentButton.vue'
+import AttachmentEditList from './AttachmentEditList.vue'
+import { useAttachmentRemoval } from '../useAttachmentRemoval'
+import { attachmentLinks, withoutAttachmentLinks } from '../attachmentLinks'
 import { useCommentImages } from '../useCommentImages'
 
 const props = defineProps<{ comment: Comment; number: number; baseUrl?: string; manageable: boolean; disabled: boolean }>()
@@ -16,7 +19,15 @@ const editing = ref(false), saving = ref(false), original = ref(''), draft = ref
 const input = ref<InstanceType<typeof MarkdownEditor>>()
 const attachments = useCommentImages(input, saving)
 watch(saving, value => emit('busy', value), { flush: 'sync' })
-const dirty = computed(() => editing.value && draft.value !== original.value)
+const { removed, toggle } = useAttachmentRemoval()
+const editableAssets = computed(() => {
+  const files = new Map((props.comment.assets || []).map(asset => [asset.id, asset]))
+  for (const { asset } of attachmentLinks(draft.value, store.issue?.assets || [], props.baseUrl)) files.set(asset.id, asset)
+  for (const asset of removed.value) files.set(asset.id, asset)
+  return [...files.values()]
+})
+const dirty = computed(() => editing.value && (draft.value !== original.value || removed.value.length > 0))
+const canSave = computed(() => dirty.value && (!!draft.value.trim() || removed.value.length > 0 && !original.value.trim()))
 watch(dirty, value => emit('dirty', value), { flush: 'sync' })
 watch(editing, value => emit('editing', value ? finishEditing : undefined), { flush: 'sync' })
 watch(() => props.manageable, allowed => { if (!allowed) editing.value = false })
@@ -28,6 +39,7 @@ onBeforeUnmount(() => {
 })
 
 function edit(): void {
+  removed.value = []
   original.value = draft.value = props.comment.body
   editing.value = true
 }
@@ -44,7 +56,7 @@ function current(context: Context, number: number): boolean {
   return store.detailContext?.generation === context.generation && store.detailContext.repo === context.repo && store.issue?.number === number
 }
 async function submit(deleting: boolean): Promise<void> {
-  if (!props.manageable || !store.detailContext || !store.canEditDetail || props.disabled || saving.value || (!deleting && !draft.value.trim())) return
+  if (!props.manageable || !store.detailContext || !store.canEditDetail || props.disabled || saving.value || (!deleting && !canSave.value)) return
   const context = plain(store.detailContext), number = props.number, id = props.comment.id
   const previous = deleting ? props.comment.body : original.value
   if (deleting) {
@@ -53,6 +65,7 @@ async function submit(deleting: boolean): Promise<void> {
     if (!current(context, number) || props.disabled || saving.value) return
   }
   saving.value = true
+  let deletingAttachments = false
   try {
     if (deleting) {
       unwrap(await window.taskflow.deleteComment(context, number, id, previous))
@@ -61,13 +74,39 @@ async function submit(deleting: boolean): Promise<void> {
       store.acceptComments(store.comments.filter(comment => comment.id !== id))
       ElMessage.success('评论已删除')
     } else {
-      const saved = unwrap(await window.taskflow.editComment(context, number, id, previous, draft.value))
+      let body = withoutAttachmentLinks(draft.value, removed.value, props.baseUrl)
+      // Gitea requires text on PATCH. Keep the file name for a link-only comment.
+      if (!body.trim() && draft.value.trim() && removed.value.length) body = removed.value.map(asset => asset.name).join('、')
+      const saved = body === previous ? plain(props.comment) : unwrap(await window.taskflow.editComment(context, number, id, previous, body))
       if (!current(context, number)) return
-      store.acceptComments(store.comments.map(comment => comment.id === id ? saved : comment))
+      original.value = draft.value = saved.body
+      const updateComment = () => store.acceptComments(store.comments.map(comment => comment.id === id ? { ...saved } : comment))
+      updateComment()
+      deletingAttachments = true
+      for (const asset of [...removed.value]) {
+        const native = saved.assets?.some(item => item.id === asset.id)
+        // Older uploads were attached to the issue, then linked in the comment.
+        const shared = !native && [store.issue?.body || '', ...store.comments.filter(comment => comment.id !== id).map(comment => comment.body)]
+          .some(text => attachmentLinks(text, [asset], props.baseUrl).length > 0)
+        if (!shared) {
+          unwrap(await window.taskflow.deleteAttachment(context, number, asset.id, native ? id : undefined))
+          if (!current(context, number)) return
+          if (native) {
+            saved.assets = saved.assets?.filter(item => item.id !== asset.id)
+            updateComment()
+          } else if (store.issue) {
+            store.acceptIssue({ ...store.issue, assets: store.issue.assets?.filter(item => item.id !== asset.id) }, false, context)
+          }
+        }
+        toggle(asset)
+      }
       editing.value = false
       ElMessage.success('评论已更新')
     }
-  } catch (error) { ElMessage.error((error as Error).message) }
+  } catch (error) {
+    const message = (error as Error).message
+    ElMessage.error(deletingAttachments ? `评论内容已保存，${removed.value.length} 个附件尚未确认删除，可重新保存。${message}` : message)
+  }
   finally { saving.value = false }
 }
 </script>
@@ -82,10 +121,11 @@ async function submit(deleting: boolean): Promise<void> {
     </div>
     <section v-if="editing" aria-label="编辑评论" class="inline-comment-editor">
       <MarkdownEditor ref="input" v-model="draft" :base-url="baseUrl" :issue-number="number" label="评论内容" placeholder="输入评论内容…" :disabled="saving || disabled" @files="attachments.upload"/>
+      <AttachmentEditList :assets="editableAssets" :removed="removed" :disabled="saving || disabled" @toggle="toggle"/>
       <div class="comment-edit-controls">
         <AttachmentButton :disabled="saving || disabled || !input?.ready" :loading="attachments.uploading.value" @files="attachments.upload"/>
         <el-button size="small" :disabled="saving" @click="editing = false">取消</el-button>
-        <el-button size="small" type="primary" :loading="saving" :disabled="disabled || !manageable || !dirty || !draft.trim()" @click="submit(false)">保存评论</el-button>
+        <el-button size="small" type="primary" :loading="saving" :disabled="disabled || !manageable || !canSave" @click="submit(false)">保存评论</el-button>
       </div>
     </section>
     <MarkdownBody v-else :text="comment.body" :attachments="comment.assets" :base-url="baseUrl" :issue-number="number"/>

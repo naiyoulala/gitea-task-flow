@@ -206,6 +206,15 @@ export class GiteaClient {
       return { changes: [] as TimelineEvent[], timelineWarning: error.status === 404 ? '当前 Gitea 未提供变更记录，仍可查看和发表讨论。' : '变更记录加载失败，请刷新重试；讨论仍可正常查看。' }
     })
     const [issue, comments, history] = await Promise.all([this.request<Issue>(path), this.list<Comment>(`${path}/comments`), timeline])
+    if (!issue.data.assets?.length) {
+      try {
+        const { data } = await this.request<Attachment[]>(path + '/assets')
+        if (Array.isArray(data)) issue.data.assets = data
+      } catch (error) {
+        if (!(error instanceof ApiError) || error.code === 'CANCELLED') throw error
+        if (error.status !== 404) history.timelineWarning = [history.timelineWarning, '正文附件加载失败，请刷新重试。'].filter(Boolean).join(' ')
+      }
+    }
     const order = (a: { created_at: string; id: number }, b: { created_at: string; id: number }) => Date.parse(a.created_at) - Date.parse(b.created_at) || a.id - b.id
     return { issue: issue.data, comments: comments.sort(order), changes: history.changes.filter(event => event.type !== 'comment').sort(order), timelineWarning: history.timelineWarning }
   }
@@ -263,6 +272,19 @@ export class GiteaClient {
   async deleteComment(repo: string, number: number, id: number, original: string): Promise<void> {
     const { path } = await this.checkedComment(repo, number, id, original)
     await this.request<void>(path, 'DELETE')
+  }
+  async deleteAttachment(repo: string, number: number, id: number, commentId?: number): Promise<void> {
+    const issues = this.repoPath(repo) + '/issues'
+    let owner = `${issues}/${number}`
+    if (commentId !== undefined) {
+      const comments = await this.list<Comment>(`${owner}/comments`)
+      if (!comments.some(comment => comment.id === commentId)) throw new ApiError('NOT_FOUND', '当前工作内容中找不到这条评论。', 404)
+      owner = `${issues}/comments/${commentId}`
+    }
+    const path = owner + '/assets'
+    const { data } = await this.request<Attachment[]>(path)
+    if (!Array.isArray(data)) throw new ApiError('FORMAT', '无法确认附件清单。')
+    if (data.some(asset => asset.id === id)) await this.request<void>(`${path}/${id}`, 'DELETE')
   }
   async uploadIssueImage(repo: string, number: number, input: ImageUpload): Promise<Attachment> {
     if (!input || typeof input.name !== 'string' || !IMAGE_MIME_TYPES.includes(input.mimeType)) throw new ApiError('VALIDATION', '请选择 PNG、JPEG、GIF 或 WebP 图片。')

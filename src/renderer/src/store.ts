@@ -200,6 +200,7 @@ export const useWorkspace = defineStore('workspace', () => {
   function acceptIssue(value: Issue, select = true, target = detailContext.value): void {
     if (!target) return
     const sameRepo = detailContext.value?.repo === target.repo && detailContext.value.generation === target.generation
+    if (sameRepo && issue.value?.number === value.number && value.assets === undefined && issue.value.assets) value = { ...value, assets: issue.value.assets }
     const list = workspaces.value[target.repo]?.snapshot ?? (sameRepo ? detailSnapshot.value : undefined)
     if (sameRepo && select && issue.value?.number !== value.number) clearDetail()
     if (sameRepo && (select || issue.value?.number === value.number)) issue.value = value

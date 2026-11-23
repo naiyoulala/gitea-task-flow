@@ -1,5 +1,6 @@
 import type { IncomingMessage, ServerResponse } from 'node:http'
 import { randomBytes, randomInt } from 'node:crypto'
+import { Writable } from 'node:stream'
 import { ApiError, normalizeBaseUrl } from '../main/api'
 import { changeScope, validState, type ChangeState, type ChangeStorage } from '../main/issueChanges'
 import { createOperations } from '../main/operations'
@@ -106,6 +107,16 @@ export function createWebApi(options: { publicOrigin?: string; allowedUrls: stri
         session = existing || newSession(defaultUrl)
         session.active++; session.lastUse = Date.now()
         const methods = session.backend.methods
+        if (method === 'downloadIssueAttachment') {
+          const attachment = await session.backend.prepareIssueAttachment(args[0], args[1], args[2])
+          await attachment.download(async body => {
+            response.setHeader('Content-Type', 'application/octet-stream')
+            response.setHeader('X-Content-Type-Options', 'nosniff')
+            await body.pipeTo(Writable.toWeb(response), { preventClose: true })
+          })
+          response.end()
+          return
+        }
         if (!Object.hasOwn(methods, method)) throw new ApiError('VALIDATION', '业务方法无效。')
         if (method === 'selectRepository' && Object.hasOwn(session.scopes, args[0])) {
           session.changes.seed(session.scopes[args[0]], baseline)
@@ -142,6 +153,8 @@ export function createWebApi(options: { publicOrigin?: string; allowedUrls: stri
         if (method === 'logout' && id) { remove(id); cookie(cookieName, ''); cookie(keyName, '') }
         response.end(JSON.stringify({ ok: true, data, sealedPassword: sealed, scopes: method === 'connect' ? session.scopes : undefined, updates: session.changes.updates(revisions || {}) }))
       } catch (error) {
+        if (response.headersSent || response.destroyed) { response.destroy(); return }
+        response.setHeader('Content-Type', 'application/json; charset=utf-8')
         response.statusCode = error instanceof ApiError ? error.status || 400 : 500
         response.end(JSON.stringify({ ok: false, error: error instanceof ApiError ? { code: error.code, message: error.message, status: error.status } : { code: 'INTERNAL', message: '操作未完成，请检查配置后重试。' } }))
       } finally { if (session) { session.active--; session.lastUse = Date.now() } }

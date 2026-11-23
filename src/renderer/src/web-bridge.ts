@@ -6,7 +6,8 @@ import { applyWebZoom } from './zoom'
 import { issueWindowHash } from '../../shared/issueWindow'
 import { dashboardImageName, dashboardJpegBytes } from '../../shared/dashboardExport'
 import { formatMcpReference } from '../../shared/mcpReference'
-import { ElMessage } from 'element-plus'
+import { attachmentFilename } from '../../shared/attachments'
+import { ElMessage, ElMessageBox } from 'element-plus'
 
 let scopes: Record<string, string> = {}
 let revisions: Record<string, number> = {}
@@ -82,7 +83,55 @@ async function changeConnection<T>(work: () => Promise<T>): Promise<T> {
 }
 let dirty = false
 window.addEventListener('beforeunload', event => { if (dirty) { event.preventDefault(); event.returnValue = '' } })
+
+const saveIssueAttachment: TaskFlowApi['saveIssueAttachment'] = async (context, number, uuid, suggestedName) => {
+  let name = attachmentFilename(suggestedName)
+  const browser = window as Window & { showSaveFilePicker?: (options: { suggestedName: string }) => Promise<FileSystemFileHandle> }
+  try {
+    let handle: FileSystemFileHandle | undefined
+    if (browser.showSaveFilePicker) {
+      // Open the picker while the click still has transient user activation.
+      try { handle = await browser.showSaveFilePicker({ suggestedName: name }) }
+      catch (error) {
+        if (!(error instanceof DOMException && error.name === 'SecurityError')) throw error
+      }
+    }
+    if (!handle) {
+      const answer = await ElMessageBox.prompt('文件名', '保存附件', {
+        inputValue: name, inputPattern: /\S/, inputErrorMessage: '请输入文件名',
+        confirmButtonText: '保存', cancelButtonText: '取消'
+      })
+      name = attachmentFilename(answer.value)
+    }
+    const response = await fetch('/__taskflow', {
+      method: 'POST', headers: { 'Content-Type': 'application/json', 'X-Taskflow-Client': 'web' },
+      body: JSON.stringify({ method: 'downloadIssueAttachment', args: [context, number, uuid] })
+    })
+    if (!response.ok) {
+      const result = await response.json()
+      throw new Error(result.error?.message || '附件下载失败。')
+    }
+    if (!response.body || response.headers.get('Content-Type') !== 'application/octet-stream') throw new Error('未收到附件文件。')
+    if (handle) {
+      const destination = await handle.createWritable()
+      await response.body.pipeTo(destination)
+      return { ok: true, data: true }
+    }
+    const url = URL.createObjectURL(await response.blob())
+    try {
+      const link = document.createElement('a')
+      link.href = url; link.download = name
+      document.body.appendChild(link); link.click(); link.remove()
+    } finally { setTimeout(() => URL.revokeObjectURL(url), 60_000) }
+    return { ok: true, data: 'download' }
+  } catch (error) {
+    if (error === 'cancel' || error === 'close' || error instanceof DOMException && error.name === 'AbortError') return { ok: true, data: false }
+    return { ok: false, error: { code: 'DOWNLOAD', message: (error as Error).message || '附件保存失败，请重试。' } }
+  }
+}
+
 const api: TaskFlowApi = {
+  saveIssueAttachment,
   issuePreview: (context, number) => call('issuePreview', context, number),
   openIssueWindow: async (context, number) => {
     try {
@@ -143,6 +192,7 @@ const api: TaskFlowApi = {
   deleteComment: (context, number, id, original) => call('deleteComment', context, number, id, original),
   uploadIssueImage: (context, number, image) => call('uploadIssueImage', context, number, image),
   uploadIssueAttachment: (context, number, file) => call('uploadIssueAttachment', context, number, file),
+  deleteAttachment: (context, number, id, commentId) => call('deleteAttachment', context, number, id, commentId),
   issueImage: (context, number, uuid) => call('issueImage', context, number, uuid),
   saveGroup: (context, kind, input, original) => call('saveGroup', context, kind, input, original),
   saveLabel: (context, input, original) => call('saveLabel', context, input, original),

@@ -129,6 +129,7 @@ function allowedInIssueWindow(target: IssueWindowTarget, name: string, args: unk
     case 'deleteComment':
     case 'addComment':
     case 'uploadIssueAttachment':
+    case 'deleteAttachment':
     case 'saveIssueAttachment':
       return args[1] === target.number
     case 'saveIssue':

@@ -8,7 +8,7 @@ import { linkedIssueTarget, type IssueWindowTarget } from '../../../shared/issue
 import { plain, useWorkspace } from '../store'
 import { openLinkedIssue } from '../useDetailTabs'
 import IssueLinkPreview from './IssueLinkPreview.vue'
-const props = defineProps<{ text: string; baseUrl?: string; issueNumber?: number; attachments?: Attachment[] }>()
+const props = defineProps<{ text: string; baseUrl?: string; issueNumber?: number; attachments?: Attachment[]; attachmentLabel?: string }>()
 const store = useWorkspace()
 const openTab = inject(openLinkedIssue, undefined)
 const previewSrc = ref('')
@@ -90,10 +90,12 @@ async function click(event: MouseEvent, assetUuid?: string): Promise<void> {
   try {
     const href = new URL(anchor.getAttribute('href') || '', props.baseUrl).href
     const uuid = assetUuid || attachmentId(href)
-    if (uuid && window.taskflow.saveIssueAttachment) {
+    if (uuid) {
       if (!store.detailContext || !props.issueNumber) return
-      const result = await window.taskflow.saveIssueAttachment(plain(store.detailContext), props.issueNumber, uuid)
+      const name = downloads.value.find(file => file.uuid === uuid)?.name || store.issue?.assets?.find(file => file.uuid === uuid)?.name || anchor.textContent?.trim() || '附件'
+      const result = await window.taskflow.saveIssueAttachment(plain(store.detailContext), props.issueNumber, uuid, name)
       if (!result.ok) ElMessage.error(result.error.message)
+      else if (result.data === 'download') ElMessage.success('已开始下载附件')
       else if (result.data) ElMessage.success('附件已保存')
       return
     }
@@ -108,9 +110,9 @@ async function click(event: MouseEvent, assetUuid?: string): Promise<void> {
   <IssueLinkPreview v-if="linkPreview" v-bind="linkPreview" :cached="cachedIssue"
     @enter="keepLink" @leave="leaveLink()" />
   <el-image-viewer v-if="previewSrc" :url-list="[previewSrc]" teleported hide-on-click-modal @close="previewSrc = ''" />
-  <ul v-if="downloads.length" class="comment-attachments" aria-label="评论附件">
+  <ul v-if="downloads.length" class="comment-attachments" :aria-label="attachmentLabel || '评论附件'">
     <li v-for="file in downloads" :key="file.id">
-      <a :href="file.href" target="_blank" rel="noopener noreferrer" @click="click($event, file.uuid)">
+      <a :href="file.href" @click.prevent="click($event, file.uuid)">
         <el-icon aria-hidden="true"><Paperclip/></el-icon>{{ file.name }}
       </a>
     </li>

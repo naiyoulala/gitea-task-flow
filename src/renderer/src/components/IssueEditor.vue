@@ -8,6 +8,9 @@ import IssueMetadataInput from './IssueMetadataInput.vue'
 import { readAttachment } from '../attachmentFiles'
 import MarkdownEditor from './MarkdownEditor.vue'
 import AttachmentButton from './AttachmentButton.vue'
+import AttachmentEditList from './AttachmentEditList.vue'
+import { useAttachmentRemoval } from '../useAttachmentRemoval'
+import { withoutAttachmentLinks } from '../attachmentLinks'
 import { DraftImages } from '../draftImages'
 const props = defineProps<{ modelValue: boolean; original?: Issue; field?: 'title' | 'body'; projectId?: number; milestoneId?: number }>()
 const emit = defineEmits<{ 'update:modelValue': [boolean]; saved: [Issue]; dirty: [boolean]; busy: [boolean] }>()
@@ -29,8 +32,10 @@ watch([focusRequested, titleInput, () => bodyInput.value?.ready], () => {
   focusRequested.value = false
 }, { flush: 'post' })
 const pendingImages = computed(() => images.count(form.body))
-const initial = ref(''), dirty = computed(() => createdPending.value || JSON.stringify(form) !== initial.value)
+const { removed, toggle } = useAttachmentRemoval()
+const initial = ref(''), dirty = computed(() => createdPending.value || removed.value.length > 0 || JSON.stringify(form) !== initial.value)
 function fill(issue?: Issue): void {
+  removed.value = []
   baseline.value = issue ? plain(issue) : undefined
   Object.assign(form, issueForm(issue))
   if (!issue) {
@@ -58,6 +63,7 @@ async function addFiles(files: File[]): Promise<void> {
 async function save(): Promise<boolean> {
   if (saving.value || conflict.value || !store.detailContext || !form.title.trim() || !store.canEditDetail) return false
   saving.value = true; emit('busy', true)
+  let deletingAttachments = false
   try {
     const context = plain(store.detailContext)
     if (!baseline.value && pendingImages.value) {
@@ -68,10 +74,39 @@ async function save(): Promise<boolean> {
       store.acceptIssue(plain(baseline.value), false)
     }
     if (pendingImages.value && baseline.value) await images.upload(() => form.body, body => { form.body = body }, image => store.uploadAttachment(context, baseline.value!.number, image))
-    const result = unwrap(await window.taskflow.saveIssue(context, plain(form), baseline.value ? plain(baseline.value) : undefined))
+    const input = plain(form)
+    input.body = withoutAttachmentLinks(input.body, removed.value, baseline.value?.html_url)
+    const result = unwrap(await window.taskflow.saveIssue(context, input, baseline.value ? plain(baseline.value) : undefined))
+    if (removed.value.length) {
+      deletingAttachments = true
+      if (!result.assets?.length) {
+        const current = store.detailContext?.repo === context.repo && store.detailContext.generation === context.generation && store.issue?.number === result.number
+        result.assets = (current ? store.issue?.assets : undefined) || baseline.value?.assets || []
+      }
+      form.body = input.body
+      baseline.value = plain(result)
+      initial.value = JSON.stringify(form)
+      store.acceptIssue(plain(result), false, context)
+      for (const asset of [...removed.value]) {
+        unwrap(await window.taskflow.deleteAttachment(context, result.number, asset.id))
+        result.assets = result.assets.filter(item => item.id !== asset.id)
+        baseline.value.assets = result.assets
+        store.acceptIssue(plain(result), false, context)
+        toggle(asset)
+      }
+    }
     await store.syncIssueChanges(context)
     initial.value = JSON.stringify(form); emit('dirty', false); emit('update:modelValue', false); emit('saved', result); ElMessage.success('工作内容已保存'); return true
-  } catch (error) { partialSave.value = error instanceof UiError && error.code === 'PARTIAL_SAVE'; conflict.value = partialSave.value || error instanceof UiError && error.code === 'CONFLICT'; ElMessage.error((error as Error).message); return false }
+  } catch (error) {
+    if (deletingAttachments && removed.value.length) {
+      ElMessage.error(`正文已保存，${removed.value.length} 个附件尚未确认删除，可重新保存。${(error as Error).message}`)
+    } else {
+      partialSave.value = error instanceof UiError && error.code === 'PARTIAL_SAVE'
+      conflict.value = partialSave.value || error instanceof UiError && error.code === 'CONFLICT'
+      ElMessage.error((error as Error).message)
+    }
+    return false
+  }
   finally { saving.value = false; emit('busy', false) }
 }
 async function close(done: () => void): Promise<void> {
@@ -115,6 +150,7 @@ defineExpose({ finishEditing })
         </el-form-item>
       </div>
       <el-form-item v-if="field !== 'title'" label="工作说明 · Markdown"><MarkdownEditor v-if="modelValue" ref="bodyInput" v-model="form.body" :base-url="baseline?.html_url" :issue-number="baseline?.number" class="issue-body-editor" label="工作说明" placeholder="目标、实施说明、验收标准…" :disabled="saving || !store.canEditDetail" @files="addFiles"/><div class="attachment-toolbar"><AttachmentButton :disabled="saving || !store.canEditDetail || !bodyInput?.ready" @files="addFiles"/><span class="image-draft-hint">{{ pendingImages ? `${pendingImages} 个附件待上传，保存时上传到 Gitea` : '支持选择、拖入或粘贴文件，保存时上传' }}</span></div></el-form-item>
+      <AttachmentEditList v-if="field === 'body'" :assets="baseline?.assets || []" :removed="removed" :disabled="saving || !store.canEditDetail" @toggle="toggle"/>
       <el-collapse v-if="preservedDraft"><el-collapse-item title="冲突前的草稿（供复制和合并）" name="draft"><el-input :model-value="preservedDraft" type="textarea" :rows="8" readonly /></el-collapse-item></el-collapse>
     </el-form>
     <template #footer>

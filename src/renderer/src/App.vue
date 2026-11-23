@@ -657,7 +657,7 @@ onBeforeUnmount(() => {
               <div v-if="inlineField === 'body'" id="issue-edit-body"></div>
               <template v-else>
                 <div class="section-label editable-heading"><span>工作说明</span><button v-if="store.canEditDetail" type="button" class="field-edit" aria-label="编辑工作说明" title="编辑工作说明" :disabled="pending" @click="editIssue('body')"><el-icon><Edit/></el-icon></button></div>
-                <MarkdownBody v-if="store.issue.body" :text="store.issue.body" :base-url="store.issue.html_url" :issue-number="store.issue.number"/><p v-else class="empty-description">暂无工作说明</p>
+                <MarkdownBody v-if="store.issue.body || store.issue.assets?.length" :text="store.issue.body || ''" :attachments="store.issue.assets" attachment-label="正文附件" :base-url="store.issue.html_url" :issue-number="store.issue.number"/><p v-else class="empty-description">暂无工作说明</p>
               </template>
               <div class="comments-heading"><strong>讨论与进展 <span>{{ store.comments.length }} 条讨论 · {{ store.changes.length }} 条变更</span></strong><span>更新于 {{ date(store.issue.updated_at) }}</span></div>
               <IssueTimeline :key="JSON.stringify([store.detailContext?.generation, store.detailContext?.repo, store.issue.number])" :issue="store.issue" :comments="store.comments" :changes="store.changes" :projects="store.detailSnapshot?.projects || []" :warning="store.timelineWarning" :comment-access="store.canEditDetail ? store.detailSnapshot?.commentAccess : undefined" :disabled="pending || !!inlineField" @dirty="commentEditDirty = $event" @editing="finishCommentEdit = $event" @busy="mutating = $event"/>

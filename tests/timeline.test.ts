@@ -13,13 +13,15 @@ describe('工作内容变更记录', () => {
       const url = new URL(String(value)), page = Number(url.searchParams.get('page'))
       if (url.pathname.endsWith('/timeline')) return json(page === 1 ? [{ ...event, id: 12, type: 'comment' }, { ...event, id: 11 }] : [event], 3)
       if (url.pathname.endsWith('/comments')) return json([{ ...event, id: page, body: `评论 ${page}` }], 2)
+      if (url.pathname.endsWith('/assets')) return json([{ id: 12, name: '记录.txt' }])
       return json(issue)
     })
     const detail = await new GiteaClient(connection, fetcher).detail('team/repo', 1)
     expect(detail.changes.map(item => item.id)).toEqual([10, 11])
     expect(detail.comments.map(item => item.id)).toEqual([1, 2])
     expect(detail.timelineWarning).toBeUndefined()
-    expect(fetcher).toHaveBeenCalledTimes(5)
+    expect(detail.issue.assets).toEqual([{ id: 12, name: '记录.txt' }])
+    expect(fetcher).toHaveBeenCalledTimes(6)
   })
   it.each([403, 404, 500])('时间线返回 %s 时保留详情和评论，恢复后清除提示', async status => {
     let failed = true

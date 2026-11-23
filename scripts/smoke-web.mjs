@@ -36,6 +36,7 @@ let failTimeline = false
 const imageFiles = new Map()
 const commentFiles = new Map()
 let failNextImage = false
+let failDeleteAsset
 let writes = 0
 let failNextLabels = false
 const issueQueries = []
@@ -80,7 +81,25 @@ const mock = createHttpServer(async (req, res) => {
     }
     res.setHeader('Content-Type', file.type); res.end(file.bytes); return
   }
+  const commentAssetsPath = path.match(/\/issues\/comments\/(\d+)\/assets(?:\/(\d+))?$/)
+  if (commentAssetsPath) {
+    const comment = comments.find(item => item.id === Number(commentAssetsPath[1]))
+    if (!comment) return send({}, 404)
+    if (req.method === 'GET') return send(comment.assets || [])
+    if (req.method === 'DELETE') {
+      comment.assets = comment.assets.filter(asset => asset.id !== Number(commentAssetsPath[2]))
+      return send(null, 204)
+    }
+  }
   if (req.method === 'GET' && path.endsWith('/assets')) return send([...imageFiles.values()].filter(file => path.endsWith(`/issues/${file.number}/assets`)).map(file => file.attachment))
+  const issueAssetPath = path.match(/\/issues\/(\d+)\/assets\/(\d+)$/)
+  if (req.method === 'DELETE' && issueAssetPath) {
+    const file = [...imageFiles.values()].find(file => file.number === Number(issueAssetPath[1]) && file.attachment.id === Number(issueAssetPath[2]))
+    if (!file) return send({}, 404)
+    if (failDeleteAsset === file.attachment.id) { failDeleteAsset = undefined; return send({}, 500) }
+    imageFiles.delete(file.attachment.uuid)
+    return send(null, 204)
+  }
   if (req.method !== 'GET') {
     writes++
     const chunks = []; for await (const chunk of req) chunks.push(chunk)
@@ -195,6 +214,58 @@ async function screenshot(name) {
   if (application) await captureElectronWindow(application, path)
   else await page.screenshot({ path, animations: 'disabled' })
 }
+async function verifyWebAttachmentSave(link, filename, bytes) {
+  const workspaceUrl = page.url()
+  const opened = []
+  const onPopup = popup => opened.push(popup)
+  page.on('popup', onPopup)
+  const transfers = []
+  const record = request => {
+    if (request.url().endsWith('/__taskflow') && request.postDataJSON()?.method === 'downloadIssueAttachment') transfers.push(request)
+  }
+  page.on('request', record)
+  await page.evaluate(() => {
+    window.originalPicker = Object.getOwnPropertyDescriptor(window, 'showSaveFilePicker')
+    window.pickerCalls = []
+    window.savedBytes = []
+    Object.defineProperty(window, 'showSaveFilePicker', { configurable: true, value: async options => {
+      window.pickerCalls.push(options.suggestedName)
+      if (window.pickerCalls.length === 1) throw new DOMException('取消', 'AbortError')
+      return { createWritable: async () => new WritableStream({ write: chunk => { window.savedBytes.push(...chunk) } }) }
+    } })
+  })
+  try {
+    await link.click()
+    assert.deepEqual(await page.evaluate(() => window.pickerCalls), [filename])
+    assert.equal(transfers.length, 0)
+    await link.click()
+    await page.waitForFunction(size => window.savedBytes.length === size, bytes.length)
+    assert.deepEqual(Buffer.from(await page.evaluate(() => window.savedBytes)), bytes)
+    assert.equal(transfers.length, 1)
+    await page.evaluate(() => Object.defineProperty(window, 'showSaveFilePicker', { configurable: true, value: undefined }))
+    await link.click()
+    const prompt = page.getByRole('dialog', { name: '保存附件' })
+    await prompt.getByRole('button', { name: '取消' }).click()
+    assert.equal(transfers.length, 1)
+    await link.click()
+    assert.equal(await prompt.getByRole('textbox').inputValue(), filename)
+    const renamed = '另存-' + filename
+    await prompt.getByRole('textbox').fill(renamed)
+    const [download] = await Promise.all([page.waitForEvent('download'), prompt.getByRole('button', { name: '保存', exact: true }).click()])
+    assert.equal(download.suggestedFilename(), renamed)
+    assert.deepEqual(await readFile(await download.path()), bytes)
+    assert.equal(page.url(), workspaceUrl)
+    assert.deepEqual(opened.map(popup => popup.url()), [])
+  } finally {
+    page.off('request', record)
+    page.off('popup', onPopup)
+    await page.evaluate(() => {
+      delete window.showSaveFilePicker
+      if (window.originalPicker) Object.defineProperty(window, 'showSaveFilePicker', window.originalPicker)
+      delete window.originalPicker; delete window.savedBytes; delete window.pickerCalls
+    })
+  }
+}
 async function runWorkflows() {
   await new Promise(resolve => mock.listen(0, '127.0.0.1', resolve))
   const issueBase = `http://127.0.0.1:${mock.address().port}/team/web/issues/`
@@ -206,6 +277,20 @@ async function runWorkflows() {
   issue.body += `\n\n[关联工作](${issueBase}2)`
   otherIssue.html_url = issueBase + '2'
   otherIssue.body = `查看原始需求。\n\n![image.png](/attachments/${previewUuid})`
+  if (process.argv.includes('--attachment-edit')) {
+    issue.html_url = issueBase + '1'
+    issue.body = ''
+    for (const [id, name] of [[51, '清单.csv'], [52, '说明.pdf'], [53, '评论上传.txt'], [54, '原生评论.zip']]) {
+      const uuid = 'af200000-0000-4000-8000-' + String(id).padStart(12, '0')
+      const attachment = { id, name, uuid, size: 4, browser_download_url: new URL('/attachments/' + uuid, issueBase).href }
+      if (id !== 54) imageFiles.set(uuid, { attachment, number: 1, bytes: Buffer.from('body'), type: 'application/octet-stream' })
+      else {
+        commentFiles.set(uuid, { bytes: Buffer.from('note'), type: 'application/octet-stream' })
+        comments.push({ id: 95, user, body: '请查收 [文件](/attachments/af200000-0000-4000-8000-000000000053)', assets: [attachment], created_at: issue.created_at, updated_at: issue.updated_at })
+      }
+    }
+    issue.comments = 1
+  }
   await mkdir(output, { recursive: true })
   let url
   if (desktop) {
@@ -270,6 +355,55 @@ async function runWorkflows() {
   await screenshot('login-repository.png')
   await dialog.getByRole('button', { name: '保存并连接' }).click()
   const firstIssue = page.locator('.tree-node.issue[data-issue-number="1"]')
+  if (process.argv.includes('--attachment-edit')) {
+    await firstIssue.click()
+    const issueAttachments = page.getByRole('list', { name: '正文附件', exact: true })
+    await issueAttachments.getByRole('link', { name: '清单.csv' }).waitFor()
+    if (!desktop) {
+      await verifyWebAttachmentSave(issueAttachments.getByRole('link', { name: '清单.csv' }), '清单.csv', Buffer.from('body'))
+      await verifyWebAttachmentSave(page.getByRole('list', { name: '评论附件' }).getByRole('link', { name: '原生评论.zip' }), '原生评论.zip', Buffer.from('note'))
+    }
+    const editBody = page.getByRole('button', { name: '编辑工作说明' })
+    const editor = page.getByRole('region', { name: '编辑工作内容 #1' })
+    const remove = (region, name) => region.getByRole('button', { name: '删除附件 ' + name, exact: true }).click()
+    await editBody.click()
+    await remove(editor, '清单.csv')
+    await editor.getByRole('button', { name: '取消', exact: true }).click()
+    await issueAttachments.getByRole('link', { name: '清单.csv' }).waitFor()
+    await editBody.click()
+    await remove(editor, '清单.csv')
+    await remove(editor, '说明.pdf')
+    failDeleteAsset = 52
+    const save = editor.getByRole('button', { name: '保存', exact: true })
+    await save.click()
+    await editor.getByText('清单.csv', { exact: true }).waitFor({ state: 'hidden' })
+    await save.click()
+    await editor.waitFor({ state: 'hidden' })
+    await issueAttachments.getByRole('link', { name: '评论上传.txt' }).waitFor()
+    assert.equal(await issueAttachments.getByRole('link').count(), 1)
+    const comment = page.locator('.timeline-entry.comment[data-event-id="95"]')
+    await comment.getByRole('button', { name: '编辑评论' }).click()
+    await remove(comment, '原生评论.zip')
+    await comment.getByRole('button', { name: '撤销删除 原生评论.zip' }).click()
+    await remove(comment, '评论上传.txt')
+    await comment.getByRole('button', { name: '取消', exact: true }).click()
+    await comment.getByRole('link', { name: '文件' }).waitFor()
+    await comment.getByRole('button', { name: '编辑评论' }).click()
+    await remove(comment, '原生评论.zip')
+    await remove(comment, '评论上传.txt')
+    await comment.getByRole('button', { name: '保存评论' }).click()
+    await comment.getByRole('button', { name: '编辑评论' }).waitFor()
+    assert.equal(comments[0].body.trim(), '请查收')
+    assert.deepEqual(comments[0].assets, [])
+    assert.equal([...imageFiles.values()].some(file => file.number === 1), false)
+    await page.reload()
+    await firstIssue.click()
+    await comment.getByText('请查收', { exact: true }).waitFor()
+    assert.equal(await issueAttachments.count(), 0)
+    assert.deepEqual(errors, [])
+    console.log('Attachment display, cancel, undo, partial failure, retry, comment link cleanup and persistence passed.')
+    return
+  }
   if (process.argv.includes('--closed-milestone')) {
     await firstIssue.waitFor()
     const archived = { ...issue, id: 4, number: 4, state: 'closed', title: '已关闭的历史工作', updated_at: '2020-01-01T00:00:00Z' }
@@ -1026,15 +1160,7 @@ async function runWorkflows() {
     await page.getByText('目标不存在或当前账号无权访问。', { exact: true }).waitFor()
     assert.deepEqual(await readFile(filePath), bytes)
   } else {
-    // Emulate a browser already signed into the mock Gitea, scoped to this attachment.
-    const context = page.context()
-    await context.route(logFile.browser_download_url, route => route.continue({ headers: {
-      ...route.request().headers(), authorization: 'Basic ' + Buffer.from('webtester:web-fixture-secret').toString('base64')
-    } }))
-    const [download] = await Promise.all([context.waitForEvent('download'), downloadLink.click()])
-    assert.equal(download.suggestedFilename(), logFile.name)
-    assert.deepEqual(await readFile(await download.path()), bytes)
-    await context.unroute(logFile.browser_download_url)
+    await verifyWebAttachmentSave(downloadLink, logFile.name, bytes)
   }
   // Repository label definitions are managed from the project configuration dialog.
   await page.getByRole('button', { name: '项目配置', exact: true }).click()

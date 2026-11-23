@@ -80,9 +80,10 @@ export interface TaskFlowApi {
   deleteComment(context: Context, number: number, id: number, original: string): Promise<Result<void>>
   uploadIssueImage(context: Context, number: number, image: ImageUpload): Promise<Result<Attachment>>
   uploadIssueAttachment(context: Context, number: number, file: AttachmentUpload): Promise<Result<Attachment>>
+  deleteAttachment(context: Context, number: number, id: number, commentId?: number): Promise<Result<void>>
   issueImage(context: Context, number: number, uuid: string): Promise<Result<string>>
   /** Desktop capability. Web opens attachments through the browser. */
-  saveIssueAttachment?(context: Context, number: number, uuid: string): Promise<Result<boolean>>
+  saveIssueAttachment(context: Context, number: number, uuid: string, suggestedName: string): Promise<Result<boolean | 'download'>>
   saveGroup(context: Context, kind: 'project' | 'milestone', input: GroupInput, original?: Project | Milestone): Promise<Result<Project | Milestone>>
   saveLabel(context: Context, input: LabelInput, original?: Label): Promise<Result<Label>>
   setGroupState(context: Context, kind: 'project' | 'milestone', original: Project | Milestone, closed: boolean): Promise<Result<Project | Milestone>>

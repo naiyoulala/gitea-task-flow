@@ -1,14 +1,10 @@
 import { randomUUID } from 'node:crypto'
 import { open, rename, unlink } from 'node:fs/promises'
-import { dirname, join, win32 } from 'node:path'
+import { dirname, join } from 'node:path'
 import { Writable } from 'node:stream'
 import { ApiError } from './api'
 
-export function attachmentFilename(name: string): string {
-  const filename = win32.basename(name || '').replace(/[<>:"|?*\x00-\x1f]/g, '_').replace(/[. ]+$/, '')
-  if (!filename) return '附件'
-  return /^(con|prn|aux|nul|com[1-9]|lpt[1-9])(\.|$)/i.test(filename) ? `_${filename}` : filename
-}
+export { attachmentFilename } from '../shared/attachments'
 
 export async function saveAttachmentFile(destination: string, download: (consume: (body: ReadableStream<Uint8Array>) => Promise<void>) => Promise<void>): Promise<void> {
   const temporary = join(dirname(destination), `.taskflow-${randomUUID()}.part`)
