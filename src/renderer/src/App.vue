@@ -149,7 +149,7 @@ const displayName = computed(() => store.user?.full_name?.trim() || store.user?.
 const activeRepository = computed(() => store.context?.repo || store.config?.repository || '')
 const filters = reactive<IssueFilter>({ state: 'open', search: '', assignees: [], labelIds: [], milestoneIds: [] })
 const searchMode = ref<IssueSearchMode>('smart')
-const searchModes = { smart: '智能匹配', contains: '连续包含', exact: '精准匹配名称' } as const
+const searchModes = { smart: '智能匹配', contains: '连续包含', exact: '精确匹配' } as const
 const modeHelp = {
   smart: '支持缩写和按顺序跳字，例如“网连”可找到“网关连接”。',
   contains: '搜索词必须连续出现，例如“101”不能匹配“1001”。',
@@ -679,7 +679,8 @@ onBeforeUnmount(() => {
 
 <style scoped>
 .search-input :deep(.el-input__prefix-inner) { gap: 4px; }
-.search-mode-button { display: grid; place-items: center; width: 24px; height: 24px; padding: 0; border: 0; border-radius: 4px; background: var(--tf-accent-soft); color: var(--tf-link); font-size: 13px; font-weight: 600; cursor: pointer; }
+.search-mode-button { display: grid; place-items: center; width: 24px; height: 24px; padding: 0; border: 0; border-radius: 4px; background: var(--search-mode-bg, var(--tf-accent-soft)); color: var(--tf-link); font-size: 13px; font-weight: 600; cursor: pointer; }
+:global(html[data-theme="light"] .search-mode-button) { --search-mode-bg: #e1ebff; }
 .search-mode-button:is(:hover, :focus-visible, [aria-expanded="true"]) { background: #3668db; color: white; }
 .search-mode-heading { padding: 8px 10px 0; font-size: 12px; color: var(--tf-muted); }
 :global(.search-match-menu .el-dropdown-menu__item) { padding-inline: 10px; }

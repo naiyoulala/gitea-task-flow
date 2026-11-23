@@ -557,7 +557,7 @@ async function runWorkflows() {
   await searchTarget.waitFor({ state: 'hidden' })
   await searchBox.fill('exception_log')
   await searchTarget.waitFor()
-  await setSearchMode('精准匹配名称')
+  await setSearchMode('精确匹配')
   await searchTarget.waitFor({ state: 'hidden' })
   await searchBox.fill('GATEWAY_EXCEPTION_LOG.PNG')
   await searchTarget.waitFor()
