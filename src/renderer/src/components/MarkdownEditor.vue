@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { onBeforeUnmount, onMounted, ref, watch } from 'vue'
+import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { Editor, defaultValueCtx, editorViewCtx, editorViewOptionsCtx, rootCtx, serializerCtx } from '@milkdown/kit/core'
 import { commonmark } from '@milkdown/kit/preset/commonmark'
 import { gfm } from '@milkdown/kit/preset/gfm'
@@ -9,21 +9,25 @@ import { TextSelection } from '@milkdown/kit/prose/state'
 import type { EditorView } from '@milkdown/kit/prose/view'
 import { insert, replaceAll } from '@milkdown/kit/utils'
 import '@milkdown/kit/prose/view/style/prosemirror.css'
+import MarkdownBody from './MarkdownBody.vue'
 
-const props = defineProps<{ modelValue: string; label: string; placeholder: string; disabled?: boolean }>()
+const props = defineProps<{ modelValue: string; label: string; placeholder: string; disabled?: boolean; baseUrl?: string; issueNumber?: number }>()
 const emit = defineEmits<{ 'update:modelValue': [string]; files: [File[]] }>()
 const host = ref<HTMLDivElement>(), ready = ref(false)
+const source = ref<HTMLTextAreaElement>()
+const modes = ['可视化编辑', '源码', '预览'] as const
+const mode = ref<typeof modes[number]>('可视化编辑')
 let editor: Editor | undefined
 let markdown = ''
 let replacing = false
 
 function syncModel(value: string): void {
-  if (!ready.value || value === markdown) return
+  if (mode.value !== '可视化编辑' || !ready.value || value === markdown) return
   markdown = value
   replacing = true
   try { editor?.action(replaceAll(value, true)) } finally { replacing = false }
 }
-watch(() => props.modelValue, syncModel)
+watch([() => props.modelValue, mode], ([value]) => syncModel(value))
 watch(() => props.disabled, () => {
   if (ready.value) editor?.action(ctx => ctx.get(editorViewCtx).setProps({ editable: () => !props.disabled }))
 })
@@ -53,7 +57,7 @@ onMounted(async () => {
       dispatchTransaction(this: EditorView, transaction) {
         const previous = this.state.doc
         this.updateState(this.state.apply(transaction))
-        if (!ready.value || replacing || previous.eq(this.state.doc)) return
+        if (!ready.value || mode.value !== '可视化编辑' || replacing || previous.eq(this.state.doc)) return
         // Publish synchronously so an immediate save includes the last keystroke.
         const doc = this.state.doc
         markdown = doc.childCount === 1 && doc.firstChild?.type.name === 'paragraph' && !doc.firstChild.content.size
@@ -75,9 +79,23 @@ onBeforeUnmount(() => {
 })
 
 function focus(): void {
-  if (ready.value && !props.disabled) editor?.action(ctx => ctx.get(editorViewCtx).focus())
+  if (props.disabled) return
+  if (mode.value === '源码') source.value?.focus()
+  else if (mode.value === '可视化编辑' && ready.value) editor?.action(ctx => ctx.get(editorViewCtx).focus())
 }
 function attachmentInserter() {
+  if (mode.value === '预览') return
+  if (mode.value === '源码') {
+    const input = source.value
+    if (!input) return
+    let start = input.selectionStart, end = input.selectionEnd
+    return (value: string) => {
+      if (!input.isConnected) return
+      input.setRangeText(value, start, end, 'end')
+      start = end = input.selectionEnd
+      emit('update:modelValue', input.value)
+    }
+  }
   if (!ready.value || !editor) return
   return editor.action(ctx => {
     const view = ctx.get(editorViewCtx)
@@ -104,20 +122,36 @@ function receiveFiles(event: ClipboardEvent | DragEvent): void {
   event.stopPropagation()
   if (ready.value && !props.disabled) emit('files', Array.from(data.files))
 }
-defineExpose({ attachmentInserter, focus, ready })
+defineExpose({ attachmentInserter, focus, ready: computed(() => ready.value && mode.value !== '预览') })
 </script>
 <template>
   <div class="md-editor" :class="{ 'is-disabled': disabled }">
-    <div ref="host" class="md-content" @paste.capture="receiveFiles" @drop.capture="receiveFiles" @dragover.prevent @click.capture="($event.target as Element).closest('a') && $event.preventDefault()"></div>
+    <div class="md-modes" role="group" :aria-label="label + '显示模式'">
+      <button v-for="item in modes" :key="item" type="button" :disabled="disabled || !ready" :aria-pressed="mode === item" @click="mode = item">{{ item }}</button>
+    </div>
+    <div v-show="mode === '可视化编辑'" ref="host" class="md-content" @paste.capture="receiveFiles" @drop.capture="receiveFiles" @dragover.prevent @click.capture="($event.target as Element).closest('a') && $event.preventDefault()"></div>
+    <textarea v-if="mode === '源码'" ref="source" class="md-source" :value="modelValue" :aria-label="label + ' Markdown 源码'" :placeholder="placeholder" :disabled="disabled"
+      @input="emit('update:modelValue', ($event.target as HTMLTextAreaElement).value)" @paste.capture="receiveFiles" @drop.capture="receiveFiles" @dragover.prevent></textarea>
+    <div v-if="mode === '预览'" class="md-preview" role="region" :aria-label="label + '预览'">
+      <MarkdownBody v-if="modelValue.trim()" :text="modelValue" :base-url="baseUrl" :issue-number="issueNumber"/>
+      <span v-else class="muted">暂无内容</span>
+    </div>
   </div>
 </template>
 <style scoped>
 .md-editor { width:100%; min-width:0; border:1px solid var(--tf-border); border-radius:7px; background:var(--tf-surface); overflow:hidden }
 .md-editor:focus-within { border-color:var(--el-color-primary) }
 .is-disabled { opacity:.7 }
-.md-content :deep(.ProseMirror) { min-height:3.8em; max-height:9em; overflow:auto; padding:7px 12px; outline:none; font-size:14px; line-height:1.6 }
-.issue-body-editor :deep(.ProseMirror) {
-  height: clamp(7em, min(calc(var(--app-viewport-height, 100dvh) * 0.33), calc(var(--app-viewport-height, 100dvh) - 510px)), 25em);
+.md-modes { display:flex; align-items:center; gap:3px; padding:3px 6px; border-bottom:1px solid var(--tf-divider); background:var(--tf-surface-soft) }
+.md-modes button { padding:2px 8px; border:0; border-radius:4px; background:transparent; color:var(--tf-secondary); font:inherit; font-size:12px; line-height:20px; cursor:pointer }
+.md-modes button:is(:hover, [aria-pressed="true"]) { background:var(--tf-accent-soft); color:var(--tf-link) }
+.md-modes button[aria-pressed="true"] { font-weight:600 }
+.md-modes button:focus-visible { outline:2px solid var(--el-color-primary); outline-offset:-2px }
+.md-source { display:block; width:100%; resize:vertical; border:0; background:var(--tf-surface); color:var(--tf-text); font-family:Consolas, monospace }
+.md-content :deep(.ProseMirror), .md-source, .md-preview { min-height:var(--md-min-height, 3.8em); max-height:var(--md-max-height, 9em); overflow:auto; padding:7px 12px; outline:none; font-size:14px; line-height:1.6 }
+.comment-editor .md-editor { --md-min-height:calc(4lh + 14px); --md-max-height:12em }
+.issue-body-editor :deep(.ProseMirror), .issue-body-editor .md-source, .issue-body-editor .md-preview {
+  height: clamp(7em, min(calc(var(--app-viewport-height, 100dvh) * 0.33), calc(var(--app-viewport-height, 100dvh) - 544px)), 25em);
   min-height: 0;
   max-height: none;
   overscroll-behavior-y: contain;

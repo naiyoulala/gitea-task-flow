@@ -107,6 +107,15 @@ export function useDetailTabs(scrollArea: Ref<HTMLElement | undefined>) {
     tabs.value = others
     persist()
   }
+  function moveTab(item: DetailTab, target: DetailTab): void {
+    const from = tabs.value.indexOf(item), to = tabs.value.indexOf(target)
+    if (from < 1 || to < 1 || from === to || item.pinned !== target.pinned) return
+    const ordered = tabs.value.slice()
+    ordered.splice(from, 1)
+    ordered.splice(to, 0, item)
+    tabs.value = ordered
+    persist()
+  }
   async function removeUnpinned(): Promise<void> {
     const remaining = tabs.value.filter(item => item === fixed.value || item.pinned)
     const loading = remaining.includes(active.value) ? undefined : show(remaining[remaining.length - 1])
@@ -156,5 +165,5 @@ export function useDetailTabs(scrollArea: Ref<HTMLElement | undefined>) {
       await show(selected)
     } catch { /* Ignore unreadable saved navigation. */ }
   }
-  return { tabs, active, fixed, show, open, remove, togglePin, removeUnpinned, restore, reset, persist }
+  return { tabs, active, fixed, show, open, remove, moveTab, togglePin, removeUnpinned, restore, reset, persist }
 }

@@ -91,7 +91,7 @@ async function reload(): Promise<void> {
           <IssueMetadataInput :field="field.key" :form="form" :original="baseline"/>
         </el-form-item>
       </div>
-      <el-form-item label="工作说明 · Markdown"><MarkdownEditor v-if="modelValue" ref="bodyInput" v-model="form.body" class="issue-body-editor" label="工作说明" placeholder="目标、实施说明、验收标准…" :disabled="saving || !store.canEditDetail" @files="addFiles"/><div class="attachment-toolbar"><AttachmentButton :disabled="saving || !store.canEditDetail || !bodyInput?.ready" @files="addFiles"/><span class="image-draft-hint">{{ pendingImages ? `${pendingImages} 个附件待上传，保存时上传到 Gitea` : '支持选择、拖入或粘贴文件，保存时上传' }}</span></div></el-form-item>
+      <el-form-item label="工作说明 · Markdown"><MarkdownEditor v-if="modelValue" ref="bodyInput" v-model="form.body" :base-url="baseline?.html_url" :issue-number="baseline?.number" class="issue-body-editor" label="工作说明" placeholder="目标、实施说明、验收标准…" :disabled="saving || !store.canEditDetail" @files="addFiles"/><div class="attachment-toolbar"><AttachmentButton :disabled="saving || !store.canEditDetail || !bodyInput?.ready" @files="addFiles"/><span class="image-draft-hint">{{ pendingImages ? `${pendingImages} 个附件待上传，保存时上传到 Gitea` : '支持选择、拖入或粘贴文件，保存时上传' }}</span></div></el-form-item>
       <el-collapse v-if="preservedDraft"><el-collapse-item title="冲突前的草稿（供复制和合并）" name="draft"><el-input :model-value="preservedDraft" type="textarea" :rows="8" readonly /></el-collapse-item></el-collapse>
     </el-form>
     <template #footer><el-button :disabled="saving" @click="close(() => emit('update:modelValue', false))">取消</el-button><el-button class="issue-save-button" type="primary" :loading="saving" :disabled="!form.title.trim() || conflict" @click="save">保存</el-button></template>

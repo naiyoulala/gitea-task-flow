@@ -27,6 +27,7 @@ export function useMarkdownBody(options: {
     const body = new DOMParser().parseFromString(sanitized.value, 'text/html').body
     for (const image of body.querySelectorAll('img')) {
       const raw = image.getAttribute('src') || '', uuid = attachmentId(raw)
+      if (!raw) continue
       if (uuid && images.value[uuid]) image.setAttribute('src', images.value[uuid])
       else if (uuid && !failed.value.includes(uuid)) { image.removeAttribute('src'); image.title = '正在加载图片…' }
       else {

@@ -45,6 +45,7 @@ try {
     else if (method === 'connect') data = { config, user, repositories }
     else if (method === 'selectRepository') data = { context: { generation: 1, repo: args[0] }, snapshot: snapshots[args[0]] }
     else if (method === 'refresh') data = snapshots[args[0].repo]
+    else if (method === 'issueSearchFields') data = []
     else if (method === 'detail') data = { issue: snapshots[args[0].repo].issues.find(issue => issue.number === args[1]), comments: [], changes: [] }
     else throw new Error(`Unexpected bridge method: ${method}`)
     await route.fulfill({ json: { ok: true, data } })
@@ -229,7 +230,7 @@ try {
   const projectExpected = repositories.flatMap(repository => snapshots[repository.full_name].issues.filter(issue => issue.state === 'open' && issue.project_id === (repository.name === 'alpha' ? 1 : 2)).map(issue => `${repository.full_name}:${issue.number}`)).sort()
   assert.deepEqual(await cards.evaluateAll(nodes => nodes.map(node => `${node.dataset.repo}:${node.dataset.issueNumber}`).sort()), projectExpected)
   await page.getByRole('button', { name: '返回工作目录', exact: true }).click()
-  assert.equal(await page.locator('.tree-project-filter .el-tag').count(), 2) // one label plus the collapsed count
+  assert.deepEqual(await page.locator('.tree-project-filter .el-tag').allTextContents(), ['alpha-平台建设', 'beta-交付协作'])
   await checkSelectionColors('.tree-project-filter .el-select__selected-item > .el-tag', true)
   await toggle.click()
   await checkSelectionColors('.dashboard-actions .el-select__selected-item > .el-tag', true)

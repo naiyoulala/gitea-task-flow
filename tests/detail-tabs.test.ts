@@ -107,3 +107,32 @@ it('恢复固定标签，批量关闭保留固定页，取消固定后可关闭'
   await view.removeUnpinned()
   expect(view.tabs.value).toEqual([view.fixed.value])
 })
+
+it('组内移动保留活动页、草稿和滚动位置，重开后恢复新顺序', async () => {
+  const view = useDetailTabs(ref())
+  await view.restore()
+  for (const context of [alpha, beta]) {
+    view.open({ context, number: 1 })
+    view.togglePin(view.active.value)
+    view.open({ context, number: 2 })
+  }
+  const [preview, pinnedA, pinnedB, a, b] = view.tabs.value
+  b.draft = '编辑中'
+  b.scroll = 42
+  vi.mocked(window.taskflow.detail).mockClear()
+  view.moveTab(a, preview)
+  view.moveTab(preview, a)
+  view.moveTab(pinnedB, a)
+  expect(view.tabs.value).toEqual([preview, pinnedA, pinnedB, a, b])
+  view.moveTab(pinnedA, pinnedB)
+  view.moveTab(b, a)
+  const order = [preview, pinnedB, pinnedA, b, a].map(item => item.key)
+  expect(view.tabs.value.map(item => item.key)).toEqual(order)
+  expect(view.active.value).toBe(b)
+  expect(view.active.value).toMatchObject({ draft: '编辑中', scroll: 42 })
+  expect(window.taskflow.detail).not.toHaveBeenCalled()
+  view.reset()
+  await view.restore()
+  expect(view.tabs.value.map(item => item.key)).toEqual(order)
+  expect(view.active.value.key).toBe(b.key)
+})

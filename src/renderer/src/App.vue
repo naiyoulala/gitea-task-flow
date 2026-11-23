@@ -64,7 +64,7 @@ const panelResize = usePanelResize(panels)
 const settings = ref(false), manager = ref(false), editor = ref(false), mutating = ref(false), booting = ref(true)
 const editorDirty = ref(false), managerDirty = ref(false), settingsDirty = ref(false)
 const scrollArea = ref<HTMLElement>()
-const { tabs, active, fixed, show, open, remove, togglePin, removeUnpinned, restore, reset, persist } = useDetailTabs(scrollArea)
+const { tabs, active, fixed, show, open, remove, moveTab, togglePin, removeUnpinned, restore, reset, persist } = useDetailTabs(scrollArea)
 const commentDraft = computed({ get: () => active.value.draft, set: value => { active.value.draft = value } })
 if (!detached) provide(openLinkedIssue, target => { if (!pending.value) open(target) })
 function tabTitle(item: DetailTab): string {
@@ -75,6 +75,34 @@ function tabTitle(item: DetailTab): string {
 }
 async function closeTab(item: DetailTab): Promise<void> {
   if (!pending.value && await guardComment(item)) await remove(item)
+}
+const draggedTab = ref<DetailTab>(), dropTarget = ref<DetailTab>()
+const draggedTabIndex = computed(() => draggedTab.value ? tabs.value.indexOf(draggedTab.value) : -1)
+function endTabDrag(): void {
+  draggedTab.value = undefined
+  dropTarget.value = undefined
+}
+function startTabDrag(event: DragEvent, item: DetailTab): void {
+  if (!event.dataTransfer || item === fixed.value || pending.value) { event.preventDefault(); return }
+  draggedTab.value = item
+  event.dataTransfer.effectAllowed = 'move'
+  event.dataTransfer.setData('application/x-taskflow-tab', 'move')
+}
+function dragOverTab(event: DragEvent, target: DetailTab): void {
+  const source = draggedTab.value
+  if (!source || source === target || target === fixed.value || source.pinned !== target.pinned || pending.value) {
+    dropTarget.value = undefined
+    return
+  }
+  event.preventDefault()
+  if (event.dataTransfer) event.dataTransfer.dropEffect = 'move'
+  dropTarget.value = target
+}
+function dropTab(event: DragEvent, target: DetailTab): void {
+  if (!draggedTab.value) return
+  event.preventDefault()
+  if (!pending.value) moveTab(draggedTab.value, target)
+  endTabDrag()
 }
 async function tabCommand(command: string, item: DetailTab): Promise<void> {
   if (pending.value) return
@@ -553,11 +581,13 @@ onBeforeUnmount(() => {
           :aria-valuemin="Math.round(panelResize.minimum.value)" :aria-valuemax="Math.round(panelResize.maximum.value)" :aria-valuenow="panelResize.width.value" :aria-valuetext="`${panelResize.width.value} 像素`"
           title="拖动调整目录宽度，双击恢复默认" @pointerdown="panelResize.pointerDown" @pointermove="panelResize.pointerMove" @pointerup="panelResize.pointerUp" @pointercancel="panelResize.pointerCancel" @lostpointercapture="panelResize.finish()" @dblclick="panelResize.reset" @keydown="panelResize.keydown"/>
         <section class="detail-panel" v-loading="store.detailLoading || (detached && booting)">
-          <div v-if="!detached && tabs.length > 1" class="detail-tabs" role="tablist" aria-label="工作内容标签">
-            <el-dropdown v-for="item in tabs" :key="item.key" class="detail-tab" :class="{ selected: item === active }"
+          <div v-if="!detached && tabs.length > 1" class="detail-tabs" role="tablist" aria-label="工作内容标签" @dragend="endTabDrag">
+            <el-dropdown v-for="(item, index) in tabs" :key="item.key" class="detail-tab" :class="{ selected: item === active, dragging: item === draggedTab,
+              'drop-before': item === dropTarget && index < draggedTabIndex, 'drop-after': item === dropTarget && index > draggedTabIndex }"
               trigger="contextmenu" :trigger-keys="[]" :tabindex="-1" :persistent="false" :disabled="pending" placement="bottom-start" @command="tabCommand($event, item)">
-              <div class="tab-controls">
-              <button role="tab" :aria-selected="item === active" :disabled="pending" :title="item.target ? item.target.repo + ' · ' + tabTitle(item) : '预览'" @click="item !== active && show(item, true)">
+              <div class="tab-controls" @dragover="dragOverTab($event, item)" @dragleave="dropTarget === item && (dropTarget = undefined)" @drop="dropTab($event, item)">
+              <button role="tab" :aria-selected="item === active" :disabled="pending" :title="item.target ? item.target.repo + ' · ' + tabTitle(item) : '预览'"
+                :draggable="item !== fixed && !pending" @dragstart="startTabDrag($event, item)" @click="item !== active && show(item, true)">
                 <template v-if="item === fixed"><el-icon class="preview-icon" aria-hidden="true"><Document/></el-icon>预览</template>
                 <template v-else><el-icon v-if="item.pinned" class="preview-icon" aria-label="已固定"><Flag/></el-icon>{{ tabTitle(item) }}</template>
               </button>
@@ -590,7 +620,7 @@ onBeforeUnmount(() => {
               <div class="section-label">工作说明</div><MarkdownBody v-if="store.issue.body" :text="store.issue.body" :base-url="store.issue.html_url" :issue-number="store.issue.number"/><p v-else class="empty-description">暂无工作说明，点击编辑补充目标与实施细节。</p>
               <div class="comments-heading"><strong>讨论与进展 <span>{{ store.comments.length }} 条讨论 · {{ store.changes.length }} 条变更</span></strong><span>更新于 {{ date(store.issue.updated_at) }}</span></div>
               <IssueTimeline :issue="store.issue" :comments="store.comments" :changes="store.changes" :projects="store.detailSnapshot?.projects || []" :warning="store.timelineWarning" :comment-access="store.canEditDetail ? store.detailSnapshot?.commentAccess : undefined" :disabled="pending" @dirty="commentEditDirty = $event" @editing="editingComment = $event" @busy="mutating = $event"/>
-              <div class="comment-editor"><MarkdownEditor :key="JSON.stringify([store.detailContext?.generation, store.detailContext?.repo, store.issue.number])" ref="commentInput" v-model="commentDraft" label="评论" placeholder="记录进展、提出问题或补充说明…" :disabled="pending || !store.canEditDetail" @files="commentImages.upload"/><div><div class="attachment-toolbar"><AttachmentButton :disabled="pending || !store.canEditDetail || !commentInput?.ready" :loading="commentImages.uploading.value" @files="commentImages.upload"/><span>{{ commentImages.uploading.value ? '正在上传附件…' : '支持 Markdown · 可粘贴或拖入附件' }}</span></div><el-button size="small" type="primary" :icon="ChatDotRound" :loading="mutating" :disabled="pending || !store.canEditDetail || !commentDraft.trim()" @click="postComment()">评论</el-button></div></div>
+              <div class="comment-editor"><MarkdownEditor :key="JSON.stringify([store.detailContext?.generation, store.detailContext?.repo, store.issue.number])" ref="commentInput" v-model="commentDraft" :base-url="store.issue.html_url" :issue-number="store.issue.number" label="评论" placeholder="记录进展、提出问题或补充说明…" :disabled="pending || !store.canEditDetail" @files="commentImages.upload"/><div><div class="attachment-toolbar"><AttachmentButton :disabled="pending || !store.canEditDetail || !commentInput?.ready" :loading="commentImages.uploading.value" @files="commentImages.upload"/><span>{{ commentImages.uploading.value ? '正在上传附件…' : '支持 Markdown · 可粘贴或拖入附件' }}</span></div><el-button size="small" type="primary" :icon="ChatDotRound" :loading="mutating" :disabled="pending || !store.canEditDetail || !commentDraft.trim()" @click="postComment()">评论</el-button></div></div>
             </div>
           </template>
           <el-alert v-else-if="active.error" :title="active.error" type="error" :closable="false"><el-button text @click="show(active, true)">重试</el-button></el-alert>
@@ -607,8 +637,8 @@ onBeforeUnmount(() => {
 
 <style scoped>
 .search-input :deep(.el-input-group__append) { padding: 0; }
-.search-mode-button { display: flex; align-items: center; gap: 5px; height: 30px; padding: 0 8px; border: 0; border-radius: 0 6px 6px 0; background: transparent; color: var(--tf-secondary); font-size: 12px; white-space: nowrap; cursor: pointer; }
-.search-mode-button:hover { color: var(--el-color-primary); }
+.search-mode-button { display: flex; align-items: center; gap: 5px; height: 30px; padding: 0 8px; border: 0; border-radius: 0 6px 6px 0; background: var(--tf-accent-soft); color: var(--tf-link); font-size: 12px; white-space: nowrap; cursor: pointer; }
+.search-mode-button:is(:hover, :focus-visible, [aria-expanded="true"]) { background: #3668db; color: white; }
 .search-mode-check { display: inline-flex; width: 20px; color: var(--el-color-primary); }
 .search-mode-heading { padding: 8px 16px 0; font-size: 12px; color: var(--tf-muted); }
 .search-mode-option.el-dropdown-menu__item { padding: 0; }
@@ -617,6 +647,11 @@ onBeforeUnmount(() => {
 .detail-tabs { display: flex; flex-wrap: wrap; flex-shrink: 0; position: relative; z-index: 2; border-bottom: 1px solid var(--tf-divider); background: var(--tf-surface-soft); }
 .detail-tab { display: flex; flex: none; max-width: min(210px, 100%); min-width: 0; align-items: center; border-right: 1px solid var(--tf-divider); border-bottom: 2px solid transparent; }
 .detail-tab.selected { border-bottom-color: var(--el-color-primary); background: var(--tf-surface); }
+.detail-tab.dragging { opacity: .65; }
+.detail-tab.drop-before { box-shadow: inset 3px 0 var(--el-color-primary); }
+.detail-tab.drop-after { box-shadow: inset -3px 0 var(--el-color-primary); }
+.detail-tab [draggable=true] { cursor: grab; user-select: none; }
+.detail-tab [draggable=true]:active { cursor: grabbing; }
 .tab-controls { display: flex; align-items: center; min-width: 0; max-width: 100%; }
 .detail-tab button { color: var(--tf-muted); background: transparent; border: 0; cursor: pointer; font-size: 12px; }
 .detail-tab [role=tab] { padding: 8px 10px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }

@@ -72,7 +72,7 @@ async function submit(deleting: boolean): Promise<void> {
     <el-button link type="danger" size="small" aria-label="删除评论" :disabled="disabled" @click="submit(true)">删除</el-button>
   </div>
   <el-dialog v-if="editing" v-model="editing" title="编辑评论" width="620px" align-center append-to-body :before-close="close" :close-on-click-modal="false">
-    <MarkdownEditor ref="input" v-model="draft" label="评论内容" placeholder="输入评论内容…" :disabled="saving" @files="attachments.upload"/>
+    <MarkdownEditor ref="input" v-model="draft" :base-url="store.issue?.html_url" :issue-number="number" label="评论内容" placeholder="输入评论内容…" :disabled="saving" @files="attachments.upload"/>
     <div class="attachment-toolbar"><AttachmentButton :disabled="saving || !input?.ready" :loading="attachments.uploading.value" @files="attachments.upload"/></div>
     <template #footer>
       <el-button :disabled="saving" @click="close(() => editing = false)">取消</el-button>

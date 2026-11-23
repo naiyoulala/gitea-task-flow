@@ -63,7 +63,27 @@ async function revealIssue(number: number): Promise<TreeNode | undefined> {
 defineExpose({ revealIssue })
 const count = computed(() => props.tree.reduce((sum, node) => sum + node.count, 0))
 const projectQuery = ref('')
+const projectFilter = ref<HTMLElement>()
+const projectSelectionWidth = ref(0), projectFilterFocused = ref(false), visibleProjects = ref(1)
+let projectResizeObserver: ResizeObserver | undefined
+let projectResizeFrame = 0
 const projectIndex = computed(() => props.projects.map(project => ({ project, keys: textSearchKeys(project.title) })))
+// Let the select lay out the actual labels, including the search input and overflow counter.
+watch([() => props.projectKeys, projectIndex, projectSelectionWidth, projectFilterFocused, projectQuery], async (_, __, onCleanup) => {
+  let current = true
+  onCleanup(() => { current = false })
+  visibleProjects.value = Math.max(1, props.projectKeys.length)
+  while (visibleProjects.value > 1) {
+    await nextTick()
+    if (!current) return
+    const items = projectFilter.value?.querySelectorAll<HTMLElement>('.el-select__selection > .el-select__selected-item:not(.is-hidden, .el-select__placeholder)')
+    if (!items?.length || !items[0].offsetHeight) return
+    const firstRowBottom = items[0].offsetTop + items[0].offsetHeight
+    const wrapped = Array.from(items).findIndex(item => item.offsetTop >= firstRowBottom)
+    if (wrapped < 0) return
+    visibleProjects.value = Math.max(1, Math.min(wrapped, visibleProjects.value - 1))
+  }
+}, { flush: 'post', immediate: true })
 function filterProjectOptions(query: string): void { projectQuery.value = query }
 function projectChanged(value: unknown): void {
   emit('update:projectKeys', Array.isArray(value) ? value.filter((key): key is string => typeof key === 'string') : [])
@@ -196,6 +216,12 @@ function keydown(event: KeyboardEvent): void {
 }
 watch(() => props.tree, closeMenu)
 onMounted(() => {
+  const selection = projectFilter.value?.querySelector('.el-select__selection')
+  projectResizeObserver = new ResizeObserver(([entry]) => {
+    cancelAnimationFrame(projectResizeFrame)
+    projectResizeFrame = requestAnimationFrame(() => { projectSelectionWidth.value = entry.contentRect.width })
+  })
+  if (selection) projectResizeObserver.observe(selection)
   resizeObserver = new ResizeObserver(entries => { treeHeight.value = Math.max(42, Math.floor(entries[0].contentRect.height)) })
   if (treeScroll.value) resizeObserver.observe(treeScroll.value)
   document.addEventListener('pointerdown', outside)
@@ -204,6 +230,8 @@ onMounted(() => {
   window.addEventListener('scroll', scroll, true)
 })
 onBeforeUnmount(() => {
+  projectResizeObserver?.disconnect()
+  cancelAnimationFrame(projectResizeFrame)
   resizeObserver?.disconnect()
   document.removeEventListener('pointerdown', outside)
   document.removeEventListener('keydown', keydown)
@@ -223,9 +251,9 @@ onBeforeUnmount(() => {
         <el-tooltip content="新建工作内容" :disabled="active === false"><el-button type="primary" :icon="Plus" circle size="small" aria-label="新建工作内容" :disabled="pending || !store.canWrite" @click="emit('create')"/></el-tooltip>
       </div>
     </div>
-    <div class="tree-project-filter">
+    <div ref="projectFilter" class="tree-project-filter">
       <div v-if="Object.keys(store.workspaces).length > 1" class="muted" style="font-size:11px;margin-bottom:4px">当前操作仓库：{{ store.context?.repo }}</div>
-      <el-select :model-value="projectKeys" multiple collapse-tags collapse-tags-tooltip size="small" filterable clearable :filter-method="filterProjectOptions" @visible-change="projectQuery = ''" placeholder="全部项目" aria-label="筛选项目" @update:model-value="projectChanged">
+      <el-select :model-value="projectKeys" multiple collapse-tags collapse-tags-tooltip :max-collapse-tags="visibleProjects" size="small" filterable clearable :filter-method="filterProjectOptions" @focus="projectFilterFocused = true" @blur="projectFilterFocused = false" @visible-change="projectQuery = ''" placeholder="全部项目" aria-label="筛选项目" @update:model-value="projectChanged">
         <el-option v-for="{ project, keys } in projectIndex" v-show="matchesText(keys, projectQuery)" :key="project.key" :label="project.title" :value="project.key"/>
       </el-select>
     </div>

@@ -96,7 +96,7 @@ async function save(field: MetadataField): Promise<void> {
 .metadata-grid > div { align-items: center }
 .metadata-control { position: relative; display: flex; flex: 1; min-width: 0; min-height: 24px; align-items: center }
 .metadata-value.concealed { visibility: hidden }
-.metadata-overlay { position: absolute; inset-inline: 0; display: flex; align-items: center }
+.metadata-overlay { position: absolute; inset-inline-start: 0; width: min(100%, 14rem); display: flex; align-items: center }
 .metadata-value { display: inline-flex; align-items: center; gap: 5px; min-width: 0; padding: 2px 4px; border: 0; border-radius: 4px; text-align: start; font: inherit; color: inherit; background: transparent; cursor: pointer }
 .metadata-value:disabled { cursor: default }
 .metadata-value:not(:disabled):is(:hover, :focus-visible) { background: var(--tf-subtle); color: var(--tf-link) }
