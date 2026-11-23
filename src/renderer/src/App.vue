@@ -662,6 +662,10 @@ html:not(.dark) .detail-tab [role=tab][aria-selected=false] { color: var(--tf-se
 .detail-tab button:hover { background: var(--tf-hover); }
 .detail-panel:has(.detail-tabs) > :deep(.el-loading-mask) { z-index: 1; }
 .detail-panel { container-type: inline-size }
+html.dark .detail-link-actions .external-button:not(:disabled):is(:hover, :active, :focus-visible) {
+  background-color: #2b3646;
+  color: #fff;
+}
 .workspace-panels.detached-panel { grid-template-columns: minmax(0, 1fr); }
 .detached-toolbar { display: flex; align-items: center; justify-content: space-between; padding: 4px 12px; border-bottom: 1px solid var(--tf-divider); }
 .dashboard-mode > .workspace { overflow: auto; overscroll-behavior: contain; }

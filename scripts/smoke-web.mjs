@@ -356,6 +356,26 @@ async function runWorkflows() {
   imageFiles.delete(previewUuid)
   otherIssue.body = '查看原始需求。'
   await page.getByRole('heading', { name: issue.title, exact: true }).waitFor()
+  const detailActions = page.locator('.detail-link-actions')
+  for (const theme of ['亮色', '暗色']) {
+    await chooseTheme(theme)
+    for (const name of ['复制MCP信息', '复制 Gitea 链接地址', '在 Gitea 中打开']) {
+      const button = detailActions.getByRole('button', { name, exact: true })
+      const handle = await button.elementHandle()
+      const checkColor = lightBackground => page.waitForFunction(({ el, background }) =>
+        getComputedStyle(el).backgroundColor === background,
+      { el: handle, background: theme === '暗色' ? 'rgb(43, 54, 70)' : lightBackground })
+      await button.hover()
+      await checkColor('rgb(245, 247, 250)')
+      if (theme === '暗色' && name === '复制 Gitea 链接地址') {
+        await page.locator('.detail-breadcrumb').screenshot({ path: resolve(output, 'detail-actions-dark.png') })
+      }
+      await page.mouse.down()
+      await checkColor('rgb(240, 242, 245)')
+      await page.mouse.move(0, 0)
+      await page.mouse.up()
+    }
+  }
   if (process.argv.includes('--issue-links')) {
     assert.deepEqual(errors, [])
     console.log(`${mode}: linked issue previews, authenticated images and nested tabs and session restoration passed.`)
