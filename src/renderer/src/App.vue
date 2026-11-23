@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, nextTick, onMounted, onBeforeUnmount, provide, reactive, ref, watch } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
-import { Plus, Refresh, Search, Setting, Folder, Flag, Document, ArrowRight, Operation, Check, Connection, Link, CopyDocument, Edit, CircleCheck, CircleClose, ChatDotRound, DataBoard } from '@element-plus/icons-vue'
+import { Plus, Refresh, Search, Setting, Folder, Flag, Document, ArrowRight, Check, Connection, Link, CopyDocument, Edit, CircleCheck, CircleClose, ChatDotRound, DataBoard } from '@element-plus/icons-vue'
 import { buildTree, filterIssues, projectOptions } from '../../shared/tree'
 import { readIssueWindow } from '../../shared/issueWindow'
 import type { Issue, IssueFilter, IssueSearchMode, McpChangeNotice, TreeNode } from '../../shared/types'
@@ -66,7 +66,7 @@ const editorDirty = ref(false), managerDirty = ref(false), settingsDirty = ref(f
 const scrollArea = ref<HTMLElement>()
 const { tabs, active, fixed, show, open, remove, moveTab, togglePin, removeUnpinned, restore, reset, persist } = useDetailTabs(scrollArea)
 const commentDraft = computed({ get: () => active.value.draft, set: value => { active.value.draft = value } })
-if (!detached) provide(openLinkedIssue, target => { if (!pending.value) open(target) })
+if (!detached) provide(openLinkedIssue, async target => { if (!pending.value && await leaveInlineEdit()) open(target) })
 function tabTitle(item: DetailTab): string {
   if (!item.target) return '预览'
   const { repo, number } = item.target
@@ -74,7 +74,7 @@ function tabTitle(item: DetailTab): string {
   return title ? `#${number} ${title}` : `#${number}`
 }
 async function closeTab(item: DetailTab): Promise<void> {
-  if (!pending.value && await guardComment(item)) await remove(item)
+  if (!pending.value && (item !== active.value || await leaveInlineEdit()) && await guardComment(item)) await remove(item)
 }
 const draggedTab = ref<DetailTab>(), dropTarget = ref<DetailTab>()
 const draggedTabIndex = computed(() => draggedTab.value ? tabs.value.indexOf(draggedTab.value) : -1)
@@ -108,6 +108,7 @@ async function tabCommand(command: string, item: DetailTab): Promise<void> {
   if (pending.value) return
   if (command === 'pin') { togglePin(item); return }
   if (command === 'close-all') {
+    if (active.value !== fixed.value && !active.value.pinned && !await leaveInlineEdit()) return
     const drafts = tabs.value.filter(entry => entry !== fixed.value && !entry.pinned && entry.draft.trim())
     if (drafts.length) {
       try {
@@ -121,9 +122,28 @@ async function tabCommand(command: string, item: DetailTab): Promise<void> {
   }
 }
 const commentInput = ref<InstanceType<typeof MarkdownEditor>>()
-const editingComment = ref(false), commentEditDirty = ref(false)
+const finishCommentEdit = ref<() => Promise<boolean>>(), commentEditDirty = ref(false)
+const editingComment = computed(() => !!finishCommentEdit.value)
 const commentImages = useCommentImages(commentInput, mutating)
 const editOriginal = ref<Issue>(), selectedNode = ref<TreeNode>()
+const editField = ref<'title' | 'body'>()
+const inlineField = computed(() => editor.value ? editField.value : undefined)
+const issueEditor = ref<InstanceType<typeof IssueEditor>>()
+let leavingEdit = false
+async function leaveInlineEdit(): Promise<boolean> {
+  if (!inlineField.value && !editingComment.value) return true
+  if (leavingEdit) return false
+  leavingEdit = true
+  try {
+    const finish = finishCommentEdit.value || issueEditor.value?.finishEditing
+    const closed = finish ? await finish() : false
+    if (closed) await nextTick()
+    return closed
+  } finally { leavingEdit = false }
+}
+async function switchTab(item: DetailTab): Promise<void> {
+  if (item !== active.value && await leaveInlineEdit()) await show(item, true)
+}
 const creationTarget = ref<{ projectId?: number; milestoneId?: number }>({})
 const displayName = computed(() => store.user?.full_name?.trim() || store.user?.login || '')
 const activeRepository = computed(() => store.context?.repo || store.config?.repository || '')
@@ -304,6 +324,7 @@ async function loadDetachedIssue(): Promise<void> {
   }
 }
 async function refresh(): Promise<void> {
+  if (editor.value || (editingComment.value && !await leaveInlineEdit())) return
   if (detached) {
     if (refreshing || pending.value) return
     refreshing = true
@@ -330,7 +351,7 @@ function refreshShortcut(event: KeyboardEvent): void {
   void refresh()
 }
 async function selectNode(node: TreeNode): Promise<void> {
-  if (pending.value) return
+  if (pending.value || !await leaveInlineEdit()) return
   const repo = node.repo || store.context?.repo
   const sameIssue = node.kind === 'issue' && fixed.value.target?.repo === repo && fixed.value.target?.number === node.issueNumber
   if ((active.value === fixed.value || !sameIssue) && !await guardComment(fixed.value)) return
@@ -345,7 +366,7 @@ async function selectDashboardNode(node: TreeNode): Promise<void> {
   await selectNode(node)
   if (!dashboard.value) { await nextTick(); await workTree.value?.revealIssue(node.issueNumber!) }
 }
-async function openSettings(): Promise<void> { if (await guardComment()) settings.value = true }
+async function openSettings(): Promise<void> { if (await leaveInlineEdit() && await guardComment()) settings.value = true }
 const loggingOut = ref(false)
 async function logout(): Promise<void> {
   if (pending.value || loggingOut.value || !store.user) return
@@ -363,13 +384,13 @@ async function logout(): Promise<void> {
   finally { loggingOut.value = false }
 }
 async function createAt(node?: TreeNode): Promise<void> {
-  if (pending.value || !await guardComment(fixed.value)) return
+  if (pending.value || !await leaveInlineEdit() || !await guardComment(fixed.value)) return
   if (node?.repo && node.repo !== store.context?.repo) fixed.value.target = undefined
   activateNode(node)
   if (active.value !== fixed.value || !fixed.value.target) await show(fixed.value)
   if (!store.canWrite) return
   creationTarget.value = { projectId: node?.projectId, milestoneId: node?.milestoneId }
-  editOriginal.value = undefined; editor.value = true
+  editField.value = undefined; editOriginal.value = undefined; editor.value = true
 }
 async function newIssue(): Promise<void> { await treeCreate() }
 async function treeCreate(node?: TreeNode): Promise<void> {
@@ -379,21 +400,31 @@ async function treeCreate(node?: TreeNode): Promise<void> {
   const target = selectedMatches ? selected : project ? { ...project, kind: 'project' as const, label: project.title, count: 0 } : undefined
   await createAt(node || target)
 }
-async function editIssue(): Promise<void> { if (!store.issue || !await guardComment()) return; editOriginal.value = plain(store.issue); editor.value = true }
+async function editIssue(field: 'title' | 'body'): Promise<void> {
+  if (pending.value || !await leaveInlineEdit() || !store.issue || !store.canEditDetail) return
+  editField.value = field
+  editOriginal.value = plain(store.issue)
+  editor.value = true
+}
 async function afterSave(issue: Issue): Promise<void> {
+  const tab = active.value, context = store.detailContext
   if (!detached && !editOriginal.value) {
     fixed.value.target = { repo: store.context!.repo, number: issue.number }
     fixed.value.scroll = 0
     persist()
   }
   store.acceptIssue(issue)
-  try { if (!detached) await store.refresh(); await store.selectIssue(issue.number) } catch (error) { ElMessage.warning(`已保存，但刷新失败：${(error as Error).message}`) }
+  try {
+    if (!detached) await store.refresh()
+    if (tab !== active.value || store.issue?.number !== issue.number || store.detailContext?.repo !== context?.repo || store.detailContext?.generation !== context?.generation) return
+    await store.selectIssue(issue.number, false, !!editField.value)
+  } catch (error) { ElMessage.warning(`已保存，但刷新失败：${(error as Error).message}`) }
   if (active.value === fixed.value && store.issue?.number === issue.number) selectedNode.value = await workTree.value?.revealIssue(issue.number)
 }
 async function changeState(target = store.issue, context = store.detailContext): Promise<void> {
   if (!context || !target || pending.value || (store.workspaces[context.repo]?.snapshot ?? store.detailSnapshot)?.repository.archived) return
   const original = plain(target)
-  if (store.detailContext?.repo === context.repo && store.issue?.number === original.number && !await guardComment()) return
+  if (store.detailContext?.repo === context.repo && store.issue?.number === original.number && (!await leaveInlineEdit() || !await guardComment())) return
   mutating.value = true
   try {
     const issue = unwrap(await window.taskflow.setIssueState(plain(context), original, original.state === 'open' ? 'closed' : 'open'))
@@ -433,7 +464,7 @@ async function treeCopyLink(node: TreeNode): Promise<void> {
 async function treeOpenTab(node: TreeNode): Promise<void> {
   const context = node.repo ? store.workspaces[node.repo]?.context : store.context
   if (!context || !node.issueNumber) return
-  if (!pending.value) open({ context, number: node.issueNumber })
+  if (!pending.value && await leaveInlineEdit()) open({ context, number: node.issueNumber })
 }
 async function copyIssueUrl(url: string): Promise<void> {
   try {
@@ -505,7 +536,7 @@ onBeforeUnmount(() => {
           <el-input v-model="filters.search" :prefix-icon="Search" clearable placeholder="搜索工作内容" title="搜索编号、标题、正文、评论及附件文件名" class="search-input" aria-label="搜索工作内容">
             <template #append>
               <el-dropdown trigger="click" placement="bottom-end" @command="searchMode = $event" @visible-change="setPopupOpen">
-                <button type="button" class="search-mode-button" aria-label="搜索匹配" :title="`搜索匹配：${searchModes[searchMode]}`"><el-icon aria-hidden="true"><Operation/></el-icon></button>
+                <button type="button" class="search-mode-button" aria-label="搜索匹配" :aria-description="searchModes[searchMode]" :title="`搜索匹配：${searchModes[searchMode]}`">{{ searchModes[searchMode][0] }}</button>
                 <template #dropdown>
                   <div class="search-mode-heading">搜索匹配</div>
                   <el-dropdown-menu aria-label="搜索匹配">
@@ -587,7 +618,7 @@ onBeforeUnmount(() => {
               trigger="contextmenu" :trigger-keys="[]" :tabindex="-1" :persistent="false" :disabled="pending" placement="bottom-start" @command="tabCommand($event, item)">
               <div class="tab-controls" @dragover="dragOverTab($event, item)" @dragleave="dropTarget === item && (dropTarget = undefined)" @drop="dropTab($event, item)">
               <button role="tab" :aria-selected="item === active" :disabled="pending" :title="item.target ? item.target.repo + ' · ' + tabTitle(item) : '预览'"
-                :draggable="item !== fixed && !pending" @dragstart="startTabDrag($event, item)" @click="item !== active && show(item, true)">
+                :draggable="item !== fixed && !pending" @dragstart="startTabDrag($event, item)" @click="switchTab(item)">
                 <template v-if="item === fixed"><el-icon class="preview-icon" aria-hidden="true"><Document/></el-icon>预览</template>
                 <template v-else><el-icon v-if="item.pinned" class="preview-icon" aria-label="已固定"><Flag/></el-icon>{{ tabTitle(item) }}</template>
               </button>
@@ -614,12 +645,21 @@ onBeforeUnmount(() => {
             <div ref="scrollArea" class="detail-scroll">
               <el-alert v-if="!detached && !selectedVisible" title="此工作内容不符合当前筛选条件，已从左侧目录隐藏。" type="info" :closable="false"/>
               <div class="issue-title-row"><el-tag :type="store.issue.state === 'open' ? 'success' : 'info'" effect="light">{{ store.issue.state === 'open' ? '未关闭' : '已关闭' }}</el-tag><span class="issue-id">工作内容 #{{ store.issue.number }}</span></div>
-              <h2>{{ store.issue.title }}</h2>
-              <div class="issue-byline"><span>{{ store.issue.user.full_name || store.issue.user.login }} 创建于 {{ date(store.issue.created_at) }}</span><div><el-button size="small" type="success" plain :icon="Edit" :disabled="pending || !store.canEditDetail" @click="editIssue">编辑</el-button><el-button size="small" :type="store.issue.state === 'open' ? 'danger' : 'success'" plain :icon="store.issue.state === 'open' ? CircleClose : Refresh" :disabled="pending || !store.canEditDetail" @click="changeState()">{{ store.issue.state === 'open' ? '关闭' : '重新打开' }}</el-button></div></div>
-              <IssueMetadata :key="JSON.stringify([store.detailContext?.generation, store.detailContext?.repo, store.issue.number])" :issue="store.issue" :project-name="projectName" :disabled="pending || !store.canEditDetail" @busy="mutating = $event"/>
-              <div class="section-label">工作说明</div><MarkdownBody v-if="store.issue.body" :text="store.issue.body" :base-url="store.issue.html_url" :issue-number="store.issue.number"/><p v-else class="empty-description">暂无工作说明，点击编辑补充目标与实施细节。</p>
+              <div class="issue-heading">
+                <div class="editable-heading" :class="{ concealed: inlineField === 'title' }">
+                  <h2>{{ store.issue.title }}</h2><button v-if="store.canEditDetail" type="button" class="field-edit" aria-label="编辑标题" title="编辑标题" :disabled="pending" @click="editIssue('title')"><el-icon><Edit/></el-icon></button>
+                </div>
+                <div v-if="inlineField === 'title'" id="issue-edit-title"></div>
+              </div>
+              <div class="issue-byline"><span>{{ store.issue.user.full_name || store.issue.user.login }} 创建于 {{ date(store.issue.created_at) }}</span><el-button size="small" :type="store.issue.state === 'open' ? 'danger' : 'success'" plain :icon="store.issue.state === 'open' ? CircleClose : Refresh" :disabled="pending || !store.canEditDetail" @click="changeState()">{{ store.issue.state === 'open' ? '关闭' : '重新打开' }}</el-button></div>
+              <IssueMetadata :key="JSON.stringify([store.detailContext?.generation, store.detailContext?.repo, store.issue.number])" :issue="store.issue" :project-name="projectName" :disabled="pending || !!inlineField || !store.canEditDetail" @busy="mutating = $event"/>
+              <div v-if="inlineField === 'body'" id="issue-edit-body"></div>
+              <template v-else>
+                <div class="section-label editable-heading"><span>工作说明</span><button v-if="store.canEditDetail" type="button" class="field-edit" aria-label="编辑工作说明" title="编辑工作说明" :disabled="pending" @click="editIssue('body')"><el-icon><Edit/></el-icon></button></div>
+                <MarkdownBody v-if="store.issue.body" :text="store.issue.body" :base-url="store.issue.html_url" :issue-number="store.issue.number"/><p v-else class="empty-description">暂无工作说明</p>
+              </template>
               <div class="comments-heading"><strong>讨论与进展 <span>{{ store.comments.length }} 条讨论 · {{ store.changes.length }} 条变更</span></strong><span>更新于 {{ date(store.issue.updated_at) }}</span></div>
-              <IssueTimeline :issue="store.issue" :comments="store.comments" :changes="store.changes" :projects="store.detailSnapshot?.projects || []" :warning="store.timelineWarning" :comment-access="store.canEditDetail ? store.detailSnapshot?.commentAccess : undefined" :disabled="pending" @dirty="commentEditDirty = $event" @editing="editingComment = $event" @busy="mutating = $event"/>
+              <IssueTimeline :key="JSON.stringify([store.detailContext?.generation, store.detailContext?.repo, store.issue.number])" :issue="store.issue" :comments="store.comments" :changes="store.changes" :projects="store.detailSnapshot?.projects || []" :warning="store.timelineWarning" :comment-access="store.canEditDetail ? store.detailSnapshot?.commentAccess : undefined" :disabled="pending || !!inlineField" @dirty="commentEditDirty = $event" @editing="finishCommentEdit = $event" @busy="mutating = $event"/>
               <div class="comment-editor"><MarkdownEditor :key="JSON.stringify([store.detailContext?.generation, store.detailContext?.repo, store.issue.number])" ref="commentInput" v-model="commentDraft" :base-url="store.issue.html_url" :issue-number="store.issue.number" label="评论" placeholder="记录进展、提出问题或补充说明…" :disabled="pending || !store.canEditDetail" @files="commentImages.upload"/><div><div class="attachment-toolbar"><AttachmentButton :disabled="pending || !store.canEditDetail || !commentInput?.ready" :loading="commentImages.uploading.value" @files="commentImages.upload"/><span>{{ commentImages.uploading.value ? '正在上传附件…' : '支持 Markdown · 可粘贴或拖入附件' }}</span></div><el-button size="small" type="primary" :icon="ChatDotRound" :loading="mutating" :disabled="pending || !store.canEditDetail || !commentDraft.trim()" @click="postComment()">评论</el-button></div></div>
             </div>
           </template>
@@ -630,20 +670,19 @@ onBeforeUnmount(() => {
       </section>
     </main>
     <ConnectionDialog v-model="settings" :logout-disabled="pending || loggingOut" @logout="logout" @connected="afterConnect" @dirty="settingsDirty = $event"/>
-    <IssueEditor v-model="editor" :original="editOriginal" :project-id="creationTarget.projectId" :milestone-id="creationTarget.milestoneId" @saved="afterSave" @dirty="editorDirty = $event" @busy="mutating = $event"/>
+    <IssueEditor ref="issueEditor" v-model="editor" :original="editOriginal" :field="editField" :project-id="creationTarget.projectId" :milestone-id="creationTarget.milestoneId" @saved="afterSave" @dirty="editorDirty = $event" @busy="mutating = $event"/>
     <GroupManager v-model="manager" @dirty="managerDirty = $event" @busy="mutating = $event"/>
   </div>
 </template>
 
 <style scoped>
 .search-input :deep(.el-input-group__append) { padding: 0; }
-.search-mode-button { display: flex; align-items: center; gap: 5px; height: 30px; padding: 0 8px; border: 0; border-radius: 0 6px 6px 0; background: var(--tf-accent-soft); color: var(--tf-link); font-size: 12px; white-space: nowrap; cursor: pointer; }
+.search-mode-button { display: grid; place-items: center; width: 32px; height: 30px; padding: 0; border: 0; border-radius: 0 6px 6px 0; background: var(--tf-accent-soft); color: var(--tf-link); font-size: 13px; font-weight: 600; cursor: pointer; }
 .search-mode-button:is(:hover, :focus-visible, [aria-expanded="true"]) { background: #3668db; color: white; }
 .search-mode-check { display: inline-flex; width: 20px; color: var(--el-color-primary); }
 .search-mode-heading { padding: 8px 16px 0; font-size: 12px; color: var(--tf-muted); }
 .search-mode-option.el-dropdown-menu__item { padding: 0; }
 .search-mode-row { display: flex; align-items: center; width: 100%; padding: 0 16px; }
-.search-mode-button .el-icon { font-size: 16px; }
 .detail-tabs { display: flex; flex-wrap: wrap; flex-shrink: 0; position: relative; z-index: 2; border-bottom: 1px solid var(--tf-divider); background: var(--tf-surface-soft); }
 .detail-tab { display: flex; flex: none; max-width: min(210px, 100%); min-width: 0; align-items: center; border-right: 1px solid var(--tf-divider); border-bottom: 2px solid transparent; }
 .detail-tab.selected { border-bottom-color: var(--el-color-primary); background: var(--tf-surface); }
@@ -662,6 +701,15 @@ html:not(.dark) .detail-tab [role=tab][aria-selected=false] { color: var(--tf-se
 .detail-tab button:hover { background: var(--tf-hover); }
 .detail-panel:has(.detail-tabs) > :deep(.el-loading-mask) { z-index: 1; }
 .detail-panel { container-type: inline-size }
+.editable-heading { display: flex; align-items: center; gap: 5px; }
+.section-label.editable-heading { line-height: 24px; }
+.section-label .field-edit { padding: 0; font-size: inherit; }
+.issue-heading { display: grid; grid-template-columns: minmax(0, 1fr); align-items: center; min-height: 36px; }
+.issue-heading > * { grid-area: 1 / 1; min-width: 0; }
+.issue-heading .concealed { visibility: hidden; }
+.editable-heading h2 { min-width: 0; }
+.field-edit { flex: none; display: inline-grid; place-items: center; width: 24px; height: 24px; border: 0; border-radius: 4px; background: transparent; color: var(--tf-muted); cursor: pointer; }
+.field-edit:not(:disabled):is(:hover, :focus-visible) { background: var(--tf-selected); color: var(--tf-link); }
 html.dark .detail-link-actions .external-button:not(:disabled):is(:hover, :active, :focus-visible) {
   background-color: #2b3646;
   color: #fff;

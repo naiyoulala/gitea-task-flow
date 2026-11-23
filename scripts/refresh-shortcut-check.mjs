@@ -17,8 +17,8 @@ export async function checkRefreshShortcut(page, requestCount) {
   await page.keyboard.press('F5'); await refreshed(before)
   assert.equal(await page.locator('.detail-panel .issue-id').innerText(), selected)
 
-  await page.getByRole('button', { name: '编辑', exact: true }).click()
-  const editor = page.getByRole('dialog', { name: /编辑工作内容/ })
+  await page.getByRole('button', { name: '编辑标题', exact: true }).click()
+  const editor = page.getByRole('region', { name: /编辑工作内容/ })
   await editor.waitFor()
   const title = await editor.locator('input').first().inputValue()
   before = requestCount()

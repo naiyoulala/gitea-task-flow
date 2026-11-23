@@ -54,8 +54,8 @@ try {
       await page.getByRole('button', { name: '刷新', exact: true }).click()
       await page.waitForFunction(() => !document.querySelector('.tree-panel .el-loading-mask'))
       if (size === 2000) {
-        await page.getByRole('button', { name: '编辑', exact: true }).click()
-        const editor = page.getByRole('dialog', { name: `编辑工作内容 #${size}`, exact: true })
+        await page.getByRole('button', { name: '编辑标题', exact: true }).click()
+        const editor = page.getByRole('region', { name: `编辑工作内容 #${size}`, exact: true })
         await editor.locator('input').first().fill(`性能工作 ${size} 已编辑`)
         await editor.getByRole('button', { name: '保存', exact: true }).click()
         await editor.waitFor({ state: 'hidden' })

@@ -198,8 +198,8 @@ try {
   issues[0].body = '清理后的新变化'
   await refresh(); await badge(1).waitFor()
   await row(1).click(); await badge(1).waitFor({ state: 'detached' })
-  await page.getByRole('button', { name: '编辑', exact: true }).click()
-  let editor = page.getByRole('dialog', { name: '编辑工作内容 #1', exact: true })
+  await page.getByRole('button', { name: '编辑工作说明', exact: true }).click()
+  let editor = page.getByRole('region', { name: '编辑工作内容 #1', exact: true })
   await editor.getByRole('textbox', { name: '工作说明', exact: true }).fill('应用内保存的新正文')
   await editor.getByRole('button', { name: '保存', exact: true }).click()
   await editor.waitFor({ state: 'hidden' }); await idle()

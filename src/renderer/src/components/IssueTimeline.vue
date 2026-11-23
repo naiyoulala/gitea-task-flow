@@ -3,11 +3,15 @@ import { computed, onMounted, onUnmounted, ref } from 'vue'
 import { Flag, User as UserIcon, Folder, PriceTag, Edit, CircleCheck, Refresh, Clock } from '@element-plus/icons-vue'
 import type { Comment, CommentAccess, Issue, Project, TimelineEvent, User } from '../../../shared/types'
 import { canManageComment, changeText, discussionTimeline, relativeTime, userName } from '../../../shared/timeline'
-import MarkdownBody from './MarkdownBody.vue'
-import CommentActions from './CommentActions.vue'
+import TimelineComment from './TimelineComment.vue'
 
 const props = defineProps<{ issue: Issue; comments: Comment[]; changes: TimelineEvent[]; projects: Project[]; warning?: string; commentAccess?: CommentAccess; disabled: boolean }>()
-const emit = defineEmits<{ dirty: [boolean]; busy: [boolean]; editing: [boolean] }>()
+const emit = defineEmits<{ dirty: [boolean]; busy: [boolean]; editing: [(() => Promise<boolean>) | undefined] }>()
+const editingId = ref<number>()
+function editComment(id: number, finish?: () => Promise<boolean>): void {
+  editingId.value = finish ? id : undefined
+  emit('editing', finish)
+}
 const entries = computed(() => discussionTimeline(props.comments, props.changes))
 const now = ref(Date.now())
 let timer: ReturnType<typeof setInterval> | undefined
@@ -29,13 +33,8 @@ function avatar(user?: User | null): string | undefined {
     <li v-for="entry in entries" :key="`${entry.kind}:${entry.record.id}`" class="timeline-entry" :class="entry.kind" :data-event-id="entry.record.id">
       <template v-if="entry.kind === 'comment'">
         <div class="comment-avatar">{{ userName(entry.record.user).slice(0, 1).toUpperCase() }}</div>
-        <div class="comment-content">
-          <div class="comment-meta">
-            <strong>{{ userName(entry.record.user) }}</strong><time :datetime="entry.record.created_at">{{ date(entry.record.created_at) }}</time>
-            <CommentActions v-if="canManageComment(commentAccess, entry.record)" :comment="entry.record" :number="issue.number" :disabled="disabled" @dirty="emit('dirty', $event)" @busy="emit('busy', $event)" @editing="emit('editing', $event)"/>
-          </div>
-          <MarkdownBody :text="entry.record.body" :attachments="entry.record.assets" :base-url="issue.html_url" :issue-number="issue.number"/>
-        </div>
+        <TimelineComment :comment="entry.record" :number="issue.number" :base-url="issue.html_url" :manageable="canManageComment(commentAccess, entry.record)"
+          :disabled="disabled || (editingId !== undefined && editingId !== entry.record.id)" @dirty="emit('dirty', $event)" @busy="emit('busy', $event)" @editing="editComment(entry.record.id, $event)"/>
       </template>
       <template v-else>
         <div class="timeline-icon" aria-hidden="true"><el-icon><component :is="icons[entry.record.type] || Clock"/></el-icon></div>
@@ -59,5 +58,4 @@ function avatar(user?: User | null): string | undefined {
 .change-content .el-avatar { flex-shrink: 0; background: var(--tf-accent-soft); color: var(--tf-accent-text); font-size: 11px; }
 .change-content strong { color: var(--tf-text); font-weight: 600; }
 .change-content time { color: var(--tf-faint); font-size: 11px; }
-.comment-meta { flex-wrap: wrap; }
 </style>

@@ -2,13 +2,15 @@
 import { computed, onBeforeUnmount, ref, watch } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import type { Comment, Context } from '../../../shared/types'
+import { userName } from '../../../shared/timeline'
 import { plain, unwrap, useWorkspace } from '../store'
 import MarkdownEditor from './MarkdownEditor.vue'
+import MarkdownBody from './MarkdownBody.vue'
 import AttachmentButton from './AttachmentButton.vue'
 import { useCommentImages } from '../useCommentImages'
 
-const props = defineProps<{ comment: Comment; number: number; disabled: boolean }>()
-const emit = defineEmits<{ dirty: [boolean]; busy: [boolean]; editing: [boolean] }>()
+const props = defineProps<{ comment: Comment; number: number; baseUrl?: string; manageable: boolean; disabled: boolean }>()
+const emit = defineEmits<{ dirty: [boolean]; busy: [boolean]; editing: [(() => Promise<boolean>) | undefined] }>()
 const store = useWorkspace()
 const editing = ref(false), saving = ref(false), original = ref(''), draft = ref('')
 const input = ref<InstanceType<typeof MarkdownEditor>>()
@@ -16,10 +18,12 @@ const attachments = useCommentImages(input, saving)
 watch(saving, value => emit('busy', value), { flush: 'sync' })
 const dirty = computed(() => editing.value && draft.value !== original.value)
 watch(dirty, value => emit('dirty', value), { flush: 'sync' })
-watch(editing, value => emit('editing', value), { flush: 'sync' })
+watch(editing, value => emit('editing', value ? finishEditing : undefined), { flush: 'sync' })
+watch(() => props.manageable, allowed => { if (!allowed) editing.value = false })
+watch(() => input.value?.ready, ready => { if (ready) input.value?.focus() }, { flush: 'post' })
 onBeforeUnmount(() => {
   if (dirty.value) emit('dirty', false)
-  if (editing.value) emit('editing', false)
+  if (editing.value) emit('editing', undefined)
   if (saving.value) emit('busy', false)
 })
 
@@ -27,19 +31,20 @@ function edit(): void {
   original.value = draft.value = props.comment.body
   editing.value = true
 }
-async function close(done: () => void): Promise<void> {
-  if (saving.value) return
+async function finishEditing(): Promise<boolean> {
+  if (saving.value) return false
   if (dirty.value) {
     try { await ElMessageBox.confirm('放弃对这条评论的修改？', '未保存的评论', { confirmButtonText: '放弃修改', cancelButtonText: '继续编辑' }) }
-    catch { return }
+    catch { return false }
   }
-  done()
+  editing.value = false
+  return true
 }
 function current(context: Context, number: number): boolean {
   return store.detailContext?.generation === context.generation && store.detailContext.repo === context.repo && store.issue?.number === number
 }
 async function submit(deleting: boolean): Promise<void> {
-  if (!store.detailContext || !store.canEditDetail || props.disabled || saving.value || (!deleting && !draft.value.trim())) return
+  if (!props.manageable || !store.detailContext || !store.canEditDetail || props.disabled || saving.value || (!deleting && !draft.value.trim())) return
   const context = plain(store.detailContext), number = props.number, id = props.comment.id
   const previous = deleting ? props.comment.body : original.value
   if (deleting) {
@@ -67,19 +72,30 @@ async function submit(deleting: boolean): Promise<void> {
 }
 </script>
 <template>
-  <div class="comment-actions">
-    <el-button link type="primary" size="small" aria-label="编辑评论" :disabled="disabled" @click="edit">编辑</el-button>
-    <el-button link type="danger" size="small" aria-label="删除评论" :disabled="disabled" @click="submit(true)">删除</el-button>
+  <div class="comment-content">
+    <div class="comment-meta">
+      <strong>{{ userName(comment.user) }}</strong><time :datetime="comment.created_at">{{ new Date(comment.created_at).toLocaleString('zh-CN', { hour12: false }) }}</time>
+      <div v-if="manageable && !editing" class="comment-actions">
+        <el-button link type="primary" size="small" aria-label="编辑评论" :disabled="disabled" @click="edit">编辑</el-button>
+        <el-button link type="danger" size="small" aria-label="删除评论" :disabled="disabled" @click="submit(true)">删除</el-button>
+      </div>
+    </div>
+    <section v-if="editing" aria-label="编辑评论" class="inline-comment-editor">
+      <MarkdownEditor ref="input" v-model="draft" :base-url="baseUrl" :issue-number="number" label="评论内容" placeholder="输入评论内容…" :disabled="saving || disabled" @files="attachments.upload"/>
+      <div class="comment-edit-controls">
+        <AttachmentButton :disabled="saving || disabled || !input?.ready" :loading="attachments.uploading.value" @files="attachments.upload"/>
+        <el-button size="small" :disabled="saving" @click="editing = false">取消</el-button>
+        <el-button size="small" type="primary" :loading="saving" :disabled="disabled || !manageable || !dirty || !draft.trim()" @click="submit(false)">保存评论</el-button>
+      </div>
+    </section>
+    <MarkdownBody v-else :text="comment.body" :attachments="comment.assets" :base-url="baseUrl" :issue-number="number"/>
   </div>
-  <el-dialog v-if="editing" v-model="editing" title="编辑评论" width="620px" align-center append-to-body :before-close="close" :close-on-click-modal="false">
-    <MarkdownEditor ref="input" v-model="draft" :base-url="store.issue?.html_url" :issue-number="number" label="评论内容" placeholder="输入评论内容…" :disabled="saving" @files="attachments.upload"/>
-    <div class="attachment-toolbar"><AttachmentButton :disabled="saving || !input?.ready" :loading="attachments.uploading.value" @files="attachments.upload"/></div>
-    <template #footer>
-      <el-button :disabled="saving" @click="close(() => editing = false)">取消</el-button>
-      <el-button type="primary" :loading="saving" :disabled="!dirty || !draft.trim()" @click="submit(false)">保存评论</el-button>
-    </template>
-  </el-dialog>
 </template>
 <style scoped>
 .comment-actions { margin-left: auto; display: flex; align-items: center; }
+.comment-meta { flex-wrap: wrap; }
+.inline-comment-editor { --md-min-height: calc(4lh + 14px); --md-max-height: 16em; }
+.comment-edit-controls { display: flex; align-items: center; gap: 6px; margin-top: 6px; }
+.comment-edit-controls > :first-child { margin-right: auto; }
+.comment-edit-controls .el-button + .el-button { margin-left: 0; }
 </style>

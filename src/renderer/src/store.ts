@@ -100,13 +100,12 @@ export const useWorkspace = defineStore('workspace', () => {
       changeError.value = ''
     } finally { if (current()) busy.value = false }
   }
-  async function selectIssue(number: number, acknowledge = false): Promise<void> {
+  async function selectIssue(number: number, acknowledge = false, keepCurrent = false): Promise<void> {
     if (!detailContext.value) return
-    clearDetail()
+    if (!keepCurrent || issue.value?.number !== number) clearDetail()
     const token = ++detailRevision, repoToken = revision; detailLoading.value = true
     const requestedContext = plain(detailContext.value)
     const requestedSnapshot = detailSnapshot.value
-    issue.value = undefined; comments.value = []
     try {
       const detail = unwrap(await window.taskflow.detail(requestedContext, number))
       if (token !== detailRevision || repoToken !== revision) return

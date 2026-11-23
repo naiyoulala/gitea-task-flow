@@ -151,7 +151,8 @@ defineExpose({ attachmentInserter, focus, ready: computed(() => ready.value && m
 .md-content :deep(.ProseMirror), .md-source, .md-preview { min-height:var(--md-min-height, 3.8em); max-height:var(--md-max-height, 9em); overflow:auto; padding:7px 12px; outline:none; font-size:14px; line-height:1.6 }
 .comment-editor .md-editor { --md-min-height:calc(4lh + 14px); --md-max-height:12em }
 .issue-body-editor :deep(.ProseMirror), .issue-body-editor .md-source, .issue-body-editor .md-preview {
-  height: clamp(7em, min(calc(var(--app-viewport-height, 100dvh) * 0.33), calc(var(--app-viewport-height, 100dvh) - 544px)), 25em);
+  --body-editor-height: clamp(7em, min(calc(var(--app-viewport-height, 100dvh) * 0.33), calc(var(--app-viewport-height, 100dvh) - 544px)), 25em);
+  height: calc(var(--body-editor-height) + var(--body-editor-extra-height, 0px));
   min-height: 0;
   max-height: none;
   overscroll-behavior-y: contain;

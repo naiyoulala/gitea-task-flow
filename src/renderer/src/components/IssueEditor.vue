@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, nextTick, reactive, ref, watch } from 'vue'
-import { ElMessage, ElMessageBox } from 'element-plus'
+import { ElCard, ElDialog, ElMessage, ElMessageBox, type InputInstance } from 'element-plus'
 import { useWorkspace, plain, unwrap, UiError } from '../store'
 import type { Issue, IssueInput } from '../../../shared/types'
 import { issueForm, metadataFields } from '../../../shared/issueForm'
@@ -9,12 +9,25 @@ import { readAttachment } from '../attachmentFiles'
 import MarkdownEditor from './MarkdownEditor.vue'
 import AttachmentButton from './AttachmentButton.vue'
 import { DraftImages } from '../draftImages'
-const props = defineProps<{ modelValue: boolean; original?: Issue; projectId?: number; milestoneId?: number }>()
+const props = defineProps<{ modelValue: boolean; original?: Issue; field?: 'title' | 'body'; projectId?: number; milestoneId?: number }>()
 const emit = defineEmits<{ 'update:modelValue': [boolean]; saved: [Issue]; dirty: [boolean]; busy: [boolean] }>()
 const store = useWorkspace(), saving = ref(false), conflict = ref(false), partialSave = ref(false), preservedDraft = ref(''), baseline = ref<Issue>()
 const form = reactive<IssueInput>(issueForm())
 const images = new DraftImages(), createdPending = ref(false)
 const bodyInput = ref<InstanceType<typeof MarkdownEditor>>()
+const titleInput = ref<InputInstance>()
+const focusRequested = ref(false)
+watch([focusRequested, titleInput, () => bodyInput.value?.ready], () => {
+  if (!focusRequested.value || !props.modelValue) return
+  if (props.field === 'body') {
+    if (!bodyInput.value?.ready) return
+    bodyInput.value.focus()
+  } else {
+    if (!titleInput.value) return
+    titleInput.value.focus()
+  }
+  focusRequested.value = false
+}, { flush: 'post' })
 const pendingImages = computed(() => images.count(form.body))
 const initial = ref(''), dirty = computed(() => createdPending.value || JSON.stringify(form) !== initial.value)
 function fill(issue?: Issue): void {
@@ -26,7 +39,7 @@ function fill(issue?: Issue): void {
   }
   initial.value = JSON.stringify(form)
 }
-watch(() => props.modelValue, value => { if (value) { images.clear(); createdPending.value = false; fill(props.original); conflict.value = false; partialSave.value = false; preservedDraft.value = '' } else { images.clear(); emit('dirty', false) } })
+watch(() => props.modelValue, value => { if (value) { focusRequested.value = !!props.field; images.clear(); createdPending.value = false; fill(props.original); conflict.value = false; partialSave.value = false; preservedDraft.value = '' } else { focusRequested.value = false; images.clear(); emit('dirty', false) } })
 watch(dirty, value => emit('dirty', props.modelValue && value))
 async function addFiles(files: File[]): Promise<void> {
   const editor = bodyInput.value
@@ -78,24 +91,38 @@ async function reload(): Promise<void> {
   } catch (error) { ElMessage.error((error as Error).message) }
   finally { saving.value = false; emit('busy', false) }
 }
+async function finishEditing(): Promise<boolean> {
+  let closed = false
+  await close(() => { closed = true; emit('update:modelValue', false) })
+  return closed
+}
+defineExpose({ finishEditing })
 </script>
 <template>
-  <el-dialog class="issue-editor-dialog" align-center :model-value="modelValue" :title="original ? `编辑工作内容 #${original.number}` : '新建工作内容'" width="780px" :before-close="close" :close-on-click-modal="false" @update:model-value="emit('update:modelValue', $event)">
-    <p v-if="Object.keys(store.workspaces).length > 1" class="muted">Git 仓库：{{ store.detailContext?.repo }}</p>
+  <Teleport v-if="!field || modelValue" defer :disabled="!field" :to="field ? '#issue-edit-' + field : 'body'">
+  <component :is="field ? ElCard : ElDialog" v-bind="field
+    ? { class: ['inline-issue-editor', { 'inline-title-editor': field === 'title' }], shadow: 'never', role: 'region', 'aria-label': '编辑工作内容 #' + original?.number }
+    : { class: 'issue-editor-dialog', alignCenter: true, modelValue, title: '新建工作内容', width: 'min(780px, 95vw)', beforeClose: close, closeOnClickModal: false }"
+    @update:model-value="emit('update:modelValue', $event)">
+    <p v-if="!field && Object.keys(store.workspaces).length > 1" class="muted">Git 仓库：{{ store.detailContext?.repo }}</p>
     <el-alert v-if="createdPending" :title="`工作内容 #${baseline?.number} 已创建，继续保存将补全附件和正文，不会重复新建。`" type="warning" :closable="false"/>
     <el-alert v-if="conflict" :title="partialSave ? '其他字段已保存，标签结果待核对。请加载最新版本；当前草稿已保留。' : '服务端内容发生变化，当前草稿已保留。'" type="warning" :closable="false"><el-button link type="primary" @click="reload">加载最新版本，保留旧草稿供合并</el-button></el-alert>
     <el-form label-position="top" :disabled="saving" @submit.prevent="save">
-      <el-form-item label="标题" required><el-input v-model="form.title" maxlength="255" show-word-limit placeholder="描述需要完成的工作" /></el-form-item>
-      <div class="form-grid issue-metadata-form">
+      <el-form-item v-if="field !== 'body'" :label="field ? undefined : '标题'" :required="!field"><el-input ref="titleInput" v-model="form.title" aria-label="标题" maxlength="255" show-word-limit placeholder="描述需要完成的工作" /></el-form-item>
+      <div v-if="!field" class="form-grid issue-metadata-form">
         <el-form-item v-for="field in metadataFields" :key="field.key" :label="field.formLabel">
           <IssueMetadataInput :field="field.key" :form="form" :original="baseline"/>
         </el-form-item>
       </div>
-      <el-form-item label="工作说明 · Markdown"><MarkdownEditor v-if="modelValue" ref="bodyInput" v-model="form.body" :base-url="baseline?.html_url" :issue-number="baseline?.number" class="issue-body-editor" label="工作说明" placeholder="目标、实施说明、验收标准…" :disabled="saving || !store.canEditDetail" @files="addFiles"/><div class="attachment-toolbar"><AttachmentButton :disabled="saving || !store.canEditDetail || !bodyInput?.ready" @files="addFiles"/><span class="image-draft-hint">{{ pendingImages ? `${pendingImages} 个附件待上传，保存时上传到 Gitea` : '支持选择、拖入或粘贴文件，保存时上传' }}</span></div></el-form-item>
+      <el-form-item v-if="field !== 'title'" label="工作说明 · Markdown"><MarkdownEditor v-if="modelValue" ref="bodyInput" v-model="form.body" :base-url="baseline?.html_url" :issue-number="baseline?.number" class="issue-body-editor" label="工作说明" placeholder="目标、实施说明、验收标准…" :disabled="saving || !store.canEditDetail" @files="addFiles"/><div class="attachment-toolbar"><AttachmentButton :disabled="saving || !store.canEditDetail || !bodyInput?.ready" @files="addFiles"/><span class="image-draft-hint">{{ pendingImages ? `${pendingImages} 个附件待上传，保存时上传到 Gitea` : '支持选择、拖入或粘贴文件，保存时上传' }}</span></div></el-form-item>
       <el-collapse v-if="preservedDraft"><el-collapse-item title="冲突前的草稿（供复制和合并）" name="draft"><el-input :model-value="preservedDraft" type="textarea" :rows="8" readonly /></el-collapse-item></el-collapse>
     </el-form>
-    <template #footer><el-button :disabled="saving" @click="close(() => emit('update:modelValue', false))">取消</el-button><el-button class="issue-save-button" type="primary" :loading="saving" :disabled="!form.title.trim() || conflict" @click="save">保存</el-button></template>
-  </el-dialog>
+    <template #footer>
+      <el-button :size="field === 'title' ? 'small' : undefined" :disabled="saving" @click="field ? emit('update:modelValue', false) : finishEditing()">取消</el-button>
+      <el-button :size="field === 'title' ? 'small' : undefined" class="issue-save-button" type="primary" :loading="saving" :disabled="!form.title.trim() || conflict" @click="save">保存</el-button>
+    </template>
+  </component>
+  </Teleport>
 </template>
 <style scoped>
 :global(.issue-editor-dialog.el-dialog) {
@@ -109,6 +136,16 @@ async function reload(): Promise<void> {
   overscroll-behavior-y: contain;
 }
 .image-draft-hint{font-size:12px;color:var(--el-text-color-secondary);line-height:1.6;margin-top:5px}
+.inline-issue-editor { margin: 6px 0 12px; border: 0; background: transparent; }
+.inline-issue-editor .issue-body-editor { --body-editor-extra-height: 2lh; }
+.inline-issue-editor :deep(.el-card__body) { padding: 0; }
+.inline-issue-editor :deep(.el-form-item) { margin-bottom: 6px; }
+.inline-issue-editor :deep(.el-card__footer) { padding: 4px 0 0; border: 0; text-align: right; }
+.inline-title-editor { flex-direction: row; align-items: center; gap: 8px; margin: 0; }
+.inline-title-editor :deep(.el-card__body) { flex: 1; min-width: 0; }
+.inline-title-editor :deep(.el-form-item), .inline-title-editor :deep(.el-card__footer) { margin: 0; padding: 0; }
+.inline-title-editor :deep(.el-card__footer) { flex: none; }
+.inline-title-editor :deep(.el-input__inner) { font-size: 21px; font-weight: 600; line-height: 1.4; }
 .issue-metadata-form { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 6px 12px; margin-bottom: 12px }
 .issue-metadata-form > .el-form-item { min-width: 0; margin-bottom: 0 }
 .issue-metadata-form :deep(.el-form-item__label) { margin-bottom: 2px; line-height: 18px }
