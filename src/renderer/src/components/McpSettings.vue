@@ -16,7 +16,10 @@ async function act(action: () => Promise<void>) {
   finally { busy.value = false }
 }
 onMounted(() => act(async () => {}))
-function listen(address?: string) { return act(async () => { status.value = unwrap(await api.listen(address)) }) }
+function listen(address?: string, port?: number) { return act(async () => { status.value = unwrap(await api.listen(address, port)) }) }
+function changePort(port?: number) {
+  if (port !== undefined && status.value && port !== status.value.port) return listen(status.value.address, port)
+}
 function issue() { return act(async () => { secret.value = ''; secret.value = unwrap(await api.issueKey()) }) }
 function revoke() { return act(async () => { secret.value = ''; unwrap(await api.revoke()) }) }
 function copy(format: 'codex' | 'json') {
@@ -41,6 +44,9 @@ function copy(format: 'codex' | 'json') {
       <el-select id="mcp-interface" :model-value="status.address" :disabled="busy" aria-label="监听网卡" @change="listen">
         <el-option v-for="item in status.interfaces" :key="item.address" :value="item.address" :label="item.name + ' · ' + item.address"/>
       </el-select>
+      <label for="mcp-port">监听端口</label>
+      <el-input-number id="mcp-port" :model-value="status.port" :min="1" :max="65535" :precision="0" :controls="false" :disabled="busy"
+        aria-label="监听端口" :value-on-clear="status.port" @change="changePort"/>
       <span>连接地址</span>
       <div class="endpoint"><code>{{ status.endpoint || '—' }}</code><el-button link type="primary" :disabled="busy" @click="listen()">重试监听</el-button></div>
       <p v-if="status.error" class="error" role="alert">{{ status.error }}</p>

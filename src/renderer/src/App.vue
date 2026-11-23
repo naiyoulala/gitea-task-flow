@@ -588,7 +588,7 @@ onBeforeUnmount(() => {
         <el-tooltip v-if="store.user" content="刷新（F5）"><el-button :icon="Refresh" :loading="store.busy" :disabled="mutating || !activeRepository" circle aria-label="刷新" aria-keyshortcuts="F5" @click="refresh"/></el-tooltip>
         <ThemeSwitch/>
         <!-- The last button anchors the tooltip inward. Viewport-based shifting misplaces it under CSS zoom. -->
-        <el-tooltip content="连接设置" placement="bottom-end" :teleported="false" :popper-options="{ modifiers: [{ name: 'preventOverflow', enabled: false }] }">
+        <el-tooltip content="设置" placement="bottom-end" :teleported="false" :popper-options="{ modifiers: [{ name: 'preventOverflow', enabled: false }] }">
           <el-button :icon="Setting" circle :disabled="pending" aria-label="连接设置" @click="openSettings"/>
         </el-tooltip>
       </div>
@@ -607,7 +607,8 @@ onBeforeUnmount(() => {
       <el-alert v-if="store.detailSnapshot?.repository.archived" title="仓库已归档，当前为只读模式。" type="info" :closable="false"/>
       <WorkDashboard v-if="dashboard" :tree="tree" :today="today" :projects="projects" v-model:project-keys="projectKeys" :pending="pending" @select="selectDashboardNode" @back="dashboard = false"/>
       <section v-show="!dashboard" ref="panels" class="workspace-panels" :style="detached ? undefined : panelResize.panelStyle.value" :class="{ resizable: !detached, 'detached-panel': detached, 'is-resizing': panelResize.dragging.value }">
-        <WorkTree v-if="!detached" ref="workTree" :active="!dashboard" :tree="tree" :today="today" :projects="projects" v-model:project-keys="projectKeys" :pending="pending" @select="selectNode" @create="treeCreate" @change-state="treeChangeState" @copy-link="treeCopyLink" @open-tab="treeOpenTab" @manage="manager = true"/>
+        <WorkTree v-if="!detached" ref="workTree" :active="!dashboard" :tree="tree" :today="today" :projects="projects" v-model:project-keys="projectKeys" :pending="pending" :prepare-batch="leaveInlineEdit" @busy="mutating = $event"
+          @select="selectNode" @create="treeCreate" @change-state="treeChangeState" @copy-link="treeCopyLink" @open-tab="treeOpenTab" @manage="manager = true"/>
         <div v-if="!detached" class="workspace-divider" role="separator" tabindex="0" aria-label="调整工作目录宽度" aria-orientation="vertical"
           :aria-valuemin="Math.round(panelResize.minimum.value)" :aria-valuemax="Math.round(panelResize.maximum.value)" :aria-valuenow="panelResize.width.value" :aria-valuetext="`${panelResize.width.value} 像素`"
           title="拖动调整目录宽度，双击恢复默认" @pointerdown="panelResize.pointerDown" @pointermove="panelResize.pointerMove" @pointerup="panelResize.pointerUp" @pointercancel="panelResize.pointerCancel" @lostpointercapture="panelResize.finish()" @dblclick="panelResize.reset" @keydown="panelResize.keydown"/>

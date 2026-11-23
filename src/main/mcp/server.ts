@@ -13,7 +13,10 @@ import { registerIssues } from './issues'
 import { registerCatalog } from './catalog'
 import { registerAttachments } from './attachments'
 
-export const mcpPort = 61133
+const defaultPort = 61133
+function validPort(value: unknown): value is number {
+  return typeof value === 'number' && Number.isInteger(value) && value >= 1 && value <= 65535
+}
 function interfaces(zeroLoopback: boolean) {
   const lan = Object.entries(networkInterfaces()).flatMap(([name, entries]) =>
     (entries || []).filter(ip => ip.family === 'IPv4' && !ip.internal).map(ip => ({ name, address: ip.address })))
@@ -30,6 +33,7 @@ function supportsZeroLoopback() {
 export class DesktopMcp {
   private server?: Server
   private address = ''
+  private port = defaultPort
   private error?: string
   private binding = Promise.resolve()
   private closed = false
@@ -41,7 +45,7 @@ export class DesktopMcp {
   }
   status(): McpStatus {
     const current = this.backend.identity()
-    return { address: this.address, endpoint: this.server?.listening ? 'http://' + this.address + ':' + mcpPort + '/mcp' : undefined, error: this.error,
+    return { address: this.address, port: this.port, endpoint: this.server?.listening ? 'http://' + this.address + ':' + this.port + '/mcp' : undefined, error: this.error,
       interfaces: interfaces(this.zeroLoopback), login: current?.user.login, repos: (this.access.authorized() ?? current)?.repositories.map(r => r.full_name) || [], hasKey: !!this.access.authorized() }
   }
   async start() {
@@ -49,18 +53,22 @@ export class DesktopMcp {
     try { await this.access.load() } catch (err) { this.error = (err as Error).message; return }
     await this.listen()
   }
-  async listen(address?: string) {
+  async listen(address?: string, port?: number) {
     const bind = this.binding.then(async () => {
       if (this.closed) return
       const available = interfaces(this.zeroLoopback)
       if (address && !available.some(item => item.address === address)) throw new ApiError('VALIDATION', '请选择当前电脑可用的监听地址。')
       const wanted = address ?? this.access.address
-      this.address = available.find(item => item.address === wanted)?.address ?? '127.0.0.1'
-      if (address) await this.access.setAddress(address)
+      if (port !== undefined && !validPort(port)) throw new ApiError('VALIDATION', '监听端口必须是 1 至 65535 之间的整数。')
+      const listenAddress = available.find(item => item.address === wanted)?.address ?? '127.0.0.1'
+      const listenPort = port ?? (validPort(this.access.port) ? this.access.port : defaultPort)
+      if (address || port !== undefined) await this.access.setListener(listenAddress, listenPort)
       if (this.closed) return
       this.stopListener()
+      this.address = listenAddress
+      this.port = listenPort
       this.error = undefined
-      const host = this.address + ':' + mcpPort
+      const host = this.address + ':' + this.port
       const server = createServer(async (req, res) => {
         res.setHeader('Cache-Control', 'no-store')
         function reject(status: number) { res.writeHead(status); res.end() }
@@ -82,11 +90,11 @@ export class DesktopMcp {
       })
       this.server = server
       server.on('error', (error: NodeJS.ErrnoException) => {
-        this.error = error.code === 'EADDRINUSE' ? '端口 61133 已被占用。' : '监听失败：' + (error.code || '网络错误')
+        this.error = error.code === 'EADDRINUSE' ? `端口 ${listenPort} 已被占用。` : '监听失败：' + (error.code || '网络错误')
       })
       await new Promise<void>(resolve => {
         server.once('error', () => resolve())
-        server.listen(mcpPort, this.address, () => resolve())
+        server.listen(listenPort, listenAddress, () => resolve())
       })
     })
     this.binding = bind.catch(() => {})

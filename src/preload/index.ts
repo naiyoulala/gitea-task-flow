@@ -3,7 +3,7 @@ import type { TaskFlowApi } from '../shared/types'
 const api: TaskFlowApi = {
   mcp: {
     status: () => ipcRenderer.invoke('taskflow:mcpStatus'),
-    listen: address => ipcRenderer.invoke('taskflow:mcpListen', address),
+    listen: (address, port) => ipcRenderer.invoke('taskflow:mcpListen', address, port),
     issueKey: () => ipcRenderer.invoke('taskflow:mcpIssueKey'),
     copyConfig: format => ipcRenderer.invoke('taskflow:mcpCopyConfig', format),
     revoke: () => ipcRenderer.invoke('taskflow:mcpRevoke'),

@@ -48,6 +48,23 @@ async function mint() {
   await page.getByRole('option', { name: /本机回环.*127\.0\.0\.1/ }).waitFor()
   await section.locator('.el-select__wrapper').click()
   await page.getByRole('option', { name: /本机回环.*127\.0\.0\.1/ }).waitFor({ state: 'hidden' })
+  const portInput = section.getByRole('spinbutton', { name: '监听端口' })
+  assert.equal(await portInput.inputValue(), '61133')
+  const previousEndpoint = endpoint
+  const reservation = createServer()
+  await new Promise(resolve => reservation.listen(0, new URL(endpoint).hostname, resolve))
+  const port = reservation.address().port
+  await new Promise(resolve => reservation.close(resolve))
+  await portInput.fill(String(port))
+  await portInput.press('Tab')
+  const url = new URL(endpoint)
+  url.port = String(port)
+  endpoint = url.href
+  await section.getByText(endpoint, { exact: true }).waitFor()
+  assert.equal(await probe(), 401)
+  await assert.rejects(fetch(previousEndpoint))
+  assert.equal((await page.evaluate(() => window.taskflow.mcp.listen(undefined, 65536))).ok, false)
+  assert.equal((await status()).port, port)
   const issueKeyButton = section.getByRole('button', { name: /^(生成|重置)个人密钥$/ })
   await issueKeyButton.hover()
   await captureElectronWindow(app, join(directory, 'mcp-settings.png'))
@@ -231,9 +248,10 @@ try {
   await app.close(); app = undefined
   await assert.rejects(fetch(endpoint, { method: 'POST' }))
   blocker = createServer()
-  await new Promise((resolve, reject) => blocker.once('error', reject).listen(61133, new URL(endpoint).hostname, resolve))
+  const savedPort = Number(new URL(endpoint).port)
+  await new Promise((resolve, reject) => blocker.once('error', reject).listen(savedPort, new URL(endpoint).hostname, resolve))
   await launch()
-  assert.match((await status()).error, /61133.*占用/)
+  assert.equal((await status()).error, `端口 ${savedPort} 已被占用。`)
   await new Promise(resolve => blocker.close(resolve)); blocker = undefined
   assert.ok((await page.evaluate(() => window.taskflow.mcp.listen())).data.endpoint)
   assert.equal(await probe(key), 401)
@@ -247,10 +265,10 @@ try {
     return result.data
   })
   if (local.endpoint) {
-    assert.equal(local.endpoint, 'http://127.0.0.1:61133/mcp')
+    assert.equal(local.endpoint, `http://127.0.0.1:${savedPort}/mcp`)
     endpoint = local.endpoint
   } else {
-    assert.match(local.error, /61133.*占用/)
+    assert.equal(local.error, `端口 ${savedPort} 已被占用。`)
     assert.equal((await page.evaluate(address => window.taskflow.mcp.listen(address), new URL(endpoint).hostname)).data.endpoint, endpoint)
   }
   await connect()

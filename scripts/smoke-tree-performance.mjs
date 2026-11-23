@@ -43,6 +43,19 @@ try {
     results.push({ size, ...measurement })
     if (!process.argv.includes('--baseline')) {
       if (size === 2000) assert.ok(measurement.issueRows < 80, `Expected bounded rendered rows, got ${measurement.issueRows}`)
+      const rows = page.locator('.tree-scroll .el-tree-node__content')
+      const layout = () => rows.evaluateAll(items => items.map(item => {
+        const { top, height } = item.getBoundingClientRect()
+        return [top, height]
+      }))
+      const beforeMulti = await layout()
+      const multi = page.getByRole('button', { name: '多选模式' })
+      await multi.click()
+      await page.locator('.tree-node.project input[type=checkbox]').first().check()
+      assert.deepEqual(await layout(), beforeMulti)
+      if (size === 74) await page.locator('.tree-panel').screenshot({ path: resolve('test-results/tree-multiselect.png') })
+      await multi.click()
+      assert.deepEqual(await layout(), beforeMulti)
       await page.getByRole('button', { name: '一键折叠', exact: true }).click()
       await page.waitForFunction(() => ![...document.querySelectorAll('.tree-node.issue')].some(el => el.getBoundingClientRect().height > 0))
       await page.getByRole('button', { name: '一键展开', exact: true }).click()

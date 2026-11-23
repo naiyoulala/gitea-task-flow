@@ -9,7 +9,7 @@ export interface KeyProtection {
   encrypt(secret: string): Promise<string | undefined>
   decrypt(ciphertext: string): Promise<string>
 }
-interface Settings { address?: string; grant?: Grant }
+interface Settings { address?: string; port?: number; grant?: Grant }
 
 export class McpAccess {
   private settings: Settings = {}
@@ -34,7 +34,13 @@ export class McpAccess {
     return write
   }
   get address() { return this.settings.address }
-  setAddress(address: string) { this.settings.address = address; return this.persist() }
+  get port() { return this.settings.port }
+  async setListener(address: string, port: number) {
+    const previous = { address: this.settings.address, port: this.settings.port }
+    Object.assign(this.settings, { address, port })
+    try { await this.persist() }
+    catch (error) { Object.assign(this.settings, previous); throw error }
+  }
   invalidate() {
     this.sessionKey = undefined
     this.lifetime.abort()

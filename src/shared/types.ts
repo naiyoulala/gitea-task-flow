@@ -41,7 +41,7 @@ export type Result<T> = { ok: true; data: T } | { ok: false; error: Fault }
 export interface Context { generation: number; repo: string }
 export interface Workspace { context: Context; snapshot: Snapshot }
 export interface McpStatus {
-  address: string; endpoint?: string; error?: string; interfaces: { address: string; name: string }[]
+  address: string; port: number; endpoint?: string; error?: string; interfaces: { address: string; name: string }[]
   login?: string; repos: string[]; hasKey: boolean
 }
 export interface McpChangeNotice { generation: number; repos: string[]; number?: number; marksOnly?: boolean }
@@ -49,7 +49,7 @@ export interface DashboardData { tree: TreeNode[]; syncedAt: string; changes: Re
 export interface TaskFlowApi {
   mcp?: {
     status(): Promise<Result<McpStatus>>
-    listen(address?: string): Promise<Result<McpStatus>>
+    listen(address?: string, port?: number): Promise<Result<McpStatus>>
     issueKey(): Promise<Result<string>>
     copyConfig(format: 'codex' | 'json'): Promise<Result<void>>
     revoke(): Promise<Result<void>>

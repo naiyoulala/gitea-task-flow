@@ -33,7 +33,7 @@ try {
   await mkdir('test-results', { recursive: true })
   await page.setViewportSize({ width: 1314, height: 955 })
   const settings = page.getByRole('button', { name: '连接设置', exact: true })
-  const tooltip = page.getByRole('tooltip', { name: '连接设置', exact: true })
+  const tooltip = page.getByRole('tooltip', { name: '设置', exact: true })
   for (const zoom of [50, 75, 125, 150, 100]) {
     await page.evaluate(zoom => window.taskflow.setZoom(zoom), zoom)
     await settings.hover()

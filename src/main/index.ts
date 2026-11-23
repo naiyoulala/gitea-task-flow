@@ -43,7 +43,7 @@ const mcp = new DesktopMcp(profilePath, backend, notice => {
 const operations = {
   ...backend.methods,
   mcpStatus: () => mcp.status(),
-  mcpListen: (address?: string) => mcp.listen(address),
+  mcpListen: (address?: string, port?: number) => mcp.listen(address, port),
   mcpIssueKey: () => mcp.access.issue(),
   mcpRevoke: () => mcp.access.revoke(),
   mcpCopyConfig: async (format: 'codex' | 'json') => {

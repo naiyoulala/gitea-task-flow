@@ -69,6 +69,11 @@ export function buildTree(repo: string, issues: Issue[], projects: Project[], mi
   const compareProjects = projectOrder(projects, issues)
   const result = [...roots.values()].sort((a, b) => compareProjects(a.projectId!, b.projectId!))
   for (const root of result) root.children!.sort((a, b) => compareDueDates(a, b) || a.label.localeCompare(b.label, 'zh-CN'))
-  for (const group of groups.values()) group.children!.sort(compareDueDates)
+  for (const group of groups.values()) {
+    group.children!.sort((a, b) => {
+      if (!a.dueDate && !b.dueDate) return b.issueNumber! - a.issueNumber!
+      return compareDueDates(a, b)
+    })
+  }
   return result
 }

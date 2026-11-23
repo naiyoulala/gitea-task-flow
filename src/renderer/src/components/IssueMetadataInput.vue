@@ -1,15 +1,16 @@
 <script setup lang="ts">
 import { computed, nextTick, onMounted, ref } from 'vue'
-import type { Issue, IssueInput } from '../../../shared/types'
+import type { Issue, IssueInput, Snapshot } from '../../../shared/types'
 import { useWorkspace } from '../store'
 import { labelStyle } from '../labelColors'
 import { textSearchKeys, matchesText } from '../textSearch'
 import { assigneeSearchKeys, matchesAssignee } from '../../../shared/assigneeSearch'
 import type { MetadataField } from '../../../shared/issueForm'
 
-const props = defineProps<{ field: MetadataField; form: IssueInput; original?: Issue; inline?: boolean }>()
+const props = defineProps<{ field: MetadataField; form: IssueInput; original?: Issue; inline?: boolean; snapshot?: Snapshot }>()
 const emit = defineEmits<{ change: []; close: [] }>()
 const store = useWorkspace()
+const catalog = computed(() => props.snapshot ?? store.detailSnapshot)
 const control = ref<{ focus(): void; handleOpen?(): void }>()
 onMounted(async () => {
   if (props.inline) {
@@ -26,17 +27,17 @@ function visibility(open: boolean): void {
   query.value = ''
   if (!open) emit('close')
 }
-const openMilestones = computed(() => (store.detailSnapshot?.milestones || []).filter(m => m.state === 'open'))
-const selectedMilestone = computed(() => store.detailSnapshot?.milestones.find(m => m.id === props.form.milestone) || (props.original?.milestone?.id === props.form.milestone ? props.original?.milestone : undefined))
+const openMilestones = computed(() => (catalog.value?.milestones || []).filter(m => m.state === 'open'))
+const selectedMilestone = computed(() => catalog.value?.milestones.find(m => m.id === props.form.milestone) || (props.original?.milestone?.id === props.form.milestone ? props.original?.milestone : undefined))
 const projects = computed(() => {
-  const all = store.detailSnapshot?.projects || []
+  const all = catalog.value?.projects || []
   const options = all.filter(p => !p.is_closed)
   if (props.form.project && !all.some(p => p.id === props.form.project)) options.push({ id: props.form.project, title: `未知项目 #${props.form.project}`, description: '', is_closed: false })
   return options
 })
-const selectedProject = computed(() => store.detailSnapshot?.projects.find(p => p.id === props.form.project))
+const selectedProject = computed(() => catalog.value?.projects.find(p => p.id === props.form.project))
 const assignees = computed(() => {
-  const map = new Map((store.detailSnapshot?.assignees || []).map(u => [u.login, u]))
+  const map = new Map((catalog.value?.assignees || []).map(u => [u.login, u]))
   for (const user of props.original?.assignees || []) map.set(user.login, user)
   return [...map.values()]
 })
@@ -45,7 +46,7 @@ const assigneeIndex = computed(() => assignees.value.map(user => ({ user, keys: 
 const filteredAssignees = computed(() => assigneeIndex.value.filter(item => matchesAssignee(item.keys, query.value)).map(item => item.user))
 function filterOptions(value: string): void { query.value = value }
 const labels = computed(() => {
-  const options = new Map((store.detailSnapshot?.labels || []).map(label => [label.id, label]))
+  const options = new Map((catalog.value?.labels || []).map(label => [label.id, label]))
   for (const label of props.original?.labels || []) if (!options.has(label.id)) options.set(label.id, label)
   return [...options.values()]
 })

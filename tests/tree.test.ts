@@ -90,11 +90,11 @@ describe('三级工作树', () => {
     expect(tree[0].children!.map(m => m.milestoneId)).toEqual([10, 11, 0])
     expect(tree[0].children![0].children!.map(i => i.issueNumber)).toEqual([4, 1])
   })
-  it('里程碑内的工作内容按自身截止时间排序，无效或未设置的日期置后', () => {
+  it('里程碑内按截止时间排序，同日按最近更新，无有效截止时间的按编号倒序置后', () => {
     const items = [null, '2026-12-09T23:00:00-08:00', '2026-11-30', '0001-01-01', '2026-11-30', '2026-02-30']
-      .map((due_date, i) => ({ ...issue, number: i + 1, due_date }))
+      .map((due_date, i) => ({ ...issue, number: i + 1, due_date, updated_at: `2026-11-0${6 - i}T00:00:00Z` }))
     const leaves = buildTree('team/repo', items, [project], [milestone], all)[0].children![0].children!
-    expect(leaves.map(node => node.issueNumber)).toEqual([5, 3, 2, 6, 4, 1])
+    expect(leaves.map(node => node.issueNumber)).toEqual([3, 5, 2, 6, 4, 1])
     expect(leaves.map(node => node.dueDate)).toEqual(['2026-11-30', '2026-11-30', '2026-12-09', '', '', ''])
   })
   it('没有截止日期时使用里程碑名称中的日期，未分配里程碑不着色', () => {

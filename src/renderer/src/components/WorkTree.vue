@@ -2,17 +2,18 @@
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { ElMessage, ElTree, ElTreeV2, type TreeInstance, type TreeV2Instance } from 'element-plus'
 import { webZoomFactor } from '../zoom'
-import { Folder, Flag, Plus, SetUp, User as UserIcon } from '@element-plus/icons-vue'
+import { Finished, Folder, Flag, Plus, SetUp, User as UserIcon } from '@element-plus/icons-vue'
 import type { IssueChange, TreeNode } from '../../../shared/types'
 import type { ProjectOption } from '../../../shared/tree'
 import { milestoneTiming } from '../../../shared/milestones'
 import { localDay } from '../../../shared/dates'
 import IssueDeadline from './IssueDeadline.vue'
+import BatchIssueActions from './BatchIssueActions.vue'
 import { useWorkspace } from '../store'
 import { labelStyle } from '../labelColors'
 import { textSearchKeys, matchesText } from '../textSearch'
 
-const props = defineProps<{ tree: TreeNode[]; today: Date; projects: ProjectOption[]; projectKeys: string[]; pending: boolean; active?: boolean }>()
+const props = defineProps<{ tree: TreeNode[]; today: Date; projects: ProjectOption[]; projectKeys: string[]; pending: boolean; active?: boolean; prepareBatch: () => Promise<boolean> }>()
 const emit = defineEmits<{
   'update:projectKeys': [value: string[]]
   select: [node: TreeNode]
@@ -21,8 +22,52 @@ const emit = defineEmits<{
   copyLink: [node: TreeNode]
   openTab: [node: TreeNode]
   manage: []
+  busy: [boolean]
 }>()
 const store = useWorkspace()
+const multi = ref(false), checked = ref(new Set<string>())
+const issueKey = (node: TreeNode) => `${node.repo || store.context?.repo}#${node.issueNumber}`
+const selectable = computed(() => {
+  const groups = new Map<string, TreeNode[]>()
+  function visit(node: TreeNode): TreeNode[] {
+    if (node.kind === 'issue') {
+      return store.workspaces[node.repo || store.context?.repo || '']?.snapshot.repository.archived === false ? [node] : []
+    }
+    const issues = (node.children || []).flatMap(visit)
+    groups.set(node.key, issues)
+    return issues
+  }
+  const issues = multi.value ? props.tree.flatMap(visit) : []
+  return { groups, issues }
+})
+const selected = computed(() => selectable.value.issues.filter(node => checked.value.has(issueKey(node))))
+watch(selected, nodes => {
+  if (nodes.length !== checked.value.size) checked.value = new Set(nodes.map(issueKey))
+})
+function setMulti(value: boolean) {
+  checked.value.clear()
+  multi.value = value
+  closeMenu()
+}
+function members(node: TreeNode) {
+  if (node.kind !== 'issue') return selectable.value.groups.get(node.key) || []
+  return store.workspaces[node.repo || store.context?.repo || '']?.snapshot.repository.archived === false ? [node] : []
+}
+function toggleNode(node: TreeNode) {
+  if (props.pending) return
+  const keys = members(node).map(issueKey)
+  const remove = keys.every(key => checked.value.has(key))
+  for (const key of keys) {
+    if (remove) checked.value.delete(key)
+    else checked.value.add(key)
+  }
+}
+function checkState(node: TreeNode) {
+  const issues = members(node)
+  const count = issues.reduce((total, item) => total + Number(checked.value.has(issueKey(item))), 0)
+  return { checked: !!count && count === issues.length, indeterminate: !!count && count < issues.length, disabled: props.pending || !issues.length }
+}
+watch(() => store.context?.generation, () => setMulti(false))
 function change(node: TreeNode): IssueChange | undefined {
   return node.state === 'open' && node.issueId !== undefined ? store.localChanges[node.repo || store.context?.repo || '']?.items[node.issueId] : undefined
 }
@@ -118,7 +163,11 @@ async function focusTree(event: FocusEvent): Promise<void> {
   await nextTick()
   treeScroll.value?.querySelector<HTMLElement>(`[data-key="${CSS.escape(key)}"]`)?.focus({ preventScroll: true })
 }
-function selectNode(node: TreeNode): void { currentKey.value = node.key; emit('select', node) }
+function selectNode(node: TreeNode): void {
+  if (multi.value) { toggleNode(node); return }
+  currentKey.value = node.key
+  emit('select', node)
+}
 async function treeKeydown(event: KeyboardEvent): Promise<void> {
   if (!virtualized.value || !['ArrowDown', 'ArrowUp', 'ArrowLeft', 'ArrowRight', 'Home', 'End', 'Enter', ' '].includes(event.key)) return
   const element = (event.target as HTMLElement).closest<HTMLElement>('[role="treeitem"]')
@@ -243,8 +292,16 @@ onBeforeUnmount(() => {
 <template>
   <aside class="tree-panel" v-loading="store.busy">
     <div class="panel-heading">
-      <div><strong>工作目录</strong><span>{{ count }} 项工作内容</span></div>
+      <div class="tree-heading-summary">
+        <strong>工作目录</strong>
+        <BatchIssueActions v-if="multi" :nodes="selected" :pending="pending" :prepare="prepareBatch"
+          @busy="emit('busy', $event)" @failed="nodes => checked = new Set(nodes.map(issueKey))"/>
+        <span v-else>{{ count }} 项工作内容</span>
+      </div>
       <div class="tree-actions">
+        <el-tooltip :content="multi ? '关闭多选模式' : '开启多选模式'" :disabled="active === false">
+          <el-button circle size="small" :icon="Finished" :type="multi ? 'primary' : undefined" :aria-pressed="multi" aria-label="多选模式" :disabled="pending || !store.snapshot" @click="setMulti(!multi)"/>
+        </el-tooltip>
         <el-tooltip content="一键折叠" :disabled="active === false"><el-button circle size="small" aria-label="一键折叠" :disabled="!tree.length" @click="expandAll(false)"><template #icon><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true"><rect x="2" y="2" width="12" height="12" rx="2"/><path d="M5 8h6"/></svg></template></el-button></el-tooltip>
         <el-tooltip content="一键展开" :disabled="active === false"><el-button circle size="small" aria-label="一键展开" :disabled="!tree.length" @click="expandAll(true)"><template #icon><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true"><rect x="2" y="2" width="12" height="12" rx="2"/><path d="M5 8h6M8 5v6"/></svg></template></el-button></el-tooltip>
         <el-tooltip content="项目配置" :disabled="active === false"><el-button :icon="SetUp" circle size="small" aria-label="项目配置" :disabled="pending || !store.snapshot" @click="emit('manage')"/></el-tooltip>
@@ -262,6 +319,7 @@ onBeforeUnmount(() => {
         @node-click="selectNode" @node-contextmenu="openMenu" @node-expand="expanded.set($event.key, true)" @node-collapse="expanded.set($event.key, false)">
         <template #default="{ data }">
           <div class="tree-node" :class="[data.kind, data.kind === 'milestone' ? milestoneTiming(data.dueDate, today) : '', change(data) ? `issue-unread change-${change(data)?.kind}` : '', { closed: data.state === 'closed' }]" :title="data.label" :data-issue-number="data.issueNumber" :data-repo="data.repo || store.context?.repo">
+            <input v-if="multi" type="checkbox" class="batch-check" :aria-label="'选择' + data.label" v-bind="checkState(data)" @click.stop @keydown.stop @change="toggleNode(data)"/>
             <el-icon v-if="(data.kind === 'project' || data.kind === 'repository')" class="folder-icon"><Folder/></el-icon>
             <el-icon v-else-if="data.kind === 'milestone'" class="milestone-icon"><Flag/></el-icon>
             <span v-else class="task-dot" :class="{ complete: data.state === 'closed' }"></span>
@@ -296,6 +354,8 @@ onBeforeUnmount(() => {
 
 <style scoped>
 .tree-scroll.virtualized { overflow: hidden; }
+.tree-heading-summary { display: flex; align-items: center; white-space: nowrap; }
+.batch-check { flex: none; margin: 0; accent-color: var(--el-color-primary); cursor: pointer; }
 .tree-project-filter { padding: 0 10px 5px; }
 .tree-node.milestone.this-week, .tree-node.milestone.this-week .milestone-icon { color: var(--tf-milestone-week); }
 .tree-node.milestone.overdue, .tree-node.milestone.overdue .milestone-icon { color: var(--tf-milestone-overdue); }
