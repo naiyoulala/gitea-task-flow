@@ -12,6 +12,8 @@
   --tf-hover: #f3f6fd;
   --tf-selected: #edf3ff;
   --tf-accent-soft: #edf3ff;
+  --tf-filter-edge: #648ce7;
+  --tf-filter-glow: rgb(62 113 223 / 32%);
   --tf-accent-text: #6381b9;
   --tf-link: #3868ce;
   --tf-glow: #e8efff;
@@ -49,6 +51,8 @@ html.dark {
   --tf-hover: #222c3a;
   --tf-selected: #2b3646;
   --tf-accent-soft: #253956;
+  --tf-filter-edge: #81abff;
+  --tf-filter-glow: rgb(86 146 255 / 48%);
   --tf-accent-text: #a5c2ff;
   --tf-link: #91b7ff;
   --tf-glow: #1c2d4b;
@@ -92,6 +96,16 @@ html.dark {
 }
 
 * { scrollbar-color: var(--tf-scrollbar) transparent; }
+.filter-active :is(.el-input__wrapper, .el-select__wrapper):not(.assignee-select *),
+.toolbar-more.filter-active {
+  outline: 1px solid var(--tf-filter-edge);
+  outline-offset: -1px;
+  filter: drop-shadow(0 0 3px var(--tf-filter-glow));
+}
+.filter-active > .assignee-select {
+  border-radius: var(--el-border-radius-base);
+  box-shadow: 0 0 0 1px var(--tf-filter-edge), 0 0 4px var(--tf-filter-glow);
+}
 html[data-theme="light"] .detail-scroll .markdown,
 html[data-theme="light"] .detail-scroll .markdown blockquote {
   color: #000;
@@ -130,4 +144,8 @@ html.dark .assignee-select .el-select__wrapper.is-disabled { background-color: r
 html.dark .el-select__selected-item > .el-tag:not(.gitea-label) {
   background-color: rgba(64, 158, 255, .22);
   color: #8e9db4;
+}
+.assignee-select .el-select__wrapper.is-disabled .el-select__selected-item > .el-tag {
+  background-color: var(--tf-accent-soft);
+  color: var(--tf-text);
 }

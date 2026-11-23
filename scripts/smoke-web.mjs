@@ -355,6 +355,41 @@ async function runWorkflows() {
   await screenshot('login-repository.png')
   await dialog.getByRole('button', { name: '保存并连接' }).click()
   const firstIssue = page.locator('.tree-node.issue[data-issue-number="1"]')
+  if (process.argv.includes('--filter-highlight')) {
+    await firstIssue.first().waitFor()
+    const milestonePicker = page.locator('.milestone-select')
+    const projectPicker = page.locator('.tree-project-filter .el-select')
+    const glows = picker => picker.locator('.el-select__wrapper').evaluate(el => getComputedStyle(el).filter.includes('drop-shadow('))
+    for (const theme of ['亮色', '暗色']) {
+      await chooseTheme(theme)
+      assert.equal(await glows(page.locator('.state-select')), false)
+      const mine = page.locator('.only-mine-filter')
+      await mine.click()
+      assert.equal(await mine.evaluate(el => getComputedStyle(el).filter), 'none')
+      assert.equal(await glows(page.locator('.assignee-select')), false)
+      assert.notEqual(await page.locator('.assignee-select').evaluate(el => getComputedStyle(el).boxShadow), 'none')
+      await page.waitForFunction(() => {
+        const name = document.querySelector('.assignee-select .is-disabled .el-select__tags-text')
+        return name && getComputedStyle(name).color === getComputedStyle(document.documentElement).color
+      })
+      await mine.click()
+      for (const [picker, option] of [[milestonePicker, milestone.title], [projectPicker, project.title]]) {
+        assert.equal(await glows(picker), false)
+        await picker.click()
+        await page.getByRole('option', { name: option, exact: true }).click()
+        await page.keyboard.press('Escape')
+        assert.equal(await glows(picker), true)
+      }
+      for (const picker of [milestonePicker, projectPicker]) {
+        await picker.hover()
+        await picker.locator('.el-select__clear').click()
+        assert.equal(await glows(picker), false)
+      }
+    }
+    assert.deepEqual(errors, [])
+    console.log('Filter highlights passed in light and dark themes.')
+    return
+  }
   if (process.argv.includes('--attachment-edit')) {
     await firstIssue.click()
     const issueAttachments = page.getByRole('list', { name: '正文附件', exact: true })

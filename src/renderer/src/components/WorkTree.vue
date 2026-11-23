@@ -320,7 +320,7 @@ onBeforeUnmount(() => {
         <el-tooltip content="新建工作内容" :disabled="active === false"><el-button type="primary" :icon="Plus" circle size="small" aria-label="新建工作内容" :disabled="pending || !store.canWrite" @click="emit('create')"/></el-tooltip>
       </div>
     </div>
-    <div ref="projectFilter" class="tree-project-filter">
+    <div ref="projectFilter" class="tree-project-filter" :class="{ 'filter-active': projectKeys.length > 0 }">
       <div v-if="Object.keys(store.workspaces).length > 1" class="muted" style="font-size:11px;margin-bottom:4px">当前操作仓库：{{ store.context?.repo }}</div>
       <el-select :model-value="projectKeys" multiple collapse-tags collapse-tags-tooltip :max-collapse-tags="visibleProjects" size="small" filterable clearable :filter-method="filterProjectOptions" @focus="projectFilterFocused = true" @blur="projectFilterFocused = false" @visible-change="projectQuery = ''" placeholder="全部项目" aria-label="筛选项目" @update:model-value="projectChanged">
         <el-option v-for="{ project, keys } in projectIndex" v-show="matchesText(keys, projectQuery)" :key="project.key" :label="project.title" :value="project.key"/>

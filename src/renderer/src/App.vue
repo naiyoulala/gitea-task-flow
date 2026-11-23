@@ -207,14 +207,14 @@ async function selectState(value: string | number | boolean | undefined): Promis
   try { await store.refresh(value as IssueFilter['state']) } catch (error) { report(error) }
 }
 const toolbarItems = computed(() => [
-  { key: 'search', width: 120, label: '搜索工作内容', grow: true },
-  { key: 'state', width: 105, label: '工作状态' },
-  ...(store.issueState !== 'open' ? [{ key: 'date', width: 220, label: '更新时间范围' }] : []),
-  { key: 'milestone', width: 115, label: '里程碑' },
-  { key: 'label', width: 115, label: '标签' },
-  { key: 'assignee', width: 115, label: '负责人' },
-  { key: 'onlyMine', width: 75 },
-  { key: 'deadline', width: 115, label: '截止时间' }
+  { key: 'search', width: 120, label: '搜索工作内容', grow: true, active: !!filters.search.trim() },
+  { key: 'state', width: 105, label: '工作状态', active: store.issueState !== 'open' },
+  ...(store.issueState !== 'open' ? [{ key: 'date', width: 220, label: '更新时间范围', active: true }] : []),
+  { key: 'milestone', width: 115, label: '里程碑', active: !!filters.milestoneIds?.length },
+  { key: 'label', width: 115, label: '标签', active: !!filters.labelIds?.length },
+  { key: 'assignee', width: 115, label: '负责人', active: effectiveFilters.value.assignees.length > 0 },
+  { key: 'onlyMine', width: 75, active: onlyMine.value },
+  { key: 'deadline', width: 115, label: '截止时间', active: !!filters.deadline }
 ])
 const dateRange = computed(() => [new Date(store.issueRange.since), new Date(store.issueRange.before)])
 const dateShortcuts = [1, 2, 3, 6, 12].map(months => ({
