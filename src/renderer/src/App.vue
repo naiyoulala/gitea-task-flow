@@ -199,7 +199,7 @@ function repositoryFilters(repo: string): IssueFilter | undefined {
   if (selectedProjects.value.length && !selected.length) return
   // Metadata IDs belong to the active repository; never match identical IDs elsewhere.
   if ((filters.labelIds?.length || filters.milestoneIds?.length) && repo !== store.context?.repo) return
-  return { ...effectiveFilters.value, projectIds: selected.map(project => project.projectId) }
+  return { ...effectiveFilters.value, projectIds: selected.map(project => project.projectId), closedMilestones: store.closedMilestones[repo] }
 }
 watch(() => store.issueState, state => { filters.state = state }, { flush: 'sync' })
 async function selectState(value: string | number | boolean | undefined): Promise<void> {

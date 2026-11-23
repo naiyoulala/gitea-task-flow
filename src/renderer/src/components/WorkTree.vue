@@ -2,7 +2,7 @@
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { ElMessage, ElTree, ElTreeV2, type TreeInstance, type TreeV2Instance } from 'element-plus'
 import { webZoomFactor } from '../zoom'
-import { Finished, Folder, Flag, Plus, SetUp, User as UserIcon } from '@element-plus/icons-vue'
+import { Check, Finished, Folder, Flag, Plus, SetUp, User as UserIcon } from '@element-plus/icons-vue'
 import type { IssueChange, TreeNode } from '../../../shared/types'
 import type { ProjectOption } from '../../../shared/tree'
 import { milestoneTiming } from '../../../shared/milestones'
@@ -201,6 +201,18 @@ const menu = ref<{ node: TreeNode; x: number; y: number }>()
 const menuRef = ref<HTMLElement>()
 let menuTrigger: HTMLElement | null = null
 function closeMenu(): void { menu.value = undefined }
+const menuRepo = computed(() => menu.value?.node.repo || store.context?.repo || '')
+const menuShowsClosed = computed(() => {
+  const node = menu.value?.node
+  return !!node && !!store.closedMilestones[menuRepo.value]?.[node.projectId]?.includes(node.milestoneId || 0)
+})
+async function toggleClosed(): Promise<void> {
+  const node = menu.value?.node, repo = menuRepo.value
+  closeMenu()
+  if (node?.kind !== 'milestone' || props.pending) return
+  try { await store.toggleClosedMilestone(repo, node.projectId, node.milestoneId || 0) }
+  catch (error) { ElMessage.error((error as Error).message) }
+}
 async function openMenu(event: MouseEvent, node: TreeNode): Promise<void> {
   closeMenu()
   if (node.kind === 'repository') return
@@ -324,7 +336,7 @@ onBeforeUnmount(() => {
             <el-icon v-else-if="data.kind === 'milestone'" class="milestone-icon"><Flag/></el-icon>
             <span v-else class="task-dot" :class="{ complete: data.state === 'closed' }"></span>
             <div v-if="data.kind === 'issue'" class="tree-issue-content">
-              <div class="tree-issue-heading"><span class="tree-node-text"><small>#{{ data.issueNumber }}</small>{{ data.label }}</span><span v-if="change(data)" class="issue-change-badge" :class="change(data)?.kind" :title="changeTitle(data)" :aria-label="changeTitle(data)">{{ change(data)?.kind === 'new' ? '新增' : '有变更' }}</span></div>
+              <div class="tree-issue-heading"><span class="tree-node-text"><small>#{{ data.issueNumber }}</small><span class="tree-issue-title">{{ data.label }}</span></span><span v-if="change(data)" class="issue-change-badge" :class="change(data)?.kind" :title="changeTitle(data)" :aria-label="changeTitle(data)">{{ change(data)?.kind === 'new' ? '新增' : '有变更' }}</span></div>
               <div class="tree-issue-meta">
                 <IssueDeadline v-if="data.dueDate" class="tree-deadline" :day="data.dueDate" :state="data.state" :today="todayDate"/>
                 <span class="tree-assignees" :title="`负责人：${assignees(data)}`"><el-icon><UserIcon/></el-icon>{{ assignees(data) }}</span>
@@ -348,6 +360,9 @@ onBeforeUnmount(() => {
       <button role="menuitem" @click="copyMcpReference">复制MCP信息</button>
       <button v-if="menu.node.kind === 'issue'" role="menuitem" @click="issueMenuAction('open')">新标签页打开</button>
       <button v-if="menu.node.kind !== 'project'" role="menuitem" :disabled="pending || !store.canWrite" @click="runMenu">{{ menu.node.kind === 'milestone' ? '新建工作内容' : menu.node.state === 'open' ? '关闭工作内容' : '重新打开工作内容' }}</button>
+      <button v-if="menu.node.kind === 'milestone'" class="closed-toggle" role="menuitemcheckbox" :aria-checked="menuShowsClosed" :disabled="pending" @click="toggleClosed">
+        显示已关闭工作<el-icon v-if="menuShowsClosed" aria-hidden="true"><Check/></el-icon>
+      </button>
     </div>
   </Teleport>
 </template>
@@ -363,6 +378,7 @@ onBeforeUnmount(() => {
 .tree-node { font-size: 13px; }
 .tree-node.project, .tree-node.milestone { font-size: 14px; }
 .tree-node.issue { font-size: 13px; }
+.tree-node.issue.closed .tree-issue-title { text-decoration-line: line-through; }
 .tree-node-text small, .tree-count { font-size: 11px; }
 .tree-issue-content { flex: 1; min-width: 0; }
 .tree-issue-heading { display: flex; align-items: center; gap: 5px; min-width: 0; height: 18px; }
@@ -387,5 +403,6 @@ onBeforeUnmount(() => {
 .tree-context-menu button { display: block; width: 100%; border: 0; border-radius: 3px; padding: 7px 10px; background: transparent; color: var(--tf-text); text-align: left; font: inherit; font-size: 13px; cursor: pointer; }
 .tree-context-menu button:hover, .tree-context-menu button:focus-visible { background: var(--tf-selected); outline: none; }
 .tree-context-menu button:disabled { color: var(--tf-faint); cursor: not-allowed; }
+.tree-context-menu .closed-toggle { display: flex; align-items: center; justify-content: space-between; }
 </style>
 

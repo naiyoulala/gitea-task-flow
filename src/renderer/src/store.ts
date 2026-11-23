@@ -2,7 +2,7 @@ import { defineStore } from 'pinia'
 import { computed, nextTick, ref, shallowReactive } from 'vue'
 import { commentSearchFields } from '../../shared/issueSearch'
 import { inIssueRange, recentIssueRange } from '../../shared/issueRange'
-import type { AttachmentUpload, Comment, Context, Issue, IssueChanges, IssueDateRange, IssueState, Label, PublicConfig, Repository, Result, Snapshot, TimelineEvent, User } from '../../shared/types'
+import type { AttachmentUpload, ClosedMilestones, Comment, Context, Issue, IssueChanges, IssueDateRange, IssueState, Label, PublicConfig, Repository, Result, Snapshot, TimelineEvent, User, Workspace } from '../../shared/types'
 
 export class UiError extends Error { constructor(public code: string, message: string) { super(message) } }
 export function unwrap<T>(result: Result<T>): T { if (!result.ok) throw new UiError(result.error.code, result.error.message); return result.data }
@@ -17,6 +17,64 @@ export const useWorkspace = defineStore('workspace', () => {
   const issueRange = ref<IssueDateRange>(recentIssueRange())
   let loadedRange = plain(issueRange.value)
   const workspaces = ref<Record<string, { context: Context; snapshot: Snapshot }>>({})
+  const closedMilestones = ref<Record<string, ClosedMilestones>>({})
+  function preferenceKey(repository: Repository) {
+    return 'gitea-task-flow.closed-milestones.' + JSON.stringify([config.value?.baseUrl, user.value?.id, repository.id, repository.full_name])
+  }
+  function restoreMilestones(repository: Repository): ClosedMilestones {
+    try {
+      const groups = JSON.parse(localStorage.getItem(preferenceKey(repository)) || '{}')
+      return Object.fromEntries(Object.entries(groups).filter(([project, ids]) => /^\d+$/.test(project) &&
+        Array.isArray(ids) && ids.every(id => Number.isSafeInteger(id) && id >= 0))) as ClosedMilestones
+    } catch { return {} }
+  }
+  async function loadClosedGroups(target: Context, groups: ClosedMilestones = {}) {
+    const issues: Issue[] = []
+    for (const milestone of new Set(Object.values(groups).flat())) {
+      const closed = unwrap(await window.taskflow.closedMilestoneIssues(plain(target), milestone))
+      for (const item of closed) {
+        if (groups[item.project_id || 0]?.includes(item.milestone?.id || 0)) issues.push(item)
+      }
+    }
+    return issues
+  }
+  function appendClosed(list: Issue[], closed: Issue[]) {
+    if (!closed.length) return
+    const existing = new Set(list.map(item => item.number))
+    for (const item of closed) if (!existing.has(item.number)) {
+      list.push(item)
+      existing.add(item.number)
+    }
+  }
+  async function toggleClosedMilestone(repo: string, project: number, milestone: number): Promise<void> {
+    const workspace = workspaces.value[repo]
+    if (!workspace || busy.value) return
+    const groups = { ...closedMilestones.value[repo] }
+    const previous = groups[project] || []
+    const enable = !previous.includes(milestone)
+    groups[project] = enable ? [...previous, milestone] : previous.filter(id => id !== milestone)
+    if (!groups[project].length) delete groups[project]
+    const token = ++snapshotRevision
+    busy.value = true
+    try {
+      if (loadedState === 'open') {
+        if (enable) {
+          const closed = await loadClosedGroups(workspace.context, { [project]: [milestone] })
+          if (token !== snapshotRevision) return
+          appendClosed(workspace.snapshot.issues, closed)
+        } else {
+          workspace.snapshot.issues = workspace.snapshot.issues.filter(item => item.state !== 'closed' ||
+            (item.project_id || 0) !== project || (item.milestone?.id || 0) !== milestone)
+        }
+      }
+      closedMilestones.value[repo] = groups
+      try {
+        const key = preferenceKey(workspace.snapshot.repository)
+        if (Object.keys(groups).length) localStorage.setItem(key, JSON.stringify(groups))
+        else localStorage.removeItem(key)
+      } catch { throw new Error('显示状态已更新，但无法保存到本机。') }
+    } finally { if (token === snapshotRevision) busy.value = false }
+  }
   const localChanges = ref<Record<string, IssueChanges>>({})
   const changeError = ref('')
   const changeWarning = computed(() => [changeError.value, ...Object.entries(localChanges.value).filter(([, value]) => value.warning).map(([repo, value]) => `${repo}：${value.warning}`)].filter(Boolean).join('；'))
@@ -46,18 +104,25 @@ export const useWorkspace = defineStore('workspace', () => {
   let revision = 0, detailRevision = 0, snapshotRevision = 0, loadedState: IssueState = 'open'
   const canWrite = computed(() => !!snapshot.value && !snapshot.value.repository.archived)
   function clearDetail(): void { detailRevision++; issue.value = undefined; comments.value = []; changes.value = []; timelineWarning.value = undefined; detailLoading.value = false }
-  function clear(): void { detailRepo.value = ''; clearDetail(); workspaces.value = {}; localChanges.value = {}; changeError.value = ''; revision++; detailRevision++; snapshotRevision++; issueState.value = loadedState = 'open'; issueRange.value = recentIssueRange(); loadedRange = plain(issueRange.value); context.value = undefined; snapshot.value = undefined; issue.value = undefined; comments.value = []; stale.value = false; syncedAt.value = ''; detailLoading.value = false; busy.value = false }
+  function clear(): void { detailRepo.value = ''; clearDetail(); workspaces.value = {}; closedMilestones.value = {}; localChanges.value = {}; changeError.value = ''; revision++; detailRevision++; snapshotRevision++; issueState.value = loadedState = 'open'; issueRange.value = recentIssueRange(); loadedRange = plain(issueRange.value); context.value = undefined; snapshot.value = undefined; issue.value = undefined; comments.value = []; stale.value = false; syncedAt.value = ''; detailLoading.value = false; busy.value = false }
   async function select(repo: string): Promise<void> {
-    clear(); workspaces.value = {}; const token = revision; busy.value = true
+    clear(); const token = revision; busy.value = true
     try {
-      const loaded: typeof workspaces.value = {}
+      const loaded: Record<string, Workspace> = {}
+      let historyError: unknown
       for (const name of config.value?.selectedRepositories || [repo]) {
         const workspace = unwrap(await window.taskflow.selectRepository(name, issueState.value))
         if (token !== revision) return
         mergeChanges(name, workspace.snapshot.localChanges)
         loaded[name] = workspace
+        const groups = restoreMilestones(workspace.snapshot.repository)
+        closedMilestones.value[name] = groups
+        try { appendClosed(workspace.snapshot.issues, await loadClosedGroups(workspace.context, groups)) }
+        catch (error) { historyError = error }
+        if (token !== revision) return
       }
       workspaces.value = loaded; activate(loaded[repo] ? repo : Object.keys(loaded)[0]); syncedAt.value = new Date().toLocaleTimeString('zh-CN')
+      if (historyError) throw new Error(`已关闭工作加载失败：${(historyError as Error).message}`)
     } finally { if (token === revision) busy.value = false }
   }
   async function refresh(state: IssueState = issueState.value, range: IssueDateRange = issueRange.value): Promise<void> {
@@ -72,6 +137,10 @@ export const useWorkspace = defineStore('workspace', () => {
       for (const [name, workspace] of Object.entries(sources)) {
         const next = unwrap(await window.taskflow.refresh(plain(workspace.context), state, state === 'open' ? undefined : requestedRange, issuesOnly))
         if (!current()) return
+        if (state === 'open' && closedMilestones.value[name]) {
+          appendClosed(next.issues, await loadClosedGroups(workspace.context, closedMilestones.value[name]))
+          if (!current()) return
+        }
         mergeChanges(name, next.localChanges)
         nextWorkspaces[name] = { context: workspace.context, snapshot: next }
       }
@@ -91,7 +160,11 @@ export const useWorkspace = defineStore('workspace', () => {
       for (const workspace of loaded) {
         mergeChanges(workspace.context.repo, workspace.snapshot.localChanges)
         // Keep historical state/date filters and the currently open detail or draft intact.
-        if (loadedState === 'open') workspaces.value[workspace.context.repo] = workspace
+        if (loadedState === 'open') {
+          const previous = workspaces.value[workspace.context.repo]
+          if (previous) appendClosed(workspace.snapshot.issues, previous.snapshot.issues.filter(item => item.state === 'closed'))
+          workspaces.value[workspace.context.repo] = workspace
+        }
       }
       if (loadedState === 'open') {
         snapshot.value = workspaces.value[context.value.repo].snapshot
@@ -132,7 +205,8 @@ export const useWorkspace = defineStore('workspace', () => {
     if (sameRepo && (select || issue.value?.number === value.number)) issue.value = value
     if (list) {
       const index = list.issues.findIndex(i => i.number === value.number)
-      if ((loadedState !== 'all' && value.state !== loadedState) || (loadedState !== 'open' && !inIssueRange(value.updated_at, loadedRange))) { if (index >= 0) list.issues.splice(index, 1) }
+      const showClosed = loadedState === 'open' && value.state === 'closed' && closedMilestones.value[target.repo]?.[value.project_id || 0]?.includes(value.milestone?.id || 0)
+      if ((loadedState !== 'all' && value.state !== loadedState && !showClosed) || (loadedState !== 'open' && !inIssueRange(value.updated_at, loadedRange))) { if (index >= 0) list.issues.splice(index, 1) }
       else if (index >= 0) list.issues[index] = value
       else list.issues.unshift(value)
     }
@@ -171,6 +245,6 @@ export const useWorkspace = defineStore('workspace', () => {
     }
     if (issue.value && detailContext.value?.repo === context.value?.repo) issue.value.labels = (issue.value.labels || []).map(label => label.id === value.id ? value : label)
   }
-  return { detailRepo, detailContext, detailSnapshot, canEditDetail, workspaces, localChanges, changeWarning, syncIssueChanges, activate, user, repositories, config, context, snapshot, issue, comments, changes, timelineWarning, busy, detailLoading, stale, syncedAt, issueState, issueRange, canWrite, clear, clearDetail, select, refresh, resetIssueChanges, selectIssue, acceptIssue, acceptLabel, uploadAttachment, acceptComments, localCommentFields }
+  return { detailRepo, detailContext, detailSnapshot, canEditDetail, workspaces, closedMilestones, toggleClosedMilestone, localChanges, changeWarning, syncIssueChanges, activate, user, repositories, config, context, snapshot, issue, comments, changes, timelineWarning, busy, detailLoading, stale, syncedAt, issueState, issueRange, canWrite, clear, clearDetail, select, refresh, resetIssueChanges, selectIssue, acceptIssue, acceptLabel, uploadAttachment, acceptComments, localCommentFields }
 })
 

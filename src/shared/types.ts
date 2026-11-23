@@ -31,7 +31,8 @@ export type IssueState = 'open' | 'closed' | 'all'
 export interface IssueDateRange { since: string; before: string }
 export type DeadlineFilter = 'dated' | 'week' | 'today' | 'overdue'
 export type IssueSearchMode = 'smart' | 'contains' | 'exact'
-export interface IssueFilter { state: IssueState; search: string; searchMode?: IssueSearchMode; assignees: string[]; projectIds?: number[]; labelIds?: number[]; milestoneIds?: number[]; deadline?: DeadlineFilter }
+export type ClosedMilestones = Record<number, number[]>
+export interface IssueFilter { state: IssueState; search: string; searchMode?: IssueSearchMode; assignees: string[]; projectIds?: number[]; labelIds?: number[]; milestoneIds?: number[]; deadline?: DeadlineFilter; closedMilestones?: ClosedMilestones }
 export interface TreeNode { key: string; repo?: string; kind: 'repository' | 'project' | 'milestone' | 'issue'; label: string; count: number; projectId: number; milestoneId?: number; dueDate?: string; issueNumber?: number; issueId?: number; state?: string; assignees?: User[]; labels?: Label[]; children?: TreeNode[] }
 export interface AttachmentUpload { name: string; mimeType: string; base64: string }
 export type ImageUpload = AttachmentUpload
@@ -68,6 +69,7 @@ export interface TaskFlowApi {
   refresh(context: Context, state?: IssueState, range?: IssueDateRange, issuesOnly?: boolean): Promise<Result<Snapshot>>
   detail(context: Context, number: number): Promise<Result<IssueDetail>>
   issueSearchFields(context: Context, number: number, source: IssueSearchSource): Promise<Result<string[]>>
+  closedMilestoneIssues(context: Context, milestone: number): Promise<Result<Issue[]>>
   ackIssueChanges(context: Context, number: number, token: string): Promise<Result<IssueChanges>>
   issueChanges(context: Context): Promise<Result<IssueChanges>>
   resetIssueChanges(context: Context): Promise<Result<Workspace[]>>

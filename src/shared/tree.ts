@@ -39,7 +39,8 @@ export function filterIssues(issues: Issue[], filter: IssueFilter, today = local
   const q = filter.search.trim().toLowerCase()
   const numberQuery = /^#\d+$/.test(q) ? q.slice(1) : q
   const matches = (text: string) => matchesIssueText(text, q, filter.searchMode)
-  return issues.filter(i => !i.pull_request && (filter.state === 'all' || i.state === filter.state)
+  return issues.filter(i => !i.pull_request && (filter.state === 'all' || i.state === filter.state ||
+    (filter.state === 'open' && i.state === 'closed' && filter.closedMilestones?.[i.project_id || 0]?.includes(i.milestone?.id || 0)))
     && (!filter.projectIds?.length || filter.projectIds.includes(i.project_id || 0))
     && (!filter.milestoneIds?.length || filter.milestoneIds.includes(i.milestone?.id || 0))
     && (!filter.labelIds?.length || (filter.labelIds.includes(0) && !i.labels?.length) || i.labels?.some(label => filter.labelIds!.includes(label.id)))

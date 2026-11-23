@@ -26,6 +26,7 @@ const api: TaskFlowApi = {
   refresh: (context, state, range, issuesOnly) => ipcRenderer.invoke('taskflow:refresh', context, state, range, issuesOnly),
   detail: (context, number) => ipcRenderer.invoke('taskflow:detail', context, number),
   issueSearchFields: (context, number, source) => ipcRenderer.invoke('taskflow:issueSearchFields', context, number, source),
+  closedMilestoneIssues: (context, milestone) => ipcRenderer.invoke('taskflow:closedMilestoneIssues', context, milestone),
   ackIssueChanges: (context, number, token) => ipcRenderer.invoke('taskflow:ackIssueChanges', context, number, token),
   issueChanges: context => ipcRenderer.invoke('taskflow:issueChanges', context),
   resetIssueChanges: context => ipcRenderer.invoke('taskflow:resetIssueChanges', context),

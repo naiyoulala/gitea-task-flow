@@ -270,6 +270,43 @@ async function runWorkflows() {
   await screenshot('login-repository.png')
   await dialog.getByRole('button', { name: '保存并连接' }).click()
   const firstIssue = page.locator('.tree-node.issue[data-issue-number="1"]')
+  if (process.argv.includes('--closed-milestone')) {
+    await firstIssue.waitFor()
+    const archived = { ...issue, id: 4, number: 4, state: 'closed', title: '已关闭的历史工作', updated_at: '2020-01-01T00:00:00Z' }
+    issues.push(archived, { ...archived, id: 5, number: 5, project_id: otherProject.id }, { ...archived, id: 6, number: 6, milestone: pastMilestone })
+    const group = firstIssue.locator('xpath=ancestor::*[@role="treeitem"][2]').locator('.tree-node.milestone').first()
+    const choice = page.getByRole('menuitemcheckbox', { name: '显示已关闭工作' })
+    const closedRow = page.locator('.tree-node.issue[data-issue-number="4"]')
+    const openMenu = async checked => {
+      await group.click({ button: 'right' })
+      assert.equal(await choice.getAttribute('aria-checked'), String(checked))
+      assert.equal(await choice.evaluate(button => button === button.parentElement.lastElementChild), true)
+    }
+    await openMenu(false)
+    await choice.click()
+    await closedRow.waitFor()
+    const titleStyle = row => row.locator('.tree-issue-title').evaluate(el => {
+      const { fontStyle, textDecorationLine } = getComputedStyle(el)
+      return { fontStyle, textDecorationLine }
+    })
+    assert.deepEqual(await titleStyle(closedRow), { fontStyle: 'normal', textDecorationLine: 'line-through' })
+    assert.deepEqual(await titleStyle(firstIssue), { fontStyle: 'normal', textDecorationLine: 'none' })
+    for (const selector of ['.tree-node-text', '.tree-node-text small']) {
+      assert.equal(await closedRow.locator(selector).evaluate(el => getComputedStyle(el).textDecorationLine), 'none')
+    }
+    assert.equal(await page.locator('.tree-node.issue.closed').count(), 1)
+    await page.reload()
+    await closedRow.waitFor()
+    await openMenu(true)
+    await choice.click()
+    await closedRow.waitFor({ state: 'hidden' })
+    await page.reload()
+    await openMenu(false)
+    assert.equal(await page.locator('.tree-node.issue.closed').count(), 0)
+    assert.deepEqual(errors, [])
+    console.log('Milestone visibility passed: unchecked default, scoped history, persistence and removal.')
+    return
+  }
   if (process.argv.includes('--batch')) {
     await firstIssue.first().waitFor()
     await page.locator('.state-select').click()

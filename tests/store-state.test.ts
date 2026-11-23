@@ -6,6 +6,29 @@ import type { Result, Snapshot } from '../src/shared/types'
 const context = { generation: 1, repo: 'team/repo' }
 beforeEach(() => setActivePinia(createPinia()))
 afterEach(() => vi.unstubAllGlobals())
+it('加载里程碑已关闭工作失败时保留原状态，退出后忽略迟到结果', async () => {
+  const closed = { ...issue, id: 101, number: 2, state: 'closed' as const }
+  let finish!: (value: Result<typeof closed[]>) => void
+  const load = vi.fn().mockResolvedValueOnce({ ok: false, error: { code: 'NETWORK', message: '断线' } })
+    .mockImplementationOnce(() => new Promise(resolve => { finish = resolve }))
+  const setItem = vi.fn()
+  vi.stubGlobal('localStorage', { setItem })
+  vi.stubGlobal('window', { taskflow: { closedMilestoneIssues: load } })
+  const store = useWorkspace()
+  const workspace = { context, snapshot: structuredClone(snapshot) }
+  store.workspaces = { [context.repo]: workspace }
+  store.activate(context.repo)
+  const toggle = () => store.toggleClosedMilestone(context.repo, issue.project_id, issue.milestone!.id)
+  await expect(toggle()).rejects.toThrow('断线')
+  expect(store.closedMilestones).toEqual({})
+  const pending = toggle()
+  store.clear()
+  finish({ ok: true, data: [closed] })
+  await pending
+  expect(workspace.snapshot.issues).toHaveLength(1)
+  expect(store.closedMilestones).toEqual({})
+  expect(setItem).not.toHaveBeenCalled()
+})
 it('多仓库同编号工作隔离，刷新中断保留整组快照，退出清空', async () => {
   const a = structuredClone(snapshot), b = structuredClone(snapshot)
   b.repository.full_name = 'team/other'; b.issues[0].title = '仓库 B'

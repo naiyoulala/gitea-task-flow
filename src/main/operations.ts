@@ -124,6 +124,14 @@ const methods = {
   refresh: async (context: Context, state: IssueState = 'open', range?: IssueDateRange, issuesOnly = false, view = '') => {
     const snapshot = await loadSnapshot(context, state, range, issuesOnly === true, view); selected = snapshot.repository; repositories = repositories.map(r => r.full_name === context.repo ? snapshot.repository : r); return snapshot
   },
+  closedMilestoneIssues: (context: Context, milestone: number) => {
+    if (!Number.isSafeInteger(milestone) || milestone < 0) throw new ApiError('VALIDATION', '里程碑编号无效。')
+    return scoped(context, async client => {
+      const query = milestone ? '&milestones=' + milestone : ''
+      const issues = await client.list<Issue>(client.repoPath(context.repo) + '/issues?state=closed&type=issues' + query)
+      return issues.filter(issue => !issue.pull_request && issue.state === 'closed' && (issue.milestone?.id || 0) === milestone)
+    })
+  },
   issueSearchFields: (context: Context, number: number, source: IssueSearchSource) => {
     positive(number)
     return scoped(context, async client => {

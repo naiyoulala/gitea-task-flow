@@ -132,6 +132,7 @@ const api: TaskFlowApi = {
   refresh: (context, state, range, issuesOnly) => call('refresh', context, state, range, issuesOnly),
   detail: (context, number) => call('detail', context, number),
   issueSearchFields: (context, number, source) => call('issueSearchFields', context, number, source),
+  closedMilestoneIssues: (context, milestone) => call('closedMilestoneIssues', context, milestone),
   ackIssueChanges: (context, number, token) => call('ackIssueChanges', context, number, token),
   issueChanges: context => call('issueChanges', context),
   resetIssueChanges: context => call('resetIssueChanges', context),
