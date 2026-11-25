@@ -355,6 +355,41 @@ async function runWorkflows() {
   await screenshot('login-repository.png')
   await dialog.getByRole('button', { name: '保存并连接' }).click()
   const firstIssue = page.locator('.tree-node.issue[data-issue-number="1"]')
+  if (process.argv.includes('--markdown-theme')) {
+    await firstIssue.click()
+    const body = page.locator('.detail-scroll > .markdown')
+    const sample = '## 标题\n\n正文 **粗体**\n\n- 列表\n\n> 引用\n\n[链接](https://example.test)'
+    const readStyles = surface => surface.evaluate(root =>
+      ['h2', 'p', 'strong', 'li', 'blockquote', 'a'].map(selector => {
+        const style = getComputedStyle(root.querySelector(selector))
+        return [selector, style.color, style.fontFamily, style.fontSize, style.fontWeight, style.lineHeight]
+      }))
+    await page.getByRole('button', { name: '编辑工作说明', exact: true }).click()
+    const inline = page.getByRole('region', { name: '编辑工作内容 #1' })
+    await inline.getByRole('button', { name: '源码', exact: true }).click()
+    await inline.getByRole('textbox').fill(sample)
+    await inline.getByRole('button', { name: '保存', exact: true }).click()
+    await body.locator('h2').waitFor()
+    for (const theme of ['亮色', '暗色']) {
+      await chooseTheme(theme)
+      const expected = await readStyles(body)
+      if (theme === '亮色') assert.equal(expected[1][1], 'rgb(0, 0, 0)')
+      await page.getByRole('button', { name: '新建工作内容', exact: true }).click()
+      const create = page.getByRole('dialog', { name: '新建工作内容' })
+      await create.getByRole('button', { name: '源码', exact: true }).click()
+      await create.locator('.md-source').fill(sample)
+      await create.getByRole('button', { name: '可视化编辑', exact: true }).click()
+      assert.deepEqual(await readStyles(create.locator('.ProseMirror')), expected)
+      await create.getByRole('button', { name: '预览', exact: true }).click()
+      assert.deepEqual(await readStyles(create.locator('.md-preview .markdown')), expected)
+      await create.getByRole('button', { name: '取消', exact: true }).click()
+      await page.getByRole('dialog', { name: '未保存的修改' }).getByRole('button', { name: '放弃修改' }).click()
+      await create.waitFor({ state: 'hidden' })
+    }
+    assert.deepEqual(errors, [])
+    console.log('Markdown typography matched across all three surfaces in both themes.')
+    return
+  }
   if (process.argv.includes('--filter-highlight')) {
     await firstIssue.first().waitFor()
     const milestonePicker = page.locator('.milestone-select')

@@ -7,6 +7,8 @@
   --tf-divider: #eaf0f6;
   --tf-text: #26374b;
   --tf-secondary: #53647b;
+  --tf-markdown-text: #000;
+  --tf-markdown-quote: var(--tf-markdown-text);
   --tf-muted: #8393a9;
   --tf-faint: #95a2b5;
   --tf-hover: #f3f6fd;
@@ -46,6 +48,8 @@ html.dark {
   --tf-divider: #2b3749;
   --tf-text: #e1e8f2;
   --tf-secondary: #bac7d9;
+  --tf-markdown-text: var(--tf-secondary);
+  --tf-markdown-quote: var(--tf-muted);
   --tf-muted: #a5b3c7;
   --tf-faint: #92a1b8;
   --tf-hover: #222c3a;
@@ -105,10 +109,6 @@ html.dark {
 .filter-active > .assignee-select {
   border-radius: var(--el-border-radius-base);
   box-shadow: 0 0 0 1px var(--tf-filter-edge), 0 0 4px var(--tf-filter-glow);
-}
-html[data-theme="light"] .detail-scroll .markdown,
-html[data-theme="light"] .detail-scroll .markdown blockquote {
-  color: #000;
 }
 html.dark .el-select-dropdown__item.is-hovering:not(.is-disabled) {
   background-color: var(--tf-hover);

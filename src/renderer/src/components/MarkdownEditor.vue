@@ -148,7 +148,8 @@ defineExpose({ attachmentInserter, focus, ready: computed(() => ready.value && m
 .md-modes button[aria-pressed="true"] { font-weight:600 }
 .md-modes button:focus-visible { outline:2px solid var(--el-color-primary); outline-offset:-2px }
 .md-source { display:block; width:100%; resize:vertical; border:0; background:var(--tf-surface); color:var(--tf-text); font-family:Consolas, monospace }
-.md-content :deep(.ProseMirror), .md-source, .md-preview { min-height:var(--md-min-height, 3.8em); max-height:var(--md-max-height, 9em); overflow:auto; padding:7px 12px; outline:none; font-size:14px; line-height:1.6 }
+.md-content :deep(.ProseMirror), .md-source, .md-preview { min-height:var(--md-min-height, 3.8em); max-height:var(--md-max-height, 9em); overflow:auto; padding:7px 12px; outline:none }
+.md-source, .md-preview { font-size:14px; line-height:1.65 }
 .comment-editor .md-editor { --md-min-height:calc(4lh + 14px); --md-max-height:12em }
 .issue-body-editor :deep(.ProseMirror), .issue-body-editor .md-source, .issue-body-editor .md-preview {
   --body-editor-height: clamp(7em, min(calc(var(--app-viewport-height, 100dvh) * 0.33), calc(var(--app-viewport-height, 100dvh) - 544px)), 25em);
