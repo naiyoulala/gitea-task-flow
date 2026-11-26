@@ -15,7 +15,7 @@ export const useWorkspace = defineStore('workspace', () => {
   const busy = ref(false), detailLoading = ref(false), stale = ref(false), syncedAt = ref('')
   const issueState = ref<IssueState>('open')
   const issueRange = ref<IssueDateRange>(recentIssueRange())
-  let loadedRange = plain(issueRange.value)
+  const loadedScope = ref({ state: issueState.value, range: plain(issueRange.value) })
   const workspaces = ref<Record<string, { context: Context; snapshot: Snapshot }>>({})
   const closedMilestones = ref<Record<string, ClosedMilestones>>({})
   function preferenceKey(repository: Repository) {
@@ -57,7 +57,7 @@ export const useWorkspace = defineStore('workspace', () => {
     const token = ++snapshotRevision
     busy.value = true
     try {
-      if (loadedState === 'open') {
+      if (loadedScope.value.state === 'open') {
         if (enable) {
           const closed = await loadClosedGroups(workspace.context, { [project]: [milestone] })
           if (token !== snapshotRevision) return
@@ -101,10 +101,10 @@ export const useWorkspace = defineStore('workspace', () => {
     if (!detailRepo.value) clearDetail()
     context.value = workspace.context; snapshot.value = workspace.snapshot
   }
-  let revision = 0, detailRevision = 0, snapshotRevision = 0, loadedState: IssueState = 'open'
+  let revision = 0, detailRevision = 0, snapshotRevision = 0
   const canWrite = computed(() => !!snapshot.value && !snapshot.value.repository.archived)
   function clearDetail(): void { detailRevision++; issue.value = undefined; comments.value = []; changes.value = []; timelineWarning.value = undefined; detailLoading.value = false }
-  function clear(): void { detailRepo.value = ''; clearDetail(); workspaces.value = {}; closedMilestones.value = {}; localChanges.value = {}; changeError.value = ''; revision++; detailRevision++; snapshotRevision++; issueState.value = loadedState = 'open'; issueRange.value = recentIssueRange(); loadedRange = plain(issueRange.value); context.value = undefined; snapshot.value = undefined; issue.value = undefined; comments.value = []; stale.value = false; syncedAt.value = ''; detailLoading.value = false; busy.value = false }
+  function clear(): void { detailRepo.value = ''; clearDetail(); workspaces.value = {}; closedMilestones.value = {}; localChanges.value = {}; changeError.value = ''; revision++; detailRevision++; snapshotRevision++; issueState.value = 'open'; issueRange.value = recentIssueRange(); loadedScope.value = { state: 'open', range: plain(issueRange.value) }; context.value = undefined; snapshot.value = undefined; issue.value = undefined; comments.value = []; stale.value = false; syncedAt.value = ''; detailLoading.value = false; busy.value = false }
   async function select(repo: string): Promise<void> {
     clear(); const token = revision; busy.value = true
     try {
@@ -129,7 +129,7 @@ export const useWorkspace = defineStore('workspace', () => {
     if (!context.value) return
     const token = ++snapshotRevision, repoToken = revision; busy.value = true; issueState.value = state
     const requestedRange = plain(range); issueRange.value = requestedRange
-    const issuesOnly = state !== loadedState || (state !== 'open' && (requestedRange.since !== loadedRange.since || requestedRange.before !== loadedRange.before))
+    const issuesOnly = state !== loadedScope.value.state || (state !== 'open' && (requestedRange.since !== loadedScope.value.range.since || requestedRange.before !== loadedScope.value.range.before))
     const current = () => token === snapshotRevision && repoToken === revision
     try {
       const nextWorkspaces: typeof workspaces.value = {}
@@ -145,8 +145,8 @@ export const useWorkspace = defineStore('workspace', () => {
         nextWorkspaces[name] = { context: workspace.context, snapshot: next }
       }
       if (!current()) return
-      workspaces.value = nextWorkspaces; snapshot.value = nextWorkspaces[context.value.repo].snapshot; loadedState = state; loadedRange = requestedRange; stale.value = false; syncedAt.value = new Date().toLocaleTimeString('zh-CN')
-    } catch (error) { if (current()) { stale.value = true; issueState.value = loadedState; issueRange.value = plain(loadedRange); throw error } }
+      workspaces.value = nextWorkspaces; snapshot.value = nextWorkspaces[context.value.repo].snapshot; loadedScope.value = { state, range: requestedRange }; stale.value = false; syncedAt.value = new Date().toLocaleTimeString('zh-CN')
+    } catch (error) { if (current()) { stale.value = true; issueState.value = loadedScope.value.state; issueRange.value = plain(loadedScope.value.range); throw error } }
     finally { if (current()) busy.value = false }
   }
   async function resetIssueChanges(): Promise<void> {
@@ -160,13 +160,13 @@ export const useWorkspace = defineStore('workspace', () => {
       for (const workspace of loaded) {
         mergeChanges(workspace.context.repo, workspace.snapshot.localChanges)
         // Keep historical state/date filters and the currently open detail or draft intact.
-        if (loadedState === 'open') {
+        if (loadedScope.value.state === 'open') {
           const previous = workspaces.value[workspace.context.repo]
           if (previous) appendClosed(workspace.snapshot.issues, previous.snapshot.issues.filter(item => item.state === 'closed'))
           workspaces.value[workspace.context.repo] = workspace
         }
       }
-      if (loadedState === 'open') {
+      if (loadedScope.value.state === 'open') {
         snapshot.value = workspaces.value[context.value.repo].snapshot
         stale.value = false; syncedAt.value = new Date().toLocaleTimeString('zh-CN')
       }
@@ -206,8 +206,8 @@ export const useWorkspace = defineStore('workspace', () => {
     if (sameRepo && (select || issue.value?.number === value.number)) issue.value = value
     if (list) {
       const index = list.issues.findIndex(i => i.number === value.number)
-      const showClosed = loadedState === 'open' && value.state === 'closed' && closedMilestones.value[target.repo]?.[value.project_id || 0]?.includes(value.milestone?.id || 0)
-      if ((loadedState !== 'all' && value.state !== loadedState && !showClosed) || (loadedState !== 'open' && !inIssueRange(value.updated_at, loadedRange))) { if (index >= 0) list.issues.splice(index, 1) }
+      const showClosed = loadedScope.value.state === 'open' && value.state === 'closed' && closedMilestones.value[target.repo]?.[value.project_id || 0]?.includes(value.milestone?.id || 0)
+      if ((loadedScope.value.state !== 'all' && value.state !== loadedScope.value.state && !showClosed) || (loadedScope.value.state !== 'open' && !inIssueRange(value.updated_at, loadedScope.value.range))) { if (index >= 0) list.issues.splice(index, 1) }
       else if (index >= 0) list.issues[index] = value
       else list.issues.unshift(value)
     }
@@ -246,6 +246,6 @@ export const useWorkspace = defineStore('workspace', () => {
     }
     if (issue.value && detailContext.value?.repo === context.value?.repo) issue.value.labels = (issue.value.labels || []).map(label => label.id === value.id ? value : label)
   }
-  return { detailRepo, detailContext, detailSnapshot, canEditDetail, workspaces, closedMilestones, toggleClosedMilestone, localChanges, changeWarning, syncIssueChanges, activate, user, repositories, config, context, snapshot, issue, comments, changes, timelineWarning, busy, detailLoading, stale, syncedAt, issueState, issueRange, canWrite, clear, clearDetail, select, refresh, resetIssueChanges, selectIssue, acceptIssue, acceptLabel, uploadAttachment, acceptComments, localCommentFields }
+  return { detailRepo, detailContext, detailSnapshot, canEditDetail, workspaces, closedMilestones, toggleClosedMilestone, localChanges, changeWarning, syncIssueChanges, activate, user, repositories, config, context, snapshot, issue, comments, changes, timelineWarning, busy, detailLoading, stale, syncedAt, issueState, issueRange, loadedScope, canWrite, clear, clearDetail, select, refresh, resetIssueChanges, selectIssue, acceptIssue, acceptLabel, uploadAttachment, acceptComments, localCommentFields }
 })
 

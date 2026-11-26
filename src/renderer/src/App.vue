@@ -8,9 +8,10 @@ import type { Issue, IssueFilter, IssueSearchMode, McpChangeNotice, TreeNode } f
 import { useWorkspace, plain, unwrap } from './store'
 import { labelStyle } from './labelColors'
 import { assigneeSearchKeys, matchesAssignee } from '../../shared/assigneeSearch'
-import { textSearchKeys, matchesText } from './textSearch'
+import { matchesText } from './textSearch'
 import { inIssueRange, issueDateRange, recentIssueRange } from '../../shared/issueRange'
-import { calendarDate, localDay } from '../../shared/dates'
+import { localDay } from '../../shared/dates'
+import { metadataOptions, useMetadataFilter } from './repositoryMetadataFilters'
 import ConnectionDialog from './components/ConnectionDialog.vue'
 import IssueEditor from './components/IssueEditor.vue'
 import IssueMetadata from './components/IssueMetadata.vue'
@@ -147,7 +148,7 @@ async function switchTab(item: DetailTab): Promise<void> {
 const creationTarget = ref<{ projectId?: number; milestoneId?: number }>({})
 const displayName = computed(() => store.user?.full_name?.trim() || store.user?.login || '')
 const activeRepository = computed(() => store.context?.repo || store.config?.repository || '')
-const filters = reactive<IssueFilter>({ state: 'open', search: '', assignees: [], labelIds: [], milestoneIds: [] })
+const filters = reactive<IssueFilter>({ state: 'open', search: '', assignees: [] })
 const searchMode = ref<IssueSearchMode>('smart')
 const searchModes = { smart: '智能匹配', contains: '连续包含', exact: '精确匹配' } as const
 const modeHelp = {
@@ -172,19 +173,13 @@ watch(projects, options => {
   const remaining = projectKeys.value.filter(key => available.has(key))
   if (remaining.length !== projectKeys.value.length) projectKeys.value = remaining
 })
-watch(projectKeys, () => {
-  if (selectedProjects.value.some(project => project.repo !== store.context?.repo)) {
-    filters.labelIds = []; filters.milestoneIds = []
-  }
-})
+const metadata = computed(() => metadataOptions(Object.values(store.workspaces)))
+const { keys: milestoneKeys, index: milestoneIndex, idsFor: milestoneIdsFor } = useMetadataFilter(computed(() => metadata.value.milestones))
+const { keys: labelKeys, index: labelIndex, idsFor: labelIdsFor } = useMetadataFilter(computed(() => metadata.value.labels))
 const assigneeQuery = ref('')
 const milestoneQuery = ref('')
-const milestoneIndex = computed(() => filterMilestones.value.map(milestone => ({ milestone, keys: textSearchKeys(milestone.title) })))
-const noMilestoneKeys = textSearchKeys('未分配里程碑')
 function filterMilestoneOptions(query: string): void { milestoneQuery.value = query }
 const labelQuery = ref('')
-const labelIndex = computed(() => filterLabels.value.map(label => ({ label, keys: textSearchKeys(label.name) })))
-const noLabelKeys = textSearchKeys('无标签')
 function filterLabelOptions(query: string): void { labelQuery.value = query }
 const assigneeIndex = computed(() => (store.snapshot?.assignees || []).map(user => ({ user, keys: assigneeSearchKeys(user) })))
 function filterAssignees(query: string): void { assigneeQuery.value = query }
@@ -197,9 +192,9 @@ const effectiveFilters = computed<IssueFilter>(() => ({ ...filters, searchMode: 
 function repositoryFilters(repo: string): IssueFilter | undefined {
   const selected = selectedProjects.value.filter(project => project.repo === repo)
   if (selectedProjects.value.length && !selected.length) return
-  // Metadata IDs belong to the active repository; never match identical IDs elsewhere.
-  if ((filters.labelIds?.length || filters.milestoneIds?.length) && repo !== store.context?.repo) return
-  return { ...effectiveFilters.value, projectIds: selected.map(project => project.projectId), closedMilestones: store.closedMilestones[repo] }
+  const labelIds = labelIdsFor(repo), milestoneIds = milestoneIdsFor(repo)
+  if ((labelKeys.value.length && !labelIds.length) || (milestoneKeys.value.length && !milestoneIds.length)) return
+  return { ...effectiveFilters.value, projectIds: selected.map(project => project.projectId), labelIds, milestoneIds, closedMilestones: store.closedMilestones[repo] }
 }
 watch(() => store.issueState, state => { filters.state = state }, { flush: 'sync' })
 async function selectState(value: string | number | boolean | undefined): Promise<void> {
@@ -210,8 +205,8 @@ const toolbarItems = computed(() => [
   { key: 'search', width: 120, label: '搜索工作内容', grow: true, active: !!filters.search.trim() },
   { key: 'state', width: 105, label: '工作状态', active: store.issueState !== 'open' },
   ...(store.issueState !== 'open' ? [{ key: 'date', width: 220, label: '更新时间范围', active: true }] : []),
-  { key: 'milestone', width: 115, label: '里程碑', active: !!filters.milestoneIds?.length },
-  { key: 'label', width: 115, label: '标签', active: !!filters.labelIds?.length },
+  { key: 'milestone', width: 115, label: '里程碑', active: !!milestoneKeys.value.length },
+  { key: 'label', width: 115, label: '标签', active: !!labelKeys.value.length },
   { key: 'assignee', width: 115, label: '负责人', active: effectiveFilters.value.assignees.length > 0 },
   { key: 'onlyMine', width: 75, active: onlyMine.value },
   { key: 'deadline', width: 115, label: '截止时间', active: !!filters.deadline }
@@ -225,19 +220,6 @@ async function selectDateRange(value: unknown): Promise<void> {
   if (mutating.value || booting.value || !Array.isArray(value) || value.length !== 2 || !value.every(date => date instanceof Date && Number.isFinite(date.getTime()))) return
   try { await store.refresh(store.issueState, issueDateRange(value[0], value[1])) } catch (error) { report(error) }
 }
-const filterLabels = computed(() => {
-  const labels = new Map((store.snapshot?.labels || []).map(label => [label.id, label]))
-  for (const issue of store.snapshot?.issues || []) for (const label of issue.labels || []) if (!labels.has(label.id)) labels.set(label.id, label)
-  return [...labels.values()].sort((a, b) => a.name.localeCompare(b.name, 'zh-CN'))
-})
-const filterMilestones = computed(() => {
-  const options = new Map((store.snapshot?.milestones || []).map(m => [m.id, m]))
-  for (const item of store.snapshot?.issues || []) if (item.milestone && !options.has(item.milestone.id)) options.set(item.milestone.id, item.milestone)
-  return [...options.values()].sort((a, b) => {
-    const da = calendarDate(a.due_on) || calendarDate(a.title), db = calendarDate(b.due_on) || calendarDate(b.title)
-    return (da && db ? db.localeCompare(da) : da ? -1 : db ? 1 : 0) || a.title.localeCompare(b.title, 'zh-CN')
-  })
-})
 const tree = computed<TreeNode[]>(() => {
   const day = localDay(today.value)
   const entries = Object.entries(store.workspaces)
@@ -254,9 +236,7 @@ const tree = computed<TreeNode[]>(() => {
   })
 })
 function activateNode(node?: TreeNode): void {
-  if (node?.repo && node.repo !== store.context?.repo) {
-    store.activate(node.repo); filters.labelIds = []; filters.milestoneIds = []
-  }
+  if (node?.repo && node.repo !== store.context?.repo) store.activate(node.repo)
 }
 const pending = computed(() => booting.value || mutating.value || store.busy)
 const dirty = computed(() => editorDirty.value || managerDirty.value || settingsDirty.value || commentEditDirty.value || commentImages.uploading.value || tabs.value.some(item => item.draft.trim()))
@@ -295,7 +275,7 @@ async function guardComment(item: DetailTab = active.value): Promise<boolean> {
 }
 async function afterConnect(): Promise<void> {
   reset()
-  selectedNode.value = undefined; filters.assignees = []; filters.search = ''; projectKeys.value = []; filters.labelIds = []; filters.milestoneIds = []; commentDraft.value = ''
+  selectedNode.value = undefined; filters.assignees = []; filters.search = ''; projectKeys.value = []; labelKeys.value = []; milestoneKeys.value = []; commentDraft.value = ''
   filters.deadline = undefined
   if (!store.config?.repository) return
   try {
@@ -559,12 +539,14 @@ onBeforeUnmount(() => {
         <el-date-picker v-if="store.issueState !== 'open'" :model-value="dateRange" type="daterange" class="issue-date-range" :shortcuts="dateShortcuts" :clearable="false" :disabled="mutating || booting" format="YYYY-MM-DD" range-separator="至" start-placeholder="更新开始日期" end-placeholder="更新结束日期" title="按更新时间筛选" aria-label="更新时间范围" @visible-change="setPopupOpen" @update:model-value="selectDateRange"/>
         </template>
         <template #milestone="{ setPopupOpen }">
-        <el-select v-model="filters.milestoneIds" class="milestone-select" multiple :reserve-keyword="false" collapse-tags collapse-tags-tooltip clearable filterable :filter-method="filterMilestoneOptions" @visible-change="(value: boolean) => { milestoneQuery = ''; setPopupOpen(value) }" placeholder="全部里程碑" aria-label="筛选里程碑"><el-option v-show="matchesText(noMilestoneKeys, milestoneQuery)" label="未分配里程碑" :value="0"/><el-option v-for="{ milestone: m, keys } in milestoneIndex" v-show="matchesText(keys, milestoneQuery)" :key="m.id" :label="m.title + (m.state === 'closed' ? '（已关闭）' : '')" :value="m.id"/></el-select>
+        <el-select v-model="milestoneKeys" class="milestone-select" multiple :reserve-keyword="false" collapse-tags collapse-tags-tooltip clearable filterable :filter-method="filterMilestoneOptions" @visible-change="(value: boolean) => { milestoneQuery = ''; setPopupOpen(value) }" placeholder="全部里程碑" aria-label="筛选里程碑">
+          <el-option v-for="option in milestoneIndex" v-show="matchesText(option.searchKeys, milestoneQuery)" :key="option.key" :label="option.title" :value="option.key"/>
+        </el-select>
         </template>
         <template #label="{ setPopupOpen }">
-        <el-select v-model="filters.labelIds" class="label-select" multiple :reserve-keyword="false" collapse-tags collapse-tags-tooltip clearable filterable :filter-method="filterLabelOptions" @visible-change="(value: boolean) => { labelQuery = ''; setPopupOpen(value) }" placeholder="全部标签" aria-label="筛选标签">
-          <template #label="{ label, value }"><span v-if="value" class="gitea-label filter-label" :style="labelStyle(filterLabels.find(item => item.id === value)?.color)">{{ label }}</span><span v-else>{{ label }}</span></template>
-          <el-option v-show="matchesText(noLabelKeys, labelQuery)" label="无标签" :value="0"/><el-option v-for="{ label, keys } in labelIndex" v-show="matchesText(keys, labelQuery)" :key="label.id" :label="label.name" :value="label.id"><span class="gitea-label label-chip" :style="labelStyle(label.color)">{{ label.name }}</span></el-option>
+        <el-select v-model="labelKeys" class="label-select" multiple :reserve-keyword="false" collapse-tags collapse-tags-tooltip clearable filterable :filter-method="filterLabelOptions" @visible-change="(value: boolean) => { labelQuery = ''; setPopupOpen(value) }" placeholder="全部标签" aria-label="筛选标签">
+          <template #label="{ label, value }"><span v-if="value !== 'none'" class="gitea-label filter-label" :style="labelStyle(labelIndex.find(option => option.key === value)?.color)">{{ label }}</span><span v-else>{{ label }}</span></template>
+          <el-option v-for="option in labelIndex" v-show="matchesText(option.searchKeys, labelQuery)" :key="option.key" :label="option.title" :value="option.key"><span v-if="option.repo" class="gitea-label label-chip" :style="labelStyle(option.color)">{{ option.title }}</span><span v-else>{{ option.title }}</span></el-option>
         </el-select>
         </template>
         <template #assignee="{ setPopupOpen }">
