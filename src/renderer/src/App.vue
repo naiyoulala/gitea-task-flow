@@ -173,7 +173,7 @@ watch(projects, options => {
   const remaining = projectKeys.value.filter(key => available.has(key))
   if (remaining.length !== projectKeys.value.length) projectKeys.value = remaining
 })
-const metadata = computed(() => metadataOptions(Object.values(store.workspaces)))
+const metadata = computed(() => metadataOptions(Object.values(store.workspaces), store.loadedScope))
 const { keys: milestoneKeys, index: milestoneIndex, idsFor: milestoneIdsFor } = useMetadataFilter(computed(() => metadata.value.milestones))
 const { keys: labelKeys, index: labelIndex, idsFor: labelIdsFor } = useMetadataFilter(computed(() => metadata.value.labels))
 const assigneeQuery = ref('')
@@ -627,7 +627,7 @@ onBeforeUnmount(() => {
               </div>
             </div>
             <div ref="scrollArea" class="detail-scroll">
-              <el-alert v-if="!detached && !selectedVisible" title="此工作内容不符合当前筛选条件，已从左侧目录隐藏。" type="info" :closable="false"/>
+              <el-alert v-if="!detached && !selectedVisible" class="filtered-issue-notice" title="此工作内容不符合当前筛选条件，已从左侧目录隐藏。" type="info" :closable="false"/>
               <div class="issue-title-row"><el-tag :type="store.issue.state === 'open' ? 'success' : 'info'" effect="light">{{ store.issue.state === 'open' ? '未关闭' : '已关闭' }}</el-tag><span class="issue-id">工作内容 #{{ store.issue.number }}</span></div>
               <div class="issue-heading">
                 <div class="editable-heading" :class="{ concealed: inlineField === 'title' }">

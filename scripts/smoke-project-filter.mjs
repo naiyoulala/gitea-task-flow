@@ -79,6 +79,9 @@ try {
     await select('beta-同名项目')
     assert.equal(await page.locator('.comment-editor .ProseMirror').textContent(), '保留这份评论草稿')
     await page.getByText('此工作内容不符合当前筛选条件，已从左侧目录隐藏。', { exact: true }).waitFor()
+    await page.evaluate(() => document.documentElement.classList.add('dark'))
+    assert.equal(await page.locator('.filtered-issue-notice').evaluate(el => getComputedStyle(el).backgroundColor), 'rgb(33, 59, 90)')
+    assert.equal(await page.locator('.filtered-issue-notice .el-alert__title').evaluate(el => getComputedStyle(el).color), 'rgb(146, 161, 184)')
     const rows = await page.locator('.tree-node.issue').evaluateAll(elements => elements.map(element => element.dataset.repo))
     assert.ok(rows.length > 0 && rows.every(repo => repo === 'test/beta'))
     // Copy the clicked repository's issue without changing the detail or its unsaved draft.

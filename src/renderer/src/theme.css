@@ -137,6 +137,7 @@ html.dark .el-button--primary:not(.is-plain):not(.is-text):not(.is-link) {
 .theme-menu .theme-check { margin-left: auto; margin-right: 0; padding-left: 16px; box-sizing: content-box; }
 
 /* These accents apply only to the dark theme. */
+html.dark .el-alert.filtered-issue-notice { background-color: #213b5a; color: #92a1b8; }
 html.dark .locked-connection .el-input.is-disabled .el-input__wrapper,
 html.dark .locked-connection .el-select__wrapper.is-disabled,
 html.dark .assignee-select .el-select__wrapper.is-disabled { background-color: rgba(64, 158, 255, .22); }
