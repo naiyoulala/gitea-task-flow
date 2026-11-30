@@ -7,20 +7,25 @@ const rel = 'http://schemas.openxmlformats.org/officeDocument/2006/relationships
 function workbook(type, value) {
   const book = XLSX.utils.book_new()
   for (const [name, cell] of [['衢州', '第一批'], ['金华', value]]) {
-    XLSX.utils.book_append_sheet(book, XLSX.utils.aoa_to_sheet([[cell]]), name)
+    const sheet = XLSX.utils.aoa_to_sheet([[cell]])
+    XLSX.utils.sheet_add_aoa(sheet, [['站点核验 ' + name]], { origin: 'AZ180' })
+    XLSX.utils.book_append_sheet(book, sheet, name)
   }
   return XLSX.write(book, { type: 'buffer', bookType: type })
 }
 function pdf() {
+  const stream = 'BT /F1 12 Tf 20 100 Td (SearchPageTwo) Tj ET'
   const objects = ['<< /Type /Catalog /Pages 2 0 R >>', '<< /Type /Pages /Count 2 /Kids [3 0 R 4 0 R] >>',
-    ...[1, 2].map(() => '<< /Type /Page /Parent 2 0 R /MediaBox [0 0 200 200] /Resources << >> >>')]
+    '<< /Type /Page /Parent 2 0 R /MediaBox [0 0 200 200] /Resources << >> >>',
+    '<< /Type /Page /Parent 2 0 R /MediaBox [0 0 200 200] /Resources << /Font << /F1 5 0 R >> >> /Contents 6 0 R >>',
+    '<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>', `<< /Length ${stream.length} >>\nstream\n${stream}\nendstream`]
   let file = '%PDF-1.4\n'
   const offsets = ['0000000000 65535 f ']
   objects.forEach((object, i) => {
     offsets.push(String(file.length).padStart(10, '0') + ' 00000 n ')
     file += `${i + 1} 0 obj\n${object}\nendobj\n`
   })
-  return Buffer.from(file + `xref\n0 5\n${offsets.join('\n')}\ntrailer\n<< /Size 5 /Root 1 0 R >>\nstartxref\n${file.length}\n%%EOF`)
+  return Buffer.from(file + `xref\n0 ${offsets.length}\n${offsets.join('\n')}\ntrailer\n<< /Size ${offsets.length} /Root 1 0 R >>\nstartxref\n${file.length}\n%%EOF`)
 }
 
 export async function checkAttachmentPreview({ page, application, base, issue, secondIssue, imageFiles, comments, chooseTheme, screenshot, downloadFromMenu, verifySave }) {
@@ -50,7 +55,8 @@ export async function checkAttachmentPreview({ page, application, base, issue, s
   attach('演示.pptx', await writeZip({
     'ppt/presentation.xml': `<p:presentation xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main" xmlns:r="${rel}"><p:sldIdLst><p:sldId r:id="s1"/><p:sldId r:id="s2"/></p:sldIdLst></p:presentation>`,
     'ppt/_rels/presentation.xml.rels': '<Relationships>' + [1, 2].map(i => `<Relationship Id="s${i}" Type="${rel}/slide" Target="slides/slide${i}.xml"/>`).join('') + '</Relationships>',
-    'ppt/slides/slide1.xml': slideXml, 'ppt/slides/slide2.xml': slideXml
+    'ppt/slides/slide1.xml': slideXml, 'ppt/slides/slide2.xml': slideXml.replace('<p:spTree/>',
+      '<p:spTree xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main"><p:sp><p:nvSpPr><p:cNvPr id="1" name="标题"/></p:nvSpPr><p:txBody><a:p><a:r><a:t>SearchPageTwo</a:t></a:r></a:p></p:txBody></p:sp></p:spTree>')
   }))
   attach('文档.pdf', pdf())
   const htmlSource = '<h1>源码示例</h1>\n<script>document.title = "代码示例"</script>'
@@ -63,6 +69,7 @@ export async function checkAttachmentPreview({ page, application, base, issue, s
     `![文档插图](/attachments/${illustration.uuid})`, fence('mermaid', 'sequenceDiagram\n  A->>')].join('\n\n')))
   attach('调度.mmd', Buffer.from(diagram))
   attach('记录.txt', Buffer.from([0xd6, 0xd0, 0xce, 0xc4]))
+  attach('运行记录.txt', Buffer.from('节点[01]\n'.repeat(70000)))
   attach('清单.csv', Buffer.from('\ufeff编号,区域,备注\r\n001,金华,"带,逗号与""引号""\n换行"\r\n=1+1,衢州,'))
   for (const [ext, data] of await page.evaluate(() => {
     const canvas = document.createElement('canvas')
@@ -81,6 +88,11 @@ export async function checkAttachmentPreview({ page, application, base, issue, s
 
   const list = page.getByRole('list', { name: '正文附件' })
   const panel = page.locator('.file-preview:visible')
+  const search = panel.getByRole('searchbox', { name: '搜索附件内容' })
+  async function find(term, count = '1 / 1') {
+    await search.fill(term)
+    await panel.getByRole('search').getByText(count, { exact: true }).waitFor()
+  }
   async function checkSheetCell(value) {
     const cell = panel.getByRole('cell', { name: value, exact: true })
     await cell.waitFor()
@@ -121,6 +133,9 @@ export async function checkAttachmentPreview({ page, application, base, issue, s
   await panel.getByRole('cell', { name: '就绪' }).waitFor()
   await checkCode(panel)
   await checkDiagram(panel)
+  await find('select person_id')
+  assert.equal(await page.evaluate(() => [...CSS.highlights.get('attachment-match')][0].toString()), 'SELECT person_id')
+  await search.press('Escape')
   await panel.locator('img[alt="文档插图"][src^="data:image/gif"]').waitFor({ state: 'attached' })
   await chooseTheme('亮色')
   await checkCode(panel)
@@ -138,6 +153,20 @@ export async function checkAttachmentPreview({ page, application, base, issue, s
   await page.keyboard.press('Enter')
   await panel.getByRole('tab', { name: '金华' }).click()
   await checkSheetCell('金华核对完成')
+  await page.keyboard.press('Control+f')
+  assert.ok(await search.evaluate(el => el === document.activeElement))
+  await find('站点核验', '1 / 2')
+  await panel.locator('td.found-cell').getByText('站点核验 衢州', { exact: true }).waitFor()
+  await search.press('Enter')
+  await panel.locator('td.found-cell').getByText('站点核验 金华', { exact: true }).waitFor()
+  await screenshot('spreadsheet-attachment-search.png')
+  const offset = await panel.locator('.sheet-viewport').evaluate(el => [el.scrollLeft, el.scrollTop])
+  assert.ok(offset.every(n => n > 0))
+  await search.press('Shift+Enter')
+  await panel.locator('td.found-cell').getByText('站点核验 衢州', { exact: true }).waitFor()
+  await find('不存在的站点', '无匹配')
+  await find('金华核对完成')
+  await search.press('Escape')
   await page.getByRole('tab', { name: '预览', exact: true }).click()
   await page.waitForFunction(value => Math.abs((document.querySelector('.detail-scroll')?.scrollTop ?? -1000) - value) <= 1, scroll)
   await fileLink(filename).click()
@@ -169,9 +198,17 @@ export async function checkAttachmentPreview({ page, application, base, issue, s
   }
   await fileLink('清单.csv').click()
   await checkSheetCell('001')
+  await find('带,逗号')
+  await panel.locator('td.found-cell').waitFor()
   assert.equal(await panel.getByRole('cell', { name: /带,逗号/ }).textContent(), '带,逗号与"引号"\n换行')
   await panel.getByRole('cell', { name: '=1+1', exact: true }).waitFor()
   await close('清单.csv')
+  await fileLink('运行记录.txt').click()
+  await find('[01]', '1 / 70000')
+  await search.press('Shift+Enter')
+  await panel.getByRole('search').getByText('70000 / 70000', { exact: true }).waitFor()
+  assert.ok(await panel.locator('.source-view').evaluate(el => el.scrollTop + el.clientHeight >= el.scrollHeight - 20))
+  await close('运行记录.txt')
   await preview(fileLink('旧表.xls'))
   await panel.getByRole('tab', { name: '金华' }).click()
   await checkSheetCell('旧表核对完成')
@@ -180,6 +217,8 @@ export async function checkAttachmentPreview({ page, application, base, issue, s
   await panel.getByRole('status').waitFor({ state: 'hidden' })
   assert.deepEqual(await panel.locator('.el-alert').allTextContents(), [])
   await panel.frameLocator('iframe').getByText('表格内容').waitFor()
+  await find('表格内容')
+  await panel.frameLocator('iframe').locator('p:target').getByText('表格内容', { exact: true }).first().waitFor()
   assert.equal(await panel.frameLocator('iframe').locator('img').evaluate(img => img.naturalWidth), 1)
   await close('说明.docx')
   for (const name of ['演示.pptx', '文档.pdf']) {
@@ -189,6 +228,11 @@ export async function checkAttachmentPreview({ page, application, base, issue, s
     await panel.locator('canvas').waitFor()
     await panel.getByRole('button', { name: '下一页' }).click()
     await panel.getByText('2 / 2', { exact: true }).waitFor()
+    await panel.getByRole('button', { name: '上一页' }).click()
+    await panel.getByText('1 / 2', { exact: true }).waitFor()
+    await find('searchpagetwo')
+    await panel.getByText('2 / 2', { exact: true }).waitFor()
+    await panel.getByText('第 2 页 · SearchPageTwo', { exact: true }).waitFor()
     await close(name)
   }
   for (const ext of ['png', 'jpeg', 'gif', 'webp', 'bmp']) {

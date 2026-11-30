@@ -623,7 +623,7 @@ onBeforeUnmount(() => {
             </el-dropdown>
           </div>
           <div v-if="detached" class="detached-toolbar"><strong>{{ detached.context.repo }} · #{{ detached.number }}</strong><el-button text :icon="Refresh" :disabled="pending || expired" @click="refresh">刷新</el-button></div>
-          <AttachmentPreview v-for="item in attachmentTabs" v-show="active.key === item.key" :key="item.key" :file="item.file"/>
+          <AttachmentPreview v-for="item in attachmentTabs" v-show="active.key === item.key" :key="item.key" :file="item.file" :active="active.key === item.key"/>
           <template v-if="store.issue && !active.attachment">
             <div class="detail-breadcrumb">
               <template v-if="Object.keys(store.workspaces).length > 1">{{ store.detailContext?.repo }}<el-icon><ArrowRight/></el-icon></template>{{ projectName }}<el-icon><ArrowRight/></el-icon>{{ store.issue.milestone?.title || '未分配里程碑' }}<el-icon><ArrowRight/></el-icon>#{{ store.issue.number }}
