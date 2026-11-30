@@ -4,6 +4,7 @@ import type { IssueWindowTarget } from '../../../shared/issueWindow'
 import type { Issue } from '../../../shared/types'
 import { plain, unwrap, useWorkspace } from '../store'
 import { useMarkdownBody } from '../useMarkdownBody'
+import FormattedContent from './FormattedContent.vue'
 
 const props = defineProps<{ anchor: HTMLAnchorElement; target: IssueWindowTarget; cached?: Issue }>()
 const emit = defineEmits<{ enter: []; leave: [] }>()
@@ -30,7 +31,7 @@ const { html } = useMarkdownBody({
   <el-popover :visible="true" :virtual-ref="anchor" virtual-triggering placement="top-start" :width="360">
     <div class="issue-link-preview" @mouseenter="emit('enter')" @mouseleave="emit('leave')">
       <strong v-if="issue">#{{ target.number }} {{ issue.title }}</strong>
-      <div v-if="issue && html.trim()" class="markdown" inert v-html="html"></div>
+      <FormattedContent v-if="issue && html.trim()" inert :html="html"/>
       <span v-else>{{ error || (issue ? '暂无工作说明' : '正在加载工作内容…') }}</span>
     </div>
   </el-popover>

@@ -5,10 +5,11 @@ export interface AttachmentTarget { context: Context; number: number; uuid: stri
 export interface AttachmentContent { name: string; bytes: ArrayBuffer }
 const formats = {
   png: 'image/png', jpg: 'image/jpeg', jpeg: 'image/jpeg', gif: 'image/gif', webp: 'image/webp', bmp: 'image/bmp',
-  docx: 'docx', xls: 'xls', xlsx: 'xlsx', pptx: 'pptx', pdf: 'pdf', csv: 'csv'
+  docx: 'docx', xls: 'xls', xlsx: 'xlsx', pptx: 'pptx', pdf: 'pdf', csv: 'csv',
+  md: 'markdown', markdown: 'markdown', mmd: 'mermaid', mermaid: 'mermaid'
 } as const
 const textExtensions = new Set([
-  'txt', 'log', 'md', 'mdx', 'rst', 'tex', 'diff', 'patch',
+  'txt', 'log', 'mdx', 'rst', 'tex', 'diff', 'patch',
   'js', 'jsx', 'mjs', 'cjs', 'ts', 'tsx', 'mts', 'cts', 'vue', 'svelte', 'astro',
   'html', 'htm', 'css', 'scss', 'sass', 'less', 'xml', 'svg', 'xsl',
   'c', 'h', 'cc', 'cpp', 'cxx', 'hh', 'hpp', 'hxx', 'cs', 'm', 'mm', 'swift',
@@ -47,7 +48,7 @@ export function matchesPreviewFormat(name: string, bytes: Uint8Array): boolean {
   const starts = (...signature: number[]) => signature.every((value, index) => bytes[index] === value)
   switch (format) {
     case undefined: return false
-    case 'text': case 'csv':
+    case 'text': case 'csv': case 'markdown': case 'mermaid':
       try {
         decodeAttachmentText(bytes.subarray(0, 8192), bytes.length > 8192)
         return true

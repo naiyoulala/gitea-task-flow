@@ -3,15 +3,17 @@ import { computed, inject, onBeforeUnmount, ref, shallowRef, watch } from 'vue'
 import { useMarkdownBody } from '../useMarkdownBody'
 import { ElMessage } from 'element-plus'
 import { Paperclip } from '@element-plus/icons-vue'
-import type { Attachment } from '../../../shared/types'
+import type { Attachment, Context } from '../../../shared/types'
 import { linkedIssueTarget, type IssueWindowTarget } from '../../../shared/issueWindow'
 import { plain, useWorkspace } from '../store'
 import { openAttachmentTab, openLinkedIssue } from '../useDetailTabs'
 import { previewFormat } from '../../../shared/attachmentPreview'
 import { downloadIssueFile } from '../attachmentActions'
 import IssueLinkPreview from './IssueLinkPreview.vue'
-const props = defineProps<{ text: string; baseUrl?: string; issueNumber?: number; attachments?: Attachment[]; attachmentLabel?: string }>()
+import FormattedContent from './FormattedContent.vue'
+const props = defineProps<{ text: string; baseUrl?: string; context?: Context; issueNumber?: number; attachments?: Attachment[]; attachmentLabel?: string }>()
 const store = useWorkspace()
+const context = computed(() => props.context ?? store.detailContext)
 const openTab = inject(openLinkedIssue, undefined)
 const openFile = inject(openAttachmentTab, undefined)
 const previewSrc = ref('')
@@ -27,14 +29,17 @@ const downloads = computed(() => (props.attachments || []).flatMap(asset => {
 }))
 const { html, attachmentId } = useMarkdownBody({
   text: () => props.text, documentUrl: () => props.baseUrl, serverUrl: () => store.config?.baseUrl,
-  context: () => store.detailContext, number: () => props.issueNumber
+  context: () => context.value, number: () => props.issueNumber
 })
 function fileTarget(uuid: string, fallback: string) {
-  if (!store.detailContext || !props.issueNumber) return
-  const name = downloads.value.find(file => file.uuid === uuid)?.name
-    || store.issue?.assets?.find(file => file.uuid === uuid)?.name
-    || store.comments.flatMap(comment => comment.assets || []).find(file => file.uuid === uuid)?.name || fallback
-  return { uuid, name, context: plain(store.detailContext), number: props.issueNumber }
+  if (!context.value || !props.issueNumber) return
+  const sameIssue = context.value.repo === store.detailContext?.repo && context.value.generation === store.detailContext.generation && props.issueNumber === store.issue?.number
+  let name = downloads.value.find(file => file.uuid === uuid)?.name
+  if (!name && sameIssue) {
+    name = store.issue?.assets?.find(file => file.uuid === uuid)?.name
+      || store.comments.flatMap(comment => comment.assets || []).find(file => file.uuid === uuid)?.name
+  }
+  return { uuid, name: name || fallback, context: plain(context.value), number: props.issueNumber }
 }
 const bodyHtml = computed(() => {
   const body = new DOMParser().parseFromString(html.value, 'text/html').body
@@ -79,9 +84,9 @@ function leaveLink(event?: MouseEvent | FocusEvent): void {
 function keepLink(): void { clearTimeout(hideTimer) }
 function issueLink(anchor: HTMLAnchorElement): IssueWindowTarget | undefined {
   const raw = anchor.getAttribute('href')
-  if (!raw || !store.config || !store.detailContext) return
-  return linkedIssueTarget(raw, store.config.baseUrl, store.config.selectedRepositories || [store.detailContext.repo],
-    store.detailContext.generation, props.baseUrl)
+  if (!raw || !store.config || !context.value) return
+  return linkedIssueTarget(raw, store.config.baseUrl, store.config.selectedRepositories || [context.value.repo],
+    context.value.generation, props.baseUrl)
 }
 function enterLink(event: MouseEvent | FocusEvent): void {
   const anchor = event.target instanceof Element ? event.target.closest('a') : null
@@ -135,8 +140,8 @@ async function click(event: MouseEvent, assetUuid?: string): Promise<void> {
 }
 </script>
 <template>
-  <div class="markdown" v-html="bodyHtml" @click="click" @mouseover="enterLink" @mouseout="leaveLink"
-    @focusin="enterLink" @focusout="leaveLink" @keydown.esc="dismissLink"></div>
+  <FormattedContent :html="bodyHtml" @click="click" @mouseover="enterLink" @mouseout="leaveLink"
+    @focusin="enterLink" @focusout="leaveLink" @keydown.esc="dismissLink"/>
   <IssueLinkPreview v-if="linkPreview" v-bind="linkPreview" :cached="cachedIssue"
     @enter="keepLink" @leave="leaveLink()" />
   <el-image-viewer v-if="previewSrc" :url-list="[previewSrc]" teleported hide-on-click-modal @close="previewSrc = ''" />

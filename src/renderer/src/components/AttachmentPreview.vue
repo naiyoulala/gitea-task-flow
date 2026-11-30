@@ -5,15 +5,20 @@ import type { PptxRenderer } from 'pptx-browser'
 import type { PDFDocumentLoadingTask, PDFDocumentProxy } from 'pdfjs-dist'
 import { decodeAttachmentText, previewFormat, type AttachmentTarget } from '../../../shared/attachmentPreview'
 import { downloadIssueFile } from '../attachmentActions'
-import { plain, unwrap } from '../store'
+import { plain, unwrap, useWorkspace } from '../store'
+import { fileLanguage } from '../codeRendering'
+import MarkdownBody from './MarkdownBody.vue'
+import FormattedContent from './FormattedContent.vue'
 
 declare const __PDF_ASSETS__: string
 
 const props = defineProps<{ file: AttachmentTarget }>()
+const store = useWorkspace()
 const SpreadsheetPreview = defineAsyncComponent(() => import('./SpreadsheetPreview.vue'))
 const loading = ref(true), error = ref(''), originalSize = ref(false)
 const image = ref(''), book = shallowRef<WorkBook>(), word = ref('')
 const source = ref<string>()
+const language = ref('')
 const pages = ref(0), page = ref(1), pageHost = ref<HTMLElement>(), drawing = ref(false)
 let slides: PptxRenderer | undefined, pdf: PDFDocumentProxy | undefined, pdfTask: PDFDocumentLoadingTask | undefined
 let closed = false
@@ -48,7 +53,8 @@ async function load() {
   const format = previewFormat(name)
   if (format?.startsWith('image/')) {
     image.value = URL.createObjectURL(new Blob([bytes], { type: format }))
-  } else if (format === 'text') {
+  } else if (format === 'text' || format === 'markdown' || format === 'mermaid') {
+    language.value = format === 'text' ? fileLanguage(name) : format
     source.value = decodeAttachmentText(new Uint8Array(bytes))
   } else if (format === 'xlsx' || format === 'xls' || format === 'csv') {
     const { read } = await import('xlsx')
@@ -121,7 +127,11 @@ onBeforeUnmount(() => {
     <p v-if="loading" role="status">正在加载附件…</p>
     <el-alert v-if="error" :title="error" type="error" :closable="false"/>
     <template v-else>
-      <pre v-if="source" class="source-view" tabindex="0" :aria-label="file.name">{{ source }}</pre>
+      <div v-if="source && language === 'markdown'" class="markdown-file">
+        <MarkdownBody :text="source" :context="file.context" :issue-number="file.number"
+          :base-url="store.config && store.config.baseUrl.replace(/\/$/, '') + '/attachments/' + file.uuid"/>
+      </div>
+      <FormattedContent v-else-if="source" :source="source" :language="language" :aria-label="file.name"/>
       <p v-else-if="source === ''">空文件</p>
       <div v-if="image" class="image-view"><img :class="{ original: originalSize }" :src="image" :alt="file.name" @error="error = '图片无法解码，请下载原文件查看。'"></div>
       <iframe v-if="word" sandbox="" :srcdoc="word" :title="file.name"/>
@@ -136,6 +146,7 @@ onBeforeUnmount(() => {
 .file-tools strong { flex: 1; min-width: 4em; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .file-tools .el-button { margin: 0; }
 .source-view { flex: 1; min-height: 0; margin: 0; overflow: auto; padding: 12px; background: var(--tf-surface); color: var(--tf-text); font: 13px/1.6 Consolas, monospace; tab-size: 4; }
+.markdown-file { flex: 1; min-height: 0; overflow: auto; padding: 0 12px; }
 iframe, .image-view, .page-view { flex: 1; min-height: 0; overflow: auto; border: none; }
 .image-view img { display: block; max-width: 100%; max-height: 100%; object-fit: contain; margin: auto; }
 .image-view img.original { max-width: none; max-height: none; }

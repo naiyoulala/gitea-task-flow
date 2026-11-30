@@ -102,14 +102,16 @@ export function useDetailTabs(scrollArea: Ref<HTMLElement | undefined>) {
     void show(item, true)
   }
   function openAttachment(file: AttachmentTarget): void {
-    if (store.detailContext?.generation !== file.context.generation || store.detailContext.repo !== file.context.repo || store.issue?.number !== file.number) return
+    const source = active.value.attachment
+    const context = source?.context ?? store.detailContext
+    if (context?.generation !== file.context.generation || context.repo !== file.context.repo || (source?.number ?? store.issue?.number) !== file.number) return
     const key = JSON.stringify(['attachment', file.context.generation, file.context.repo, file.number, file.uuid])
     let item = tabs.value.find(entry => entry.key === key)
     if (!item) {
       tabs.value.push({ ...tab(key), attachment: file, title: file.name })
       item = tabs.value[tabs.value.length - 1]
     }
-    item.sourceKey = active.value.key
+    item.sourceKey = active.value.sourceKey || active.value.key
     void show(item)
   }
   function togglePin(item: DetailTab): void {

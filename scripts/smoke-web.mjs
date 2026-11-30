@@ -363,7 +363,7 @@ async function runWorkflows() {
   const firstIssue = page.locator('.tree-node.issue[data-issue-number="1"]')
   if (process.argv.includes('--attachment-preview')) {
     const { checkAttachmentPreview } = await import('./attachment-preview-check.mjs')
-    await checkAttachmentPreview({ page, application, base: issueBase, issue, secondIssue, imageFiles, comments, downloadFromMenu, verifySave: verifyWebAttachmentSave })
+    await checkAttachmentPreview({ page, application, base: issueBase, issue, secondIssue, imageFiles, comments, chooseTheme, screenshot, downloadFromMenu, verifySave: verifyWebAttachmentSave })
     assert.deepEqual(errors, [])
     console.log('Attachment preview, download, tab reuse, source restoration and session isolation passed.')
     return

@@ -23,7 +23,7 @@ function pdf() {
   return Buffer.from(file + `xref\n0 5\n${offsets.join('\n')}\ntrailer\n<< /Size 5 /Root 1 0 R >>\nstartxref\n${file.length}\n%%EOF`)
 }
 
-export async function checkAttachmentPreview({ page, application, base, issue, secondIssue, imageFiles, comments, downloadFromMenu, verifySave }) {
+export async function checkAttachmentPreview({ page, application, base, issue, secondIssue, imageFiles, comments, chooseTheme, screenshot, downloadFromMenu, verifySave }) {
   let id = 200
   function attach(name, bytes, repo = 'team/web') {
     const uuid = 'be200000-0000-4000-8000-' + String(++id).padStart(12, '0')
@@ -55,13 +55,19 @@ export async function checkAttachmentPreview({ page, application, base, issue, s
   attach('文档.pdf', pdf())
   const htmlSource = '<h1>源码示例</h1>\n<script>document.title = "代码示例"</script>'
   attach('页面.HTML', Buffer.from(htmlSource))
+  const sql = 'SELECT person_id FROM people WHERE active = 1'
+  const diagram = 'sequenceDiagram\n  participant A as 调度器\n  participant B as 数据库\n  A->>B: 查询'
+  const fence = (language, code) => ['```' + language, code, '```'].join('\n')
+  const illustration = attach('图片.gif', gif).attachment
+  attach('流程.MD', Buffer.from(['# 调度说明', '|名称|状态|\n|---|---|\n|任务|就绪|', fence('sql', sql), fence('mermaid', diagram),
+    `![文档插图](/attachments/${illustration.uuid})`, fence('mermaid', 'sequenceDiagram\n  A->>')].join('\n\n')))
+  attach('调度.mmd', Buffer.from(diagram))
   attach('记录.txt', Buffer.from([0xd6, 0xd0, 0xce, 0xc4]))
   attach('清单.csv', Buffer.from('\ufeff编号,区域,备注\r\n001,金华,"带,逗号与""引号""\n换行"\r\n=1+1,衢州,'))
   for (const [ext, data] of await page.evaluate(() => {
     const canvas = document.createElement('canvas')
     return ['png', 'jpeg', 'webp'].map(ext => [ext, canvas.toDataURL('image/' + ext).split(',')[1]])
   })) attach('图片.' + ext, Buffer.from(data, 'base64'))
-  attach('图片.gif', gif)
   const bmp = Buffer.alloc(58)
   bmp.write('BM'); bmp.writeUInt32LE(58, 2); bmp.writeUInt32LE(54, 10); bmp.writeUInt32LE(40, 14)
   bmp.writeUInt32LE(1, 18); bmp.writeUInt32LE(1, 22); bmp.writeUInt16LE(1, 26); bmp.writeUInt16LE(24, 28)
@@ -70,8 +76,8 @@ export async function checkAttachmentPreview({ page, application, base, issue, s
   attach('旧演示.ppt', Buffer.from('test'))
   const broken = attach('损坏.pdf', Buffer.from('invalid'))
   issue.html_url = base + '1'
-  issue.body = `[正文清单](${excel.attachment.browser_download_url})`
-  comments.push({ id: 208, body: `[评论清单](${excel.attachment.browser_download_url})`, user: issue.user, created_at: issue.created_at, updated_at: issue.updated_at })
+  issue.body = [`[正文清单](${excel.attachment.browser_download_url})`, fence('sql', sql), fence('', diagram)].join('\n\n')
+  comments.push({ id: 208, body: [`[评论清单](${excel.attachment.browser_download_url})`, fence('', sql), fence('mermaid', diagram)].join('\n\n'), user: issue.user, created_at: issue.created_at, updated_at: issue.updated_at })
 
   const list = page.getByRole('list', { name: '正文附件' })
   const panel = page.locator('.file-preview:visible')
@@ -84,6 +90,42 @@ export async function checkAttachmentPreview({ page, application, base, issue, s
   }
   const close = name => page.getByRole('button', { name: '关闭标签 ' + name, exact: true }).click()
   await row('team/web').click()
+  async function checkDiagram(scope) {
+    const image = scope.getByRole('img', { name: 'Mermaid 图表' })
+    await image.waitFor()
+    const svg = await image.evaluate(async img => {
+      await img.decode()
+      if (img.naturalWidth <= 0 || img.naturalHeight <= 0) throw new Error('图表为空')
+      return decodeURIComponent(img.src.slice(img.src.indexOf(',') + 1))
+    })
+    assert.match(svg, /调度器/)
+  }
+  async function checkCode(scope) {
+    const token = scope.locator('.hljs-keyword').filter({ hasText: /^SELECT$/i }).first()
+    await token.waitFor()
+    assert.ok(await token.evaluate(el => {
+      const style = getComputedStyle(el)
+      return style.fontFamily.includes('monospace') && style.color !== getComputedStyle(el.closest('pre')).color
+    }))
+  }
+  const body = page.locator('.detail-scroll > .markdown')
+  const comment = page.locator('.comment-content .markdown').filter({ has: page.getByRole('link', { name: '评论清单' }) })
+  for (const area of [body, comment]) { await checkCode(area); await checkDiagram(area) }
+  await fileLink('流程.MD').click()
+  await panel.getByRole('heading', { name: '调度说明' }).waitFor()
+  await panel.getByRole('cell', { name: '就绪' }).waitFor()
+  await checkCode(panel)
+  await checkDiagram(panel)
+  await panel.locator('img[alt="文档插图"][src^="data:image/gif"]').waitFor({ state: 'attached' })
+  await chooseTheme('亮色')
+  await checkCode(panel)
+  await checkDiagram(panel)
+  await screenshot('markdown-attachment-preview.png')
+  await panel.getByText('Mermaid 图表语法有误，以下为源代码。').waitFor()
+  await close('流程.MD')
+  await fileLink('调度.mmd').click()
+  await checkDiagram(panel)
+  await close('调度.mmd')
   await page.locator('.comment-editor .ProseMirror').fill('未发表的草稿')
   const inline = page.getByRole('link', { name: '正文清单' })
   await inline.focus()
@@ -116,7 +158,8 @@ export async function checkAttachmentPreview({ page, application, base, issue, s
     const source = panel.locator('pre')
     await source.waitFor()
     assert.equal(await source.textContent(), expected)
-    assert.equal(await source.locator('*').count(), 0)
+    if (name === '页面.HTML') await source.locator('.hljs-tag').first().waitFor()
+    assert.equal(await source.locator('h1,script').count(), 0)
     await close(name)
   }
   await fileLink('清单.csv').click()
