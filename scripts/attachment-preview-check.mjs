@@ -81,6 +81,11 @@ export async function checkAttachmentPreview({ page, application, base, issue, s
 
   const list = page.getByRole('list', { name: '正文附件' })
   const panel = page.locator('.file-preview:visible')
+  async function checkSheetCell(value) {
+    const cell = panel.getByRole('cell', { name: value, exact: true })
+    await cell.waitFor()
+    assert.equal(await cell.evaluate(el => getComputedStyle(el).fontSize), '13px')
+  }
   const row = repo => page.locator(`.tree-node.issue[data-issue-number="1"][data-repo="${repo}"]`)
   const fileLink = name => list.getByRole('link', { name, exact: true })
   async function preview(link) {
@@ -132,7 +137,7 @@ export async function checkAttachmentPreview({ page, application, base, issue, s
   const scroll = await page.locator('.detail-scroll').evaluate(el => el.scrollTop)
   await page.keyboard.press('Enter')
   await panel.getByRole('tab', { name: '金华' }).click()
-  await panel.getByText('金华核对完成', { exact: true }).waitFor()
+  await checkSheetCell('金华核对完成')
   await page.getByRole('tab', { name: '预览', exact: true }).click()
   await page.waitForFunction(value => Math.abs((document.querySelector('.detail-scroll')?.scrollTop ?? -1000) - value) <= 1, scroll)
   await fileLink(filename).click()
@@ -163,13 +168,13 @@ export async function checkAttachmentPreview({ page, application, base, issue, s
     await close(name)
   }
   await fileLink('清单.csv').click()
-  await panel.getByRole('cell', { name: '001', exact: true }).waitFor()
+  await checkSheetCell('001')
   assert.equal(await panel.getByRole('cell', { name: /带,逗号/ }).textContent(), '带,逗号与"引号"\n换行')
   await panel.getByRole('cell', { name: '=1+1', exact: true }).waitFor()
   await close('清单.csv')
   await preview(fileLink('旧表.xls'))
   await panel.getByRole('tab', { name: '金华' }).click()
-  await panel.getByText('旧表核对完成').waitFor()
+  await checkSheetCell('旧表核对完成')
   await close('旧表.xls')
   await preview(fileLink('说明.docx'))
   await panel.getByRole('status').waitFor({ state: 'hidden' })

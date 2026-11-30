@@ -54,6 +54,6 @@ const rows = computed(() => {
 .sheet-tabs button[aria-selected=true] { color: var(--tf-link); border-color: currentColor; }
 .sheet-viewport { flex: 1; overflow: auto; min-height: 0; }
 .sheet-grid { position: relative; }
-table { position: absolute; border-spacing: 0; }
+table { position: absolute; border-spacing: 0; font-size: 13px; }
 td { box-sizing: border-box; min-width: 160px; max-width: 160px; height: 30px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; padding: 0 8px; border-right: 1px solid var(--tf-divider); border-bottom: 1px solid var(--tf-divider); }
 </style>
