@@ -1,9 +1,11 @@
 import { computed, nextTick, ref, watch, type InjectionKey, type Ref } from 'vue'
 import type { IssueWindowTarget } from '../../shared/issueWindow'
+import type { AttachmentTarget } from '../../shared/attachmentPreview'
 import { plain, useWorkspace } from './store'
 
 interface Target { repo: string; number: number }
-export interface DetailTab { key: string; target?: Target; draft: string; scroll: number; title: string; error: string; pinned: boolean }
+export interface DetailTab { key: string; target?: Target; attachment?: AttachmentTarget; sourceKey?: string; draft: string; scroll: number; title: string; error: string; pinned: boolean }
+export const openAttachmentTab: InjectionKey<(file: AttachmentTarget) => void> = Symbol('openAttachmentTab')
 export const openLinkedIssue: InjectionKey<(target: IssueWindowTarget) => void> = Symbol('openLinkedIssue')
 const fixedKey = 'directory'
 function tab(key: string, target?: Target): DetailTab {
@@ -24,8 +26,8 @@ export function useDetailTabs(scrollArea: Ref<HTMLElement | undefined>) {
     try {
       localStorage.setItem(storageKey, JSON.stringify({
         fixed: fixed.value.target,
-        independent: tabs.value.slice(1).map(item => ({ ...item.target, title: item.title, pinned: item.pinned })),
-        active: activeKey.value
+        independent: tabs.value.slice(1).filter(item => !item.attachment).map(item => ({ ...item.target, title: item.title, pinned: item.pinned })),
+        active: active.value.sourceKey || activeKey.value
       }))
     } catch { /* Tabs remain available in memory. */ }
   }
@@ -74,6 +76,7 @@ export function useDetailTabs(scrollArea: Ref<HTMLElement | undefined>) {
     }
     const token = ++revision
     activeKey.value = item.key
+    if (item.attachment) { persist(); return }
     store.detailRepo = item.key === fixedKey ? '' : item.target!.repo
     item.error = ''
     persist()
@@ -97,6 +100,17 @@ export function useDetailTabs(scrollArea: Ref<HTMLElement | undefined>) {
       item = tabs.value[tabs.value.length - 1]
     }
     void show(item, true)
+  }
+  function openAttachment(file: AttachmentTarget): void {
+    if (store.detailContext?.generation !== file.context.generation || store.detailContext.repo !== file.context.repo || store.issue?.number !== file.number) return
+    const key = JSON.stringify(['attachment', file.context.generation, file.context.repo, file.number, file.uuid])
+    let item = tabs.value.find(entry => entry.key === key)
+    if (!item) {
+      tabs.value.push({ ...tab(key), attachment: file, title: file.name })
+      item = tabs.value[tabs.value.length - 1]
+    }
+    item.sourceKey = active.value.key
+    void show(item)
   }
   function togglePin(item: DetailTab): void {
     const index = tabs.value.indexOf(item)
@@ -126,8 +140,19 @@ export function useDetailTabs(scrollArea: Ref<HTMLElement | undefined>) {
   async function remove(item: DetailTab): Promise<void> {
     const index = tabs.value.indexOf(item)
     if (index < 1 || item.pinned) return
-    const next = tabs.value[index - 1]
     if (active.value === item) {
+      const file = item.attachment
+      let next = tabs.value[index - 1]
+      if (file) {
+        const matches = (entry: DetailTab) => entry.target?.repo === file.context.repo && entry.target.number === file.number
+        let source = tabs.value.find(entry => entry.key === item.sourceKey && matches(entry)) || tabs.value.find(matches)
+        if (!source) {
+          const target = { repo: file.context.repo, number: file.number }
+          tabs.value.push(tab(issueKey(target), target))
+          source = tabs.value[tabs.value.length - 1]
+        }
+        next = source
+      }
       const loading = show(next)
       tabs.value.splice(index, 1)
       persist()
@@ -165,5 +190,5 @@ export function useDetailTabs(scrollArea: Ref<HTMLElement | undefined>) {
       await show(selected)
     } catch { /* Ignore unreadable saved navigation. */ }
   }
-  return { tabs, active, fixed, show, open, remove, moveTab, togglePin, removeUnpinned, restore, reset, persist }
+  return { tabs, active, fixed, show, open, openAttachment, remove, moveTab, togglePin, removeUnpinned, restore, reset, persist }
 }

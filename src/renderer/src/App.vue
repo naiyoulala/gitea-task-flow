@@ -22,7 +22,8 @@ import IssueTimeline from './components/IssueTimeline.vue'
 import ThemeSwitch from './components/ThemeSwitch.vue'
 import WorkTree from './components/WorkTree.vue'
 import WorkDashboard from './components/WorkDashboard.vue'
-import { useDetailTabs, openLinkedIssue, type DetailTab } from './useDetailTabs'
+import { useDetailTabs, openLinkedIssue, openAttachmentTab, type DetailTab } from './useDetailTabs'
+import AttachmentPreview from './components/AttachmentPreview.vue'
 import { usePanelResize } from './usePanelResize'
 import { useIssueSearch } from './useIssueSearch'
 import { useCommentImages } from './useCommentImages'
@@ -37,6 +38,7 @@ let expired = false
 sessionEvents.onmessage = async event => {
   if (event.data === 'logout' && (detached || __WEB_APP__)) {
     expired = !!detached
+    reset()
     store.clear()
     store.user = undefined
     store.repositories = []
@@ -65,10 +67,13 @@ const panelResize = usePanelResize(panels)
 const settings = ref(false), manager = ref(false), editor = ref(false), mutating = ref(false), booting = ref(true)
 const editorDirty = ref(false), managerDirty = ref(false), settingsDirty = ref(false)
 const scrollArea = ref<HTMLElement>()
-const { tabs, active, fixed, show, open, remove, moveTab, togglePin, removeUnpinned, restore, reset, persist } = useDetailTabs(scrollArea)
+const { tabs, active, fixed, show, open, openAttachment, remove, moveTab, togglePin, removeUnpinned, restore, reset, persist } = useDetailTabs(scrollArea)
 const commentDraft = computed({ get: () => active.value.draft, set: value => { active.value.draft = value } })
+const attachmentTabs = computed(() => tabs.value.flatMap(item => item.attachment ? [{ key: item.key, file: item.attachment }] : []))
 if (!detached) provide(openLinkedIssue, async target => { if (!pending.value && await leaveInlineEdit()) open(target) })
+provide(openAttachmentTab, async file => { if (!pending.value && await leaveInlineEdit()) openAttachment(file) })
 function tabTitle(item: DetailTab): string {
+  if (item.attachment) return item.title
   if (!item.target) return '预览'
   const { repo, number } = item.target
   const title = (item === active.value && store.issue?.title) || item.title || store.workspaces[repo]?.snapshot.issues.find(issue => issue.number === number)?.title
@@ -253,7 +258,7 @@ function date(value?: string | null): string { return value ? new Date(value).to
 
 
 async function postComment(item: DetailTab = active.value): Promise<boolean> {
-  const context = item.target ? store.workspaces[item.target.repo]?.context : store.detailContext
+  const context = item.target && !detached ? store.workspaces[item.target.repo]?.context : store.detailContext
   const number = item.target?.number ?? store.issue?.number
   if (!context || !number || mutating.value || !item.draft.trim()) return false
   mutating.value = true
@@ -293,6 +298,7 @@ async function loadDetachedIssue(): Promise<void> {
   if (!detached || expired) return
   windowError.value = ''
   store.context = detached.context
+  fixed.value.target = { repo: detached.context.repo, number: detached.number }
   try {
     const metadata = unwrap(await window.taskflow.issueWindowMetadata(detached.context))
     if (expired) return
@@ -596,12 +602,12 @@ onBeforeUnmount(() => {
           :aria-valuemin="Math.round(panelResize.minimum.value)" :aria-valuemax="Math.round(panelResize.maximum.value)" :aria-valuenow="panelResize.width.value" :aria-valuetext="`${panelResize.width.value} 像素`"
           title="拖动调整目录宽度，双击恢复默认" @pointerdown="panelResize.pointerDown" @pointermove="panelResize.pointerMove" @pointerup="panelResize.pointerUp" @pointercancel="panelResize.pointerCancel" @lostpointercapture="panelResize.finish()" @dblclick="panelResize.reset" @keydown="panelResize.keydown"/>
         <section class="detail-panel" v-loading="store.detailLoading || (detached && booting)">
-          <div v-if="!detached && tabs.length > 1" class="detail-tabs" role="tablist" aria-label="工作内容标签" @dragend="endTabDrag">
+          <div v-if="tabs.length > 1" class="detail-tabs" role="tablist" aria-label="工作内容标签" @dragend="endTabDrag">
             <el-dropdown v-for="(item, index) in tabs" :key="item.key" class="detail-tab" :class="{ selected: item === active, dragging: item === draggedTab,
               'drop-before': item === dropTarget && index < draggedTabIndex, 'drop-after': item === dropTarget && index > draggedTabIndex }"
               trigger="contextmenu" :trigger-keys="[]" :tabindex="-1" :persistent="false" :disabled="pending" placement="bottom-start" @command="tabCommand($event, item)">
               <div class="tab-controls" @dragover="dragOverTab($event, item)" @dragleave="dropTarget === item && (dropTarget = undefined)" @drop="dropTab($event, item)">
-              <button role="tab" :aria-selected="item === active" :disabled="pending" :title="item.target ? item.target.repo + ' · ' + tabTitle(item) : '预览'"
+              <button role="tab" :aria-selected="item === active" :disabled="pending" :title="item.target ? item.target.repo + ' · ' + tabTitle(item) : tabTitle(item)"
                 :draggable="item !== fixed && !pending" @dragstart="startTabDrag($event, item)" @click="switchTab(item)">
                 <template v-if="item === fixed"><el-icon class="preview-icon" aria-hidden="true"><Document/></el-icon>预览</template>
                 <template v-else><el-icon v-if="item.pinned" class="preview-icon" aria-label="已固定"><Flag/></el-icon>{{ tabTitle(item) }}</template>
@@ -610,14 +616,15 @@ onBeforeUnmount(() => {
               </div>
               <template #dropdown>
                 <el-dropdown-menu aria-label="标签页操作">
-                  <el-dropdown-item v-if="item !== fixed" command="pin">{{ item.pinned ? '取消固定' : '固定' }}</el-dropdown-item>
+                  <el-dropdown-item v-if="item !== fixed && !item.attachment" command="pin">{{ item.pinned ? '取消固定' : '固定' }}</el-dropdown-item>
                   <el-dropdown-item command="close-all" :disabled="!tabs.some(tab => tab !== fixed && !tab.pinned)">关闭所有标签页</el-dropdown-item>
                 </el-dropdown-menu>
               </template>
             </el-dropdown>
           </div>
           <div v-if="detached" class="detached-toolbar"><strong>{{ detached.context.repo }} · #{{ detached.number }}</strong><el-button text :icon="Refresh" :disabled="pending || expired" @click="refresh">刷新</el-button></div>
-          <template v-if="store.issue">
+          <AttachmentPreview v-for="item in attachmentTabs" v-show="active.key === item.key" :key="item.key" :file="item.file"/>
+          <template v-if="store.issue && !active.attachment">
             <div class="detail-breadcrumb">
               <template v-if="Object.keys(store.workspaces).length > 1">{{ store.detailContext?.repo }}<el-icon><ArrowRight/></el-icon></template>{{ projectName }}<el-icon><ArrowRight/></el-icon>{{ store.issue.milestone?.title || '未分配里程碑' }}<el-icon><ArrowRight/></el-icon>#{{ store.issue.number }}
               <div class="detail-link-actions">
@@ -649,7 +656,7 @@ onBeforeUnmount(() => {
           </template>
           <el-alert v-else-if="active.error" :title="active.error" type="error" :closable="false"><el-button text @click="show(active, true)">重试</el-button></el-alert>
           <el-alert v-else-if="detached && windowError" :title="windowError" type="error" :closable="false"/>
-          <div v-else-if="!detached && !active.target" class="detail-placeholder"><div class="placeholder-icon"><Document/></div><h2>{{ selectedNode ? selectedNode.label : '从左侧选择一项工作' }}</h2><p>{{ selectedNode ? `当前分组包含 ${selectedNode.count} 项工作内容，展开目录查看详情。` : '按项目和里程碑浏览，在这里查看详情、更新进展。' }}</p><el-button v-if="selectedNode" type="primary" plain :disabled="pending || !store.canWrite" :icon="Plus" @click="newIssue">在此分组新建工作内容</el-button><div class="placeholder-path"><span>项目</span><el-icon><ArrowRight/></el-icon><span>里程碑</span><el-icon><ArrowRight/></el-icon><span>工作内容</span></div></div>
+          <div v-else-if="!detached && !active.target && !active.attachment" class="detail-placeholder"><div class="placeholder-icon"><Document/></div><h2>{{ selectedNode ? selectedNode.label : '从左侧选择一项工作' }}</h2><p>{{ selectedNode ? `当前分组包含 ${selectedNode.count} 项工作内容，展开目录查看详情。` : '按项目和里程碑浏览，在这里查看详情、更新进展。' }}</p><el-button v-if="selectedNode" type="primary" plain :disabled="pending || !store.canWrite" :icon="Plus" @click="newIssue">在此分组新建工作内容</el-button><div class="placeholder-path"><span>项目</span><el-icon><ArrowRight/></el-icon><span>里程碑</span><el-icon><ArrowRight/></el-icon><span>工作内容</span></div></div>
         </section>
       </section>
     </main>

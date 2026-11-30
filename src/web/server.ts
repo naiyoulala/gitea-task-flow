@@ -12,6 +12,7 @@ const publicOrigin = process.env.TASKFLOW_PUBLIC_ORIGIN ? new URL(process.env.TA
 const allowedUrls = (process.env.TASKFLOW_GITEA_URLS || 'http://10.52.41.10:3000').split(',').map(url => url.trim()).filter(Boolean)
 const api = createWebApi({ publicOrigin, allowedUrls })
 const mime: Record<string, string> = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8', '.svg': 'image/svg+xml', '.png': 'image/png', '.txt': 'text/plain; charset=utf-8' }
+mime['.mjs'] = mime['.js']
 const server = createServer(async (request, response) => {
   response.setHeader('X-Content-Type-Options', 'nosniff')
   response.setHeader('Referrer-Policy', 'same-origin')

@@ -132,6 +132,17 @@ const saveIssueAttachment: TaskFlowApi['saveIssueAttachment'] = async (context, 
 
 const api: TaskFlowApi = {
   saveIssueAttachment,
+  async previewIssueAttachment(context, number, uuid) {
+    try {
+      const response = await fetch('/__taskflow', {
+        method: 'POST', headers: { 'Content-Type': 'application/json', 'X-Taskflow-Client': 'web' },
+        body: JSON.stringify({ method: 'previewIssueAttachment', args: [context, number, uuid] })
+      })
+      if (!response.ok) return await response.json()
+      const name = decodeURIComponent(response.headers.get('X-Taskflow-Filename') || '')
+      return { ok: true, data: { name, bytes: await response.arrayBuffer() } }
+    } catch { return { ok: false, error: { code: 'NETWORK', message: '附件读取失败，请检查连接后重试。' } } }
+  },
   issuePreview: (context, number) => call('issuePreview', context, number),
   openIssueWindow: async (context, number) => {
     try {

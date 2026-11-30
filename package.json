@@ -25,13 +25,17 @@
   "dependencies": {
     "@element-plus/icons-vue": "^2.3.2",
     "@milkdown/kit": "^7.23.0",
+    "docx-preview": "^0.4.1",
     "dompurify": "^3.2.7",
     "element-plus": "2.14.8",
     "marked": "^16.4.1",
     "mdast-util-from-markdown": "^2.1.0",
+    "pdfjs-dist": "^6.5.438",
     "pinia": "^3.0.3",
     "pinyin-pro": "3.29.5",
-    "vue": "^3.5.22"
+    "pptx-browser": "^4.1.5",
+    "vue": "^3.5.22",
+    "xlsx": "https://cdn.sheetjs.com/xlsx-0.20.3/xlsx-0.20.3.tgz"
   },
   "devDependencies": {
     "@modelcontextprotocol/client": "^2.4.0",

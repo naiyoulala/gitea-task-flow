@@ -131,6 +131,7 @@ function allowedInIssueWindow(target: IssueWindowTarget, name: string, args: unk
     case 'uploadIssueAttachment':
     case 'deleteAttachment':
     case 'saveIssueAttachment':
+    case 'previewIssueAttachment':
       return args[1] === target.number
     case 'saveIssue':
       return (args[2] as { number?: number } | undefined)?.number === target.number

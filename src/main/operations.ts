@@ -1,5 +1,6 @@
 import { ApiError, GiteaClient, normalizeBaseUrl } from './api'
 import { SessionGuard } from './session'
+import { matchesPreviewFormat, previewFormat } from '../shared/attachmentPreview'
 import { commentSearchFields } from '../shared/issueSearch'
 import { changeScope, IssueChangeTracker, type ChangeStorage } from './issueChanges'
 import type { Attachment, AttachmentUpload, Comment, ConnectionInput, Context, GroupInput, ImageUpload, Issue, IssueInput, IssueDateRange, IssueSearchSource, IssueState, Label, LabelInput, Milestone, Project, PublicConfig, Repository, Snapshot, User } from '../shared/types'
@@ -223,6 +224,29 @@ const methods = {
   },
   issueImage: (context: Context, number: number, uuid: string) => {
     positive(number); return scoped(context, client => client.issueImage(context.repo, number, uuid))
+  },
+  previewIssueAttachment: async (context: Context, number: number, uuid: string) => {
+    const attachment = await prepareIssueAttachment(context, number, uuid)
+    if (!previewFormat(attachment.name)) throw new ApiError('FORMAT', '该类型的附件仅支持下载。')
+    const limit = 64 * 1024 * 1024
+    const checkSize = (size: number) => {
+      if (size > limit) throw new ApiError('FORMAT', '附件超过 64 MiB，请下载后查看。')
+    }
+    checkSize(attachment.size)
+    const chunks: Uint8Array[] = []
+    let size = 0
+    await attachment.download(async body => {
+      await body.pipeTo(new WritableStream({ write(chunk) {
+        size += chunk.byteLength
+        checkSize(size)
+        chunks.push(chunk)
+      } }))
+    })
+    const bytes = new Uint8Array(size)
+    let offset = 0
+    for (const chunk of chunks) { bytes.set(chunk, offset); offset += chunk.byteLength }
+    if (!matchesPreviewFormat(attachment.name, bytes)) throw new ApiError('FORMAT', '文件内容与附件格式不符，无法预览。')
+    return { name: attachment.name, bytes: bytes.buffer }
   },
   saveGroup: (context: Context, kind: 'project' | 'milestone', input: GroupInput, original?: Project | Milestone) => {
     writable(context); kindCheck(kind); if (original) positive(original.id)

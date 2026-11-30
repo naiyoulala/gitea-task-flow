@@ -2,10 +2,11 @@ import { defineConfig } from 'vite'
 import vue from '@vitejs/plugin-vue'
 import { resolve } from 'node:path'
 import { createWebApi } from './src/web/http-api'
+import { pdfPreviewAssets } from './scripts/pdf-preview-assets'
 
 export default defineConfig({
   root: resolve(__dirname, 'src/renderer'),
-  plugins: [vue(), {
+  plugins: [vue(), pdfPreviewAssets(), {
     name: 'taskflow-web-api',
     configureServer(server) {
       const api = createWebApi({ allowedUrls: [], development: true })

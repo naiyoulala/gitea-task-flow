@@ -60,6 +60,7 @@ const mock = createHttpServer(async (req, res) => {
     }
     if (req.method !== 'GET') return send({}, 405)
     if (path.endsWith('/issues/1')) return send(secondIssue)
+    if (path.endsWith('/issues/1/assets')) return send(secondIssue.assets || [])
     if (path.endsWith('/issues')) return send([secondIssue])
     if (path.endsWith('/projects')) return send([project])
     if (path.endsWith('/milestones')) return send([milestone])
@@ -75,6 +76,7 @@ const mock = createHttpServer(async (req, res) => {
   if (req.method === 'GET' && path.startsWith('/attachments/')) {
     const file = imageFiles.get(path.split('/').at(-1)) || commentFiles.get(path.split('/').at(-1))
     if (!file) return send({}, 404)
+    await file.beforeSend?.()
     if (file.downloadName) {
       file.downloads = (file.downloads || 0) + 1
       res.setHeader('Content-Disposition', `attachment; filename="${file.downloadName}"`)
@@ -91,7 +93,7 @@ const mock = createHttpServer(async (req, res) => {
       return send(null, 204)
     }
   }
-  if (req.method === 'GET' && path.endsWith('/assets')) return send([...imageFiles.values()].filter(file => path.endsWith(`/issues/${file.number}/assets`)).map(file => file.attachment))
+  if (req.method === 'GET' && path.endsWith('/assets')) return send([...imageFiles.values()].filter(file => file.repo !== 'team/other' && path.endsWith(`/issues/${file.number}/assets`)).map(file => file.attachment))
   const issueAssetPath = path.match(/\/issues\/(\d+)\/assets\/(\d+)$/)
   if (req.method === 'DELETE' && issueAssetPath) {
     const file = [...imageFiles.values()].find(file => file.number === Number(issueAssetPath[1]) && file.attachment.id === Number(issueAssetPath[2]))
@@ -214,6 +216,10 @@ async function screenshot(name) {
   if (application) await captureElectronWindow(application, path)
   else await page.screenshot({ path, animations: 'disabled' })
 }
+async function downloadFromMenu(link) {
+  await link.hover()
+  await link.locator('..').getByRole('button', { name: '下载', exact: true }).click()
+}
 async function verifyWebAttachmentSave(link, filename, bytes) {
   const workspaceUrl = page.url()
   const opened = []
@@ -235,19 +241,19 @@ async function verifyWebAttachmentSave(link, filename, bytes) {
     } })
   })
   try {
-    await link.click()
+    await downloadFromMenu(link)
     assert.deepEqual(await page.evaluate(() => window.pickerCalls), [filename])
     assert.equal(transfers.length, 0)
-    await link.click()
+    await downloadFromMenu(link)
     await page.waitForFunction(size => window.savedBytes.length === size, bytes.length)
     assert.deepEqual(Buffer.from(await page.evaluate(() => window.savedBytes)), bytes)
     assert.equal(transfers.length, 1)
     await page.evaluate(() => Object.defineProperty(window, 'showSaveFilePicker', { configurable: true, value: undefined }))
-    await link.click()
+    await downloadFromMenu(link)
     const prompt = page.getByRole('dialog', { name: '保存附件' })
     await prompt.getByRole('button', { name: '取消' }).click()
     assert.equal(transfers.length, 1)
-    await link.click()
+    await downloadFromMenu(link)
     assert.equal(await prompt.getByRole('textbox').inputValue(), filename)
     const renamed = '另存-' + filename
     await prompt.getByRole('textbox').fill(renamed)
@@ -349,12 +355,19 @@ async function runWorkflows() {
   await dialog.getByRole('button', { name: '测试连接' }).click()
   await dialog.getByText(/连接成功/).waitFor()
   assert.equal(await dialog.getByRole('button', { name: '保存并连接' }).isDisabled(), true)
-  await dialog.locator('.el-select').click()
+  await dialog.getByText('选择本次使用的仓库', { exact: true }).click()
   await page.getByRole('option', { name: 'team/web', exact: true }).click()
-  if (process.argv.includes('--batch')) await page.getByRole('option', { name: 'team/other', exact: true }).click()
+  if (process.argv.includes('--batch') || process.argv.includes('--attachment-preview')) await page.getByRole('option', { name: 'team/other', exact: true }).click()
   await screenshot('login-repository.png')
   await dialog.getByRole('button', { name: '保存并连接' }).click()
   const firstIssue = page.locator('.tree-node.issue[data-issue-number="1"]')
+  if (process.argv.includes('--attachment-preview')) {
+    const { checkAttachmentPreview } = await import('./attachment-preview-check.mjs')
+    await checkAttachmentPreview({ page, application, base: issueBase, issue, secondIssue, imageFiles, comments, downloadFromMenu, verifySave: verifyWebAttachmentSave })
+    assert.deepEqual(errors, [])
+    console.log('Attachment preview, download, tab reuse, source restoration and session isolation passed.')
+    return
+  }
   if (process.argv.includes('--markdown-theme')) {
     await firstIssue.click()
     const body = page.locator('.detail-scroll > .markdown')
@@ -1228,15 +1241,15 @@ async function runWorkflows() {
         }
       })
     }, filePath)
-    const [suggested] = await Promise.all([application.evaluate(() => globalThis.firstAttachmentDialog), downloadLink.click()])
+    const [suggested] = await Promise.all([application.evaluate(() => globalThis.firstAttachmentDialog), downloadFromMenu(downloadLink)])
     assert.equal(suggested, logFile.name)
     await assert.rejects(readFile(filePath), { code: 'ENOENT' })
-    await downloadLink.click()
+    await downloadFromMenu(downloadLink)
     await page.getByText('附件已保存', { exact: true }).waitFor()
     assert.deepEqual(await readFile(filePath), bytes)
     assert.equal(commentFiles.get(uuid).downloads, 1)
     commentFiles.delete(uuid)
-    await downloadLink.click()
+    await downloadFromMenu(downloadLink)
     await page.getByText('目标不存在或当前账号无权访问。', { exact: true }).waitFor()
     assert.deepEqual(await readFile(filePath), bytes)
   } else {

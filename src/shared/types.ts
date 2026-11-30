@@ -82,6 +82,7 @@ export interface TaskFlowApi {
   uploadIssueAttachment(context: Context, number: number, file: AttachmentUpload): Promise<Result<Attachment>>
   deleteAttachment(context: Context, number: number, id: number, commentId?: number): Promise<Result<void>>
   issueImage(context: Context, number: number, uuid: string): Promise<Result<string>>
+  previewIssueAttachment(context: Context, number: number, uuid: string): Promise<Result<import('./attachmentPreview').AttachmentContent>>
   /** Desktop capability. Web opens attachments through the browser. */
   saveIssueAttachment(context: Context, number: number, uuid: string, suggestedName: string): Promise<Result<boolean | 'download'>>
   saveGroup(context: Context, kind: 'project' | 'milestone', input: GroupInput, original?: Project | Milestone): Promise<Result<Project | Milestone>>

@@ -19,6 +19,53 @@ describe('登录时选择仓库并锁定会话', () => {
     }))
   })
   afterEach(() => { vi.unstubAllGlobals(); vi.restoreAllMocks() })
+  it('预览只读取当前工作内容或评论所属的附件，并在下载前校验大小', async () => {
+    const { methods } = createOperations(new MemoryConfig(), async () => {})
+    await methods.connect({ ...connection, selectedRepositories: ['team/repo', 'team/other'] })
+    const { context } = await methods.selectRepository('team/repo')
+    const uuid = '00000000-0000-4000-8000-000000000001'
+    const asset = { uuid, name: '清单.PDF', size: 8 }
+    const calls = vi.mocked(fetch).mockClear().mockImplementation(async input => {
+      const path = new URL(String(input)).pathname
+      if (path.endsWith('/attachments/' + uuid)) return new Response('%PDF-1.7')
+      const data = path.endsWith('/team/repo/issues/1/comments') ? [{ id: 1, assets: [asset] }] : []
+      return Response.json(data, { headers: { 'x-total-count': String(data.length) } })
+    })
+    await expect(methods.previewIssueAttachment({ ...context, repo: 'team/other' }, 1, uuid)).rejects.toMatchObject({ code: 'FORBIDDEN' })
+    await expect(methods.previewIssueAttachment(context, 2, uuid)).rejects.toMatchObject({ code: 'FORBIDDEN' })
+    const result = await methods.previewIssueAttachment(context, 1, uuid)
+    expect(result.name).toBe(asset.name)
+    expect(new TextDecoder().decode(result.bytes)).toBe('%PDF-1.7')
+    asset.size = 65 * 1024 * 1024
+    await expect(methods.previewIssueAttachment(context, 1, uuid)).rejects.toThrow('64 MiB')
+    expect(calls.mock.calls.filter(([input]) => new URL(String(input)).pathname.endsWith('/attachments/' + uuid))).toHaveLength(1)
+  })
+  it('账号切换后即使旧附件传输完成也不返回文件内容', async () => {
+    const { methods } = createOperations(new MemoryConfig(), async () => {})
+    await methods.connect({ ...connection, repository: 'team/repo' })
+    const { context } = await methods.selectRepository('team/repo')
+    const uuid = '00000000-0000-4000-8000-000000000002'
+    let start!: () => void, finish!: () => void
+    const started = new Promise<void>(resolve => { start = resolve })
+    const transfer = new Promise<void>(resolve => { finish = resolve })
+    const previous = vi.mocked(fetch).getMockImplementation()!
+    vi.mocked(fetch).mockImplementation(async (url, init) => {
+      const path = new URL(String(url)).pathname
+      if (path.endsWith('/assets')) return Response.json([{ uuid, name: '文档.pdf', size: 8 }])
+      if (path.endsWith('/attachments/' + uuid)) {
+        start()
+        await transfer
+        return new Response('%PDF-1.7')
+      }
+      return previous(url, init)
+    })
+    const pending = methods.previewIssueAttachment(context, 1, uuid)
+    await started
+    await methods.logout()
+    await methods.connect({ ...connection, username: 'second', repository: 'team/repo' })
+    finish()
+    await expect(pending).rejects.toMatchObject({ code: 'CANCELLED' })
+  })
   it('搜索读取所有评论页和附件名，拒绝越界仓库和非业务路径', async () => {
     const { methods } = createOperations(new MemoryConfig(), async () => {})
     await methods.connect({ ...connection, repository: 'team/repo' })

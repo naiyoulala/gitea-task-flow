@@ -107,6 +107,14 @@ export function createWebApi(options: { publicOrigin?: string; allowedUrls: stri
         session = existing || newSession(defaultUrl)
         session.active++; session.lastUse = Date.now()
         const methods = session.backend.methods
+        if (method === 'previewIssueAttachment') {
+          const content = await methods.previewIssueAttachment(args[0], args[1], args[2])
+          response.setHeader('Content-Type', 'application/octet-stream')
+          response.setHeader('X-Content-Type-Options', 'nosniff')
+          response.setHeader('X-Taskflow-Filename', encodeURIComponent(content.name))
+          response.end(Buffer.from(content.bytes))
+          return
+        }
         if (method === 'downloadIssueAttachment') {
           const attachment = await session.backend.prepareIssueAttachment(args[0], args[1], args[2])
           await attachment.download(async body => {
