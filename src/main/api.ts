@@ -293,6 +293,13 @@ export class GiteaClient {
     return this.uploadIssueAttachment(repo, number, { ...input, name })
   }
   async uploadIssueAttachment(repo: string, number: number, input: AttachmentUpload): Promise<Attachment> {
+    return this.uploadAttachment(`${this.repoPath(repo)}/issues/${number}/assets`, input)
+  }
+  async uploadCommentAttachment(repo: string, number: number, id: number, original: string, input: AttachmentUpload): Promise<Attachment> {
+    const { path } = await this.checkedComment(repo, number, id, original)
+    return this.uploadAttachment(path + '/assets', input)
+  }
+  private async uploadAttachment(path: string, input: AttachmentUpload): Promise<Attachment> {
     if (!input || typeof input.name !== 'string' || !input.name.trim() || typeof input.mimeType !== 'string' || typeof input.base64 !== 'string') throw new ApiError('VALIDATION', '请选择有效的附件。')
     const bytes = Buffer.from(input.base64, 'base64')
     if (bytes.toString('base64') !== input.base64) throw new ApiError('VALIDATION', '附件内容无效。')
@@ -301,7 +308,7 @@ export class GiteaClient {
     const name = input.name.replace(/[<>:"/\\|?*\x00-\x1f]/g, '_').replace(/[. ]+$/, '').slice(-180) || 'attachment'
     const form = new FormData()
     form.append('attachment', new Blob([new Uint8Array(bytes)], { type: mimeType }), name)
-    const attachment = (await this.request<Attachment>(`${this.repoPath(repo)}/issues/${number}/assets`, 'POST', form)).data
+    const attachment = (await this.request<Attachment>(path, 'POST', form)).data
     if (!attachment || !/^[a-f\d]{8}-[a-f\d]{4}-[a-f\d]{4}-[a-f\d]{4}-[a-f\d]{12}$/i.test(attachment.uuid)) throw new ApiError('FORMAT', '附件可能已上传，但服务未返回有效的附件标识，请先在 Gitea 核对。')
     const url = new URL(attachment.browser_download_url, `${this.baseUrl}/`)
     const expected = new URL(`${this.baseUrl}/attachments/${attachment.uuid}`)

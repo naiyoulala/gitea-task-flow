@@ -2,6 +2,11 @@ import type { Context } from './types'
 
 export interface IssueWindowTarget { context: Context; number: number }
 
+export function absoluteIssueTarget(text: string, baseUrl: string, repositories: string[], generation: number): IssueWindowTarget | undefined {
+  const href = text.trim()
+  if (/^https?:\/\/\S+$/i.test(href)) return linkedIssueTarget(href, baseUrl, repositories, generation)
+}
+
 export function linkedIssueTarget(href: string, baseUrl: string, repositories: string[], generation: number, documentUrl?: string): IssueWindowTarget | undefined {
   try {
     if (!href.trim() || href.trimStart().startsWith('#')) return

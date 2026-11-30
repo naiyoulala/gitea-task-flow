@@ -1,5 +1,5 @@
 export interface ConnectionInput { baseUrl: string; username: string; password: string; remember: boolean; repository?: string; selectedRepositories?: string[] }
-export interface PublicConfig { baseUrl: string; username: string; remember: boolean; hasPassword: boolean; repository: string; selectedRepositories?: string[] }
+export interface PublicConfig { baseUrl: string; username: string; remember: boolean; hasPassword: boolean; repository: string; selectedRepositories?: string[]; clipboardMonitoring?: boolean }
 export interface User { id: number; login: string; full_name?: string; avatar_url?: string }
 export interface Repository { id: number; full_name: string; name: string; owner: User; archived: boolean; has_issues: boolean; permissions?: { admin: boolean; push: boolean; pull: boolean } }
 export interface Project { id: number; title: string; description: string; is_closed: boolean }
@@ -32,7 +32,7 @@ export interface IssueDateRange { since: string; before: string }
 export type DeadlineFilter = 'dated' | 'week' | 'today' | 'overdue'
 export type IssueSearchMode = 'smart' | 'contains' | 'exact'
 export type ClosedMilestones = Record<number, number[]>
-export interface IssueFilter { state: IssueState; search: string; searchMode?: IssueSearchMode; assignees: string[]; projectIds?: number[]; labelIds?: number[]; milestoneIds?: number[]; deadline?: DeadlineFilter; closedMilestones?: ClosedMilestones }
+export interface IssueFilter { state: IssueState; search: string; searchMode?: IssueSearchMode; issueNumber?: number; assignees: string[]; projectIds?: number[]; labelIds?: number[]; milestoneIds?: number[]; deadline?: DeadlineFilter; closedMilestones?: ClosedMilestones }
 export interface TreeNode { key: string; repo?: string; kind: 'repository' | 'project' | 'milestone' | 'issue'; label: string; count: number; projectId: number; milestoneId?: number; dueDate?: string; issueNumber?: number; issueId?: number; state?: string; assignees?: User[]; labels?: Label[]; children?: TreeNode[] }
 export interface AttachmentUpload { name: string; mimeType: string; base64: string }
 export type ImageUpload = AttachmentUpload
@@ -57,6 +57,8 @@ export interface TaskFlowApi {
     onChange(listener: (event: McpChangeNotice) => void): () => void
   }
   openIssueWindow(context: Context, number: number): Promise<Result<void>>
+  onClipboardIssue(listener: (target: import('./issueWindow').IssueWindowTarget) => void): () => void
+  setClipboardMonitoring(enabled: boolean): Promise<Result<void>>
   issuePreview(context: Context, number: number): Promise<Result<Pick<Issue, 'title' | 'body' | 'html_url'>>>
   issueWindowMetadata(context: Context): Promise<Result<Omit<Snapshot, 'issues'>>>
   saveDashboardImage(dataUrl: string): Promise<Result<boolean>>
@@ -80,6 +82,7 @@ export interface TaskFlowApi {
   deleteComment(context: Context, number: number, id: number, original: string): Promise<Result<void>>
   uploadIssueImage(context: Context, number: number, image: ImageUpload): Promise<Result<Attachment>>
   uploadIssueAttachment(context: Context, number: number, file: AttachmentUpload): Promise<Result<Attachment>>
+  uploadCommentAttachment(context: Context, number: number, id: number, original: string, file: AttachmentUpload): Promise<Result<Attachment>>
   deleteAttachment(context: Context, number: number, id: number, commentId?: number): Promise<Result<void>>
   issueImage(context: Context, number: number, uuid: string): Promise<Result<string>>
   previewIssueAttachment(context: Context, number: number, uuid: string): Promise<Result<import('./attachmentPreview').AttachmentContent>>

@@ -107,8 +107,10 @@ npm run pack      # 类型检查、构建、Windows x64 NSIS 安装包
 - 新建和编辑的里程碑下拉列表仅包含未关闭项及“未分配里程碑”。已有的已关闭里程碑关联仅回显并保留，可更换为未关闭项或清空；从已关闭里程碑发起新建时不预填该里程碑。目录和项目配置仍包含已关闭里程碑，方便查看历史与重新打开。
 - 评论支持查看及发表；工作内容可选择仓库标签。正文和评论经过 DOMPurify 清理，链接交由系统浏览器打开。
 - 详情顶部可通过“复制 Gitea 链接地址”复制当前工作内容的链接，或直接在 Gitea 中打开。
-- 工作说明和评论均支持“上传附件”多选文件、拖入文件和 Ctrl+V 粘贴文件（剪贴板需提供文件数据；从资源管理器复制无法粘贴时可用选择或拖入）。支持 PDF、Word、Excel、ZIP、文本等普通文件，附件类型和上传大小以 Gitea 服务端及反向代理的配置为准。PNG、JPEG、GIF、WebP 插入图片 Markdown，其他文件插入下载链接；不后台读取剪贴板。
-- 评论附件立即上传到当前工作内容，在光标处插入 Markdown；评论仍需点击“评论”。上传失败保留已插入链接和草稿，不自动重试；失败文件可重新选择。放弃评论草稿不会删除已上传附件，结果未知时先到 Gitea 核对。
+- 桌面版连接 Gitea 后，复制已选仓库的完整工作内容地址（如 `http://10.52.41.10:3000/admin/CFSU_DOC/issues/1006`），会唤起主窗口，在新标签页打开对应工作内容。如果该工作内容已有标签页，会切换到已有标签页。“连接设置”中的“剪贴板监测”默认开启，修改后立即生效并在重启后保留。关闭开关或退出登录即停止读取剪贴板。
+- 在“搜索工作内容”中粘贴完整工作内容地址，可按仓库和编号精确筛选当前列表。地址支持查询参数和评论锚点，其他筛选条件仍然生效。
+- 工作说明和评论均支持“上传附件”多选文件、拖入文件和 Ctrl+V 粘贴文件（剪贴板需提供文件数据；从资源管理器复制无法粘贴时可用选择或拖入）。支持 PDF、Word、Excel、ZIP、文本等普通文件，附件类型和上传大小以 Gitea 服务端及反向代理的配置为准。PNG、JPEG、GIF、WebP 插入图片 Markdown，其他文件插入下载链接。
+- 评论附件先暂存在草稿中，在光标处插入 Markdown。点击“评论”或“保存评论”时，附件上传到对应评论。如果评论已创建但附件上传中断，可在当前草稿中继续提交，复用原评论和已确认上传的文件。放弃尚未提交的草稿会丢弃暂存文件。
 - 点击工作说明或评论中的附件文件名，可在应用内标签页预览图片、Office 文档、PDF、TXT、CSV 和常见代码文件。CSV 按表格显示，源码保留缩进与换行。悬停或用键盘聚焦文件名可选择“下载”，使用当前登录账号保存原文件。
 - Markdown 附件（`.md`、`.markdown`）默认以排版视图打开。工作说明、评论及附件预览中的代码使用等宽字体和语法高亮，Mermaid 代码块和独立的 `.mmd`、`.mermaid` 附件会显示为图表。
 - 附件预览工具栏可搜索文字。Excel 和 CSV 按单元格定位，覆盖所有工作表。Word 按段落定位，PDF 和 PowerPoint 按页定位。文本、代码和 Markdown 可直接跳转到匹配处。在搜索框中按 Enter 查找下一处，按 Shift+Enter 返回上一处。
@@ -161,6 +163,7 @@ npm run pack      # 类型检查、构建、Windows x64 NSIS 安装包
 | 工作内容标签 | 新建时提交 `labels` ID 列表；编辑时 `PUT /issues/{number}/labels` 替换列表，空数组清空 |
 | 仓库标签管理 | `POST /labels` 新建、`GET /labels/{id}` 校验当前版本、`PATCH /labels/{id}` 编辑及归档/恢复（`is_archived`） |
 | 评论 | `GET/POST /issues/{number}/comments` |
+| 评论附件 | `POST /issues/comments/{id}/assets`（multipart 字段 `attachment`） |
 | 工作内容附件 | `POST /issues/{number}/assets`（multipart 字段 `attachment`）上传各种文件；图片通过 `GET /issues/{number}/assets` 校验归属后读取 `/attachments/{uuid}` |
 | 项目 | `POST /projects`、`GET/PATCH /projects/{id}`、`POST /projects/{id}/open\|close` |
 | 里程碑 | `POST /milestones`、`GET/PATCH /milestones/{id}` |

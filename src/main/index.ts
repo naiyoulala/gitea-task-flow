@@ -10,7 +10,8 @@ import { clientConfig } from './mcp/clientConfig'
 import { formatMcpReference, type McpReference } from '../shared/mcpReference'
 import { dashboardRenderer } from './mcp/dashboard'
 import { installCopyMenu } from './contextMenu'
-import type { Context, Result } from '../shared/types'
+import { watchIssueClipboard } from './issueClipboard'
+import type { ConnectionInput, Context, Result } from '../shared/types'
 import { issueWindowHash, type IssueWindowTarget } from '../shared/issueWindow'
 import { isZoomPercent } from '../shared/zoom'
 import { saveDashboardImage } from './dashboardExport'
@@ -25,6 +26,8 @@ let window: BrowserWindow | null = null
 const windows = new Map<BrowserWindow, { dirty: boolean; target?: IssueWindowTarget }>()
 const config = new ConfigStore()
 const backend = createOperations(config, url => shell.openExternal(url), new FileChangeStorage(join(profilePath, 'issue-changes')))
+let clipboardWatch: ReturnType<typeof watchIssueClipboard> | undefined
+const pendingClipboardIssues: IssueWindowTarget[] = []
 const rendererFile = join(__dirname, '../renderer/index.html')
 const devUrl = process.env.ELECTRON_RENDERER_URL
 const mcp = new DesktopMcp(profilePath, backend, notice => {
@@ -40,8 +43,28 @@ const mcp = new DesktopMcp(profilePath, backend, notice => {
   },
   async decrypt(ciphertext) { return (await safeStorage.decryptStringAsync(Buffer.from(ciphertext, 'base64'))).result }
 })
+function syncClipboardWatch(): void {
+  const session = backend.identity()
+  if (!config.clipboardMonitoring || !session) {
+    clipboardWatch?.stop()
+    clipboardWatch = undefined
+    pendingClipboardIssues.length = 0
+  } else if (!clipboardWatch) {
+    clipboardWatch = watchIssueClipboard(session, clipboard, revealClipboardIssue)
+  }
+}
 const operations = {
   ...backend.methods,
+  connect: async (input?: ConnectionInput) => {
+    const result = await backend.methods.connect(input)
+    syncClipboardWatch()
+    return result
+  },
+  setClipboardMonitoring: async (enabled: boolean) => {
+    if (typeof enabled !== 'boolean') throw new ApiError('VALIDATION', '剪贴板监测开关值无效。')
+    await config.setClipboardMonitoring(enabled)
+    syncClipboardWatch()
+  },
   mcpStatus: () => mcp.status(),
   mcpListen: (address?: string, port?: number) => mcp.listen(address, port),
   mcpIssueKey: () => mcp.access.issue(),
@@ -61,7 +84,9 @@ const operations = {
       await pending
     }
     const loggedOut = backend.methods.logout()
-    await Promise.all([loggedOut, !backend.identity() && mcp.access.revoke()])
+    const disconnected = !backend.identity()
+    if (disconnected) syncClipboardWatch()
+    await Promise.all([loggedOut, disconnected && mcp.access.revoke()])
   },
   openIssueWindow: async (context: Context, number: number) => {
     backend.checkContext(context)
@@ -71,7 +96,10 @@ const operations = {
     let url: URL
     try { url = new URL(value) } catch { throw new ApiError('VALIDATION', '工作内容链接无效。') }
     if (!['http:', 'https:'].includes(url.protocol) || url.username || url.password) throw new ApiError('VALIDATION', '仅支持复制 HTTP/HTTPS 工作内容链接。')
-    try { await clipboard.writeText(url.toString()) }
+    try {
+      if (clipboardWatch) await clipboardWatch.copyLink(url.href)
+      else await clipboard.writeText(url.href)
+    }
     catch { throw new ApiError('CLIPBOARD', '复制失败，请稍后重试。') }
   },
   copyMcpReference: async (reference: McpReference): Promise<void> => {
@@ -85,7 +113,7 @@ function senderWindow(event: Electron.IpcMainInvokeEvent | Electron.IpcMainEvent
   const url = event.senderFrame.url.split('#')[0]
   if (devUrl ? url.startsWith(`${new URL(devUrl).origin}/`) : url === pathToFileURL(rendererFile).href) return sender
 }
-async function createWindow(target?: IssueWindowTarget): Promise<void> {
+async function createWindow(target?: IssueWindowTarget): Promise<BrowserWindow> {
   const hash = target ? issueWindowHash(target.context, target.number) : ''
   const view = new BrowserWindow({ width: target ? 960 : 1460, height: target ? 800 : 950, minWidth: 500, minHeight: 300, show: false,
     title: 'Gitea工作管理', backgroundColor: '#f4f7fb', icon,
@@ -108,6 +136,20 @@ async function createWindow(target?: IssueWindowTarget): Promise<void> {
     if (devUrl) { const url = new URL(devUrl); url.hash = hash; await view.loadURL(url.href) }
     else await view.loadFile(rendererFile, { hash })
   } catch (error) { if (!view.isDestroyed()) view.destroy(); throw error }
+  return view
+}
+
+async function revealClipboardIssue(target: IssueWindowTarget): Promise<void> {
+  backend.checkContext(target.context)
+  const watch = clipboardWatch
+  const view = window ?? await createWindow()
+  backend.checkContext(target.context)
+  if (watch !== clipboardWatch || view.isDestroyed()) return
+  pendingClipboardIssues.push(target)
+  if (view.isMinimized()) view.restore()
+  view.show()
+  view.focus()
+  view.webContents.send('taskflow:clipboardIssuesAvailable')
 }
 
 function allowedInIssueWindow(target: IssueWindowTarget, name: string, args: unknown[]): boolean {
@@ -129,6 +171,7 @@ function allowedInIssueWindow(target: IssueWindowTarget, name: string, args: unk
     case 'deleteComment':
     case 'addComment':
     case 'uploadIssueAttachment':
+    case 'uploadCommentAttachment':
     case 'deleteAttachment':
     case 'saveIssueAttachment':
     case 'previewIssueAttachment':
@@ -144,6 +187,10 @@ function allowedInIssueWindow(target: IssueWindowTarget, name: string, args: unk
 void app.whenReady().then(async () => {
   await config.load()
   await mcp.start()
+  ipcMain.handle('taskflow:takeClipboardIssues', event => {
+    const sender = senderWindow(event)
+    return sender && sender === window ? pendingClipboardIssues.splice(0) : []
+  })
   const windowOperations = {
     setZoom: (sender: BrowserWindow, percent: number) => {
       if (!isZoomPercent(percent)) throw new ApiError('VALIDATION', '不支持的界面缩放比例。')
@@ -184,4 +231,4 @@ void app.whenReady().then(async () => {
   app.on('activate', () => { if (!window) void createWindow() })
 })
 app.on('window-all-closed', () => { if (process.platform !== 'darwin') app.quit() })
-app.on('will-quit', () => { mcp.close(); backend.dispose() })
+app.on('will-quit', () => { clipboardWatch?.stop(); mcp.close(); backend.dispose() })

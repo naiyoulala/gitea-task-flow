@@ -1,9 +1,9 @@
 <script setup lang="ts">
-import { computed, nextTick, onMounted, onBeforeUnmount, provide, reactive, ref, watch } from 'vue'
+import { computed, nextTick, onMounted, onBeforeUnmount, provide, reactive, ref, toRef, watch } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { Plus, Refresh, Search, Setting, Folder, Flag, Document, ArrowRight, Check, Connection, Link, CopyDocument, Edit, CircleCheck, CircleClose, ChatDotRound, DataBoard } from '@element-plus/icons-vue'
 import { buildTree, filterIssues, projectOptions } from '../../shared/tree'
-import { readIssueWindow } from '../../shared/issueWindow'
+import { absoluteIssueTarget, readIssueWindow, type IssueWindowTarget } from '../../shared/issueWindow'
 import type { Issue, IssueFilter, IssueSearchMode, McpChangeNotice, TreeNode } from '../../shared/types'
 import { useWorkspace, plain, unwrap } from './store'
 import { labelStyle } from './labelColors'
@@ -26,7 +26,7 @@ import { useDetailTabs, openLinkedIssue, openAttachmentTab, type DetailTab } fro
 import AttachmentPreview from './components/AttachmentPreview.vue'
 import { usePanelResize } from './usePanelResize'
 import { useIssueSearch } from './useIssueSearch'
-import { useCommentImages } from './useCommentImages'
+import { useCommentFiles, uploadCommentFiles } from './useCommentFiles'
 import AttachmentButton from './components/AttachmentButton.vue'
 import OverflowToolbar from './components/OverflowToolbar.vue'
 
@@ -130,7 +130,7 @@ async function tabCommand(command: string, item: DetailTab): Promise<void> {
 const commentInput = ref<InstanceType<typeof MarkdownEditor>>()
 const finishCommentEdit = ref<() => Promise<boolean>>(), commentEditDirty = ref(false)
 const editingComment = computed(() => !!finishCommentEdit.value)
-const commentImages = useCommentImages(commentInput, mutating)
+const commentFiles = useCommentFiles(commentInput, mutating, () => active.value.files)
 const editOriginal = ref<Issue>(), selectedNode = ref<TreeNode>()
 const editField = ref<'title' | 'body'>()
 const inlineField = computed(() => editor.value ? editField.value : undefined)
@@ -169,7 +169,9 @@ try {
 watch(searchMode, mode => {
   try { localStorage.setItem(searchModeKey, mode) } catch { ElMessage.warning('无法保存搜索匹配设置，本次选择仍然有效。') }
 })
-const { searchFields, loading: searchLoading, incomplete: searchIncomplete } = useIssueSearch(computed(() => !!filters.search.trim()))
+const searchTarget = computed(() => store.config && store.context &&
+  absoluteIssueTarget(filters.search, store.config.baseUrl, Object.keys(store.workspaces), store.context.generation))
+const { searchFields, loading: searchLoading, incomplete: searchIncomplete } = useIssueSearch(computed(() => !!filters.search.trim() && !searchTarget.value))
 const projectKeys = ref<string[]>([])
 const projects = computed(() => projectOptions(Object.values(store.workspaces)))
 const selectedProjects = computed(() => projects.value.filter(project => projectKeys.value.includes(project.key)))
@@ -195,11 +197,13 @@ watch(onlyMine, value => {
 })
 const effectiveFilters = computed<IssueFilter>(() => ({ ...filters, searchMode: searchMode.value, assignees: onlyMine.value && store.user ? [store.user.login] : filters.assignees }))
 function repositoryFilters(repo: string): IssueFilter | undefined {
+  const target = searchTarget.value
+  if (target && target.context.repo !== repo) return
   const selected = selectedProjects.value.filter(project => project.repo === repo)
   if (selectedProjects.value.length && !selected.length) return
   const labelIds = labelIdsFor(repo), milestoneIds = milestoneIdsFor(repo)
   if ((labelKeys.value.length && !labelIds.length) || (milestoneKeys.value.length && !milestoneIds.length)) return
-  return { ...effectiveFilters.value, projectIds: selected.map(project => project.projectId), labelIds, milestoneIds, closedMilestones: store.closedMilestones[repo] }
+  return { ...effectiveFilters.value, issueNumber: target?.number, projectIds: selected.map(project => project.projectId), labelIds, milestoneIds, closedMilestones: store.closedMilestones[repo] }
 }
 watch(() => store.issueState, state => { filters.state = state }, { flush: 'sync' })
 async function selectState(value: string | number | boolean | undefined): Promise<void> {
@@ -244,7 +248,7 @@ function activateNode(node?: TreeNode): void {
   if (node?.repo && node.repo !== store.context?.repo) store.activate(node.repo)
 }
 const pending = computed(() => booting.value || mutating.value || store.busy)
-const dirty = computed(() => editorDirty.value || managerDirty.value || settingsDirty.value || commentEditDirty.value || commentImages.uploading.value || tabs.value.some(item => item.draft.trim()))
+const dirty = computed(() => editorDirty.value || managerDirty.value || settingsDirty.value || commentEditDirty.value || commentFiles.reading.value || tabs.value.some(item => item.draft.trim()))
 watch(dirty, value => window.taskflow.setDirty(value))
 const selectedVisible = computed(() => {
   if (!store.issue) return true
@@ -263,26 +267,52 @@ async function postComment(item: DetailTab = active.value): Promise<boolean> {
   if (!context || !number || mutating.value || !item.draft.trim()) return false
   mutating.value = true
   try {
-    const comment = unwrap(await window.taskflow.addComment(plain(context), number, item.draft))
-    if (!tabs.value.includes(item)) return false
-    if (store.detailContext?.generation === context.generation && store.detailContext.repo === context.repo && store.issue?.number === number) store.acceptComments([...store.comments, comment])
-    item.draft = ''; ElMessage.success('评论已发表')
-    await store.syncIssueChanges(context)
+    const target = plain(context)
+    const viewing = () => store.detailContext?.generation === target.generation && store.detailContext.repo === target.repo && store.issue?.number === number
+    if (!item.createdComment) {
+      const body = item.files.withoutPending(item.draft)
+      const created = unwrap(await window.taskflow.addComment(target, number, body.trim() ? body : '附件'))
+      if (!tabs.value.includes(item)) return false
+      if (viewing()) store.acceptComments([...store.comments, created])
+      if (item.files.count(item.draft)) item.createdComment = created
+      await store.syncIssueChanges(target)
+    }
+    if (item.createdComment) {
+      const original = item.createdComment
+      await uploadCommentFiles(target, number, original, item.files, toRef(item, 'draft'))
+      if (item.draft !== original.body) {
+        const saved = unwrap(await window.taskflow.editComment(target, number, original.id, original.body, item.draft))
+        if (!tabs.value.includes(item)) return false
+        if (viewing()) store.acceptComments(store.comments.map(comment => comment.id === saved.id ? saved : comment))
+      }
+    }
+    clearCommentDraft(item)
+    ElMessage.success('评论已发表')
     return true
-  } catch (error) { report(error); return false }
+  } catch (error) {
+    if (item.createdComment) ElMessage.error(`评论已创建，草稿已保留。可继续提交同一条评论。${(error as Error).message}`)
+    else report(error)
+    return false
+  }
   finally { mutating.value = false }
 }
+function clearCommentDraft(item: DetailTab): void {
+  item.draft = ''
+  item.files.clear()
+  item.createdComment = undefined
+}
 async function guardComment(item: DetailTab = active.value): Promise<boolean> {
-  if (commentImages.uploading.value) return false
-  if (!item.draft.trim()) { item.draft = ''; return true }
+  if (commentFiles.reading.value) return false
+  if (!item.draft.trim()) { clearCommentDraft(item); return true }
   try { await ElMessageBox.confirm('还有未发表的评论，是否先发表？', '未保存的评论', { confirmButtonText: '发表并继续', cancelButtonText: '放弃评论', distinguishCancelAndClose: true }); return await postComment(item) }
-  catch (action) { if (action === 'cancel') { item.draft = ''; return true }; return false }
+  catch (action) { if (action === 'cancel') { clearCommentDraft(item); return true }; return false }
 }
 async function afterConnect(): Promise<void> {
   reset()
   selectedNode.value = undefined; filters.assignees = []; filters.search = ''; projectKeys.value = []; labelKeys.value = []; milestoneKeys.value = []; commentDraft.value = ''
   filters.deadline = undefined
   if (!store.config?.repository) return
+  booting.value = true
   try {
     await store.select(store.config.repository)
     await restore()
@@ -292,6 +322,7 @@ async function afterConnect(): Promise<void> {
       selectedNode.value = await workTree.value?.revealIssue(target.number)
     }
   } catch (error) { report(error) }
+  finally { booting.value = false }
 }
 let refreshing = false
 async function loadDetachedIssue(): Promise<void> {
@@ -360,6 +391,7 @@ async function logout(): Promise<void> {
   try {
     for (const item of tabs.value) if (!await guardComment(item)) return
     unwrap(await window.taskflow.logout())
+    clipboardIssues.length = 0
     settings.value = false
     sessionEvents.postMessage('logout')
     store.clear(); store.user = undefined; store.repositories = []
@@ -459,11 +491,24 @@ async function copyIssueUrl(url: string): Promise<void> {
   } catch (error) { report(error) }
 }
 let unsubscribeMcp: (() => void) | undefined
+let unsubscribeClipboard: (() => void) | undefined
+const clipboardIssues: IssueWindowTarget[] = []
+watch(() => store.config?.clipboardMonitoring, enabled => { if (enabled === false) clipboardIssues.length = 0 }, { flush: 'sync' })
 const notices: McpChangeNotice[] = []
 let applyingNotices = false
-const deferMcp = computed(() => pending.value || !!editor.value || !!manager.value || editingComment.value)
+const deferDetailChanges = computed(() => pending.value || editor.value || manager.value || editingComment.value)
+const deferClipboard = computed(() => !store.context || deferDetailChanges.value || settings.value || loggingOut.value)
+function openClipboardTabs(): void {
+  if (deferClipboard.value) return
+  for (const target of clipboardIssues.splice(0)) {
+    if (store.workspaces[target.context.repo]?.context.generation !== target.context.generation) continue
+    dashboard.value = false
+    open(target)
+  }
+}
+watch(deferClipboard, blocked => { if (!blocked) openClipboardTabs() })
 async function applyNotices() {
-  if (applyingNotices || deferMcp.value || !notices.length) return
+  if (applyingNotices || deferDetailChanges.value || !notices.length) return
   applyingNotices = true
   const batch = notices.splice(0).filter(event => event.generation === store.context?.generation)
   try {
@@ -482,10 +527,15 @@ async function applyNotices() {
     store.changes = detail.changes
     store.timelineWarning = detail.timelineWarning
   } catch (error) { report(error) }
-  finally { applyingNotices = false; if (notices.length && !deferMcp.value) void applyNotices() }
+  finally { applyingNotices = false; if (notices.length && !deferDetailChanges.value) void applyNotices() }
 }
-watch(deferMcp, blocked => { if (!blocked) void applyNotices() })
+watch(deferDetailChanges, blocked => { if (!blocked) void applyNotices() })
 onMounted(async () => {
+  if (!detached) unsubscribeClipboard = window.taskflow.onClipboardIssue(target => {
+    if (store.config?.clipboardMonitoring === false) return
+    clipboardIssues.push(target)
+    openClipboardTabs()
+  })
   unsubscribeMcp = window.taskflow.mcp?.onChange(notice => { notices.push(notice); void applyNotices() })
   dayTimer = setInterval(updateDay, 60000)
   window.addEventListener('focus', updateDay)
@@ -504,6 +554,7 @@ onMounted(async () => {
   finally { booting.value = false }
 })
 onBeforeUnmount(() => {
+  unsubscribeClipboard?.()
   unsubscribeMcp?.()
   clearInterval(dayTimer)
   window.removeEventListener('focus', updateDay)
@@ -519,7 +570,7 @@ onBeforeUnmount(() => {
       <div class="header-separator"></div>
       <OverflowToolbar v-if="store.user" :items="toolbarItems">
         <template #search="{ setPopupOpen }">
-          <el-input v-model="filters.search" clearable placeholder="搜索工作内容" title="搜索编号、标题、正文、评论及附件文件名" class="search-input" aria-label="搜索工作内容">
+          <el-input v-model="filters.search" clearable placeholder="搜索工作内容" title="搜索完整工作内容地址、编号、标题、正文、评论及附件文件名" class="search-input" aria-label="搜索工作内容">
             <template #prefix>
               <el-icon aria-hidden="true"><Search/></el-icon>
               <el-dropdown trigger="click" placement="bottom-start" popper-class="search-match-menu" @command="searchMode = $event" @visible-change="setPopupOpen">
@@ -651,7 +702,7 @@ onBeforeUnmount(() => {
               </template>
               <div class="comments-heading"><strong>讨论与进展 <span>{{ store.comments.length }} 条讨论 · {{ store.changes.length }} 条变更</span></strong><span>更新于 {{ date(store.issue.updated_at) }}</span></div>
               <IssueTimeline :key="JSON.stringify([store.detailContext?.generation, store.detailContext?.repo, store.issue.number])" :issue="store.issue" :comments="store.comments" :changes="store.changes" :projects="store.detailSnapshot?.projects || []" :warning="store.timelineWarning" :comment-access="store.canEditDetail ? store.detailSnapshot?.commentAccess : undefined" :disabled="pending || !!inlineField" @dirty="commentEditDirty = $event" @editing="finishCommentEdit = $event" @busy="mutating = $event"/>
-              <div class="comment-editor"><MarkdownEditor :key="JSON.stringify([store.detailContext?.generation, store.detailContext?.repo, store.issue.number])" ref="commentInput" v-model="commentDraft" :base-url="store.issue.html_url" :issue-number="store.issue.number" label="评论" placeholder="记录进展、提出问题或补充说明…" :disabled="pending || !store.canEditDetail" @files="commentImages.upload"/><div><div class="attachment-toolbar"><AttachmentButton :disabled="pending || !store.canEditDetail || !commentInput?.ready" :loading="commentImages.uploading.value" @files="commentImages.upload"/><span>{{ commentImages.uploading.value ? '正在上传附件…' : '支持 Markdown · 可粘贴或拖入附件' }}</span></div><el-button size="small" type="primary" :icon="ChatDotRound" :loading="mutating" :disabled="pending || !store.canEditDetail || !commentDraft.trim()" @click="postComment()">评论</el-button></div></div>
+              <div class="comment-editor"><MarkdownEditor :key="JSON.stringify([store.detailContext?.generation, store.detailContext?.repo, store.issue.number])" ref="commentInput" v-model="commentDraft" :base-url="store.issue.html_url" :issue-number="store.issue.number" label="评论" placeholder="记录进展、提出问题或补充说明…" :disabled="pending || !store.canEditDetail" @files="commentFiles.add"/><div><div class="attachment-toolbar"><AttachmentButton :disabled="pending || !store.canEditDetail || !commentInput?.ready" :loading="commentFiles.reading.value" @files="commentFiles.add"/><span>{{ commentFiles.reading.value ? '正在读取附件…' : '可粘贴或拖入附件，发表评论时上传' }}</span></div><el-button size="small" type="primary" :icon="ChatDotRound" :loading="mutating" :disabled="pending || !store.canEditDetail || !commentDraft.trim()" @click="postComment()">评论</el-button></div></div>
             </div>
           </template>
           <el-alert v-else-if="active.error" :title="active.error" type="error" :closable="false"><el-button text @click="show(active, true)">重试</el-button></el-alert>

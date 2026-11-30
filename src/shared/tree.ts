@@ -46,7 +46,8 @@ export function filterIssues(issues: Issue[], filter: IssueFilter, today = local
     && (!filter.labelIds?.length || (filter.labelIds.includes(0) && !i.labels?.length) || i.labels?.some(label => filter.labelIds!.includes(label.id)))
     && (!filter.assignees.length || i.assignees?.some(a => filter.assignees.includes(a.login)))
     && (!filter.deadline || matchesDeadline(i.due_date, i.state, filter.deadline, today))
-    && (!q || matchesIssueText(String(i.number), numberQuery, filter.searchMode) || matches(i.title) || matches(i.body || '')
+    && (filter.issueNumber !== undefined ? i.number === filter.issueNumber
+      : !q || matchesIssueText(String(i.number), numberQuery, filter.searchMode) || matches(i.title) || matches(i.body || '')
       || i.assets?.some(asset => matches(asset.name)) || searchFields?.(i).some(matches)))
 }
 export function buildTree(repo: string, issues: Issue[], projects: Project[], milestones: Milestone[], filter: IssueFilter, today?: string, searchFields?: SearchFields): TreeNode[] {

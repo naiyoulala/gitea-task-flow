@@ -76,7 +76,7 @@ export function createWebApi(options: { publicOrigin?: string; allowedUrls: stri
         const id = getCookie(cookieName)
         const keyName = `taskflow-remember-${site.port || 'default'}`
         const upload = request.headers['x-taskflow-upload']
-        if (upload !== undefined && upload !== 'uploadIssueImage' && upload !== 'uploadIssueAttachment') throw new ApiError('VALIDATION', '附件上传方法无效。')
+        if (upload !== undefined && upload !== 'uploadIssueImage' && upload !== 'uploadIssueAttachment' && upload !== 'uploadCommentAttachment') throw new ApiError('VALIDATION', '附件上传方法无效。')
         if (upload && (!id || !sessions.has(id))) throw new ApiError('AUTH', '会话已结束，请刷新页面重新连接。', 401)
         const { method, args, baseline, revisions = {}, view = '', rememberWithoutWebCrypto, sealedPassword } = await readRequest(request, upload ? Infinity : 16 * 1024 * 1024)
         if (typeof method !== 'string' || !Array.isArray(args) || (upload && method !== upload)) throw new ApiError('VALIDATION', '业务方法无效。')

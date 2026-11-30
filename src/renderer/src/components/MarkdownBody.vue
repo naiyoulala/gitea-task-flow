@@ -41,13 +41,15 @@ function fileTarget(uuid: string, fallback: string) {
   }
   return { uuid, name: name || fallback, context: plain(context.value), number: props.issueNumber }
 }
-const bodyHtml = computed(() => {
+const bodyContent = computed(() => {
   const body = new DOMParser().parseFromString(html.value, 'text/html').body
+  const linkedFiles = new Set<string>()
   for (const anchor of body.querySelectorAll('a[href]')) {
     const uuid = attachmentId(anchor.getAttribute('href') || '')
     if (!uuid || anchor.querySelector('img')) continue
     const file = fileTarget(uuid, anchor.textContent?.trim() || '附件')
     if (!file) continue
+    linkedFiles.add(uuid)
     const wrap = document.createElement('span'), actions = document.createElement('span')
     wrap.className = 'attachment-link'
     actions.className = 'attachment-actions'
@@ -60,8 +62,9 @@ const bodyHtml = computed(() => {
       actions.append(button)
     }
   }
-  return body.innerHTML
+  return { html: body.innerHTML, linkedFiles }
 })
+const listedDownloads = computed(() => downloads.value.filter(file => !bodyContent.value.linkedFiles.has(file.uuid)))
 const linkPreview = shallowRef<{ anchor: HTMLAnchorElement; target: IssueWindowTarget }>()
 const cachedIssue = computed(() => {
   const target = linkPreview.value?.target
@@ -140,13 +143,13 @@ async function click(event: MouseEvent, assetUuid?: string): Promise<void> {
 }
 </script>
 <template>
-  <FormattedContent :html="bodyHtml" @click="click" @mouseover="enterLink" @mouseout="leaveLink"
+  <FormattedContent :html="bodyContent.html" @click="click" @mouseover="enterLink" @mouseout="leaveLink"
     @focusin="enterLink" @focusout="leaveLink" @keydown.esc="dismissLink"/>
   <IssueLinkPreview v-if="linkPreview" v-bind="linkPreview" :cached="cachedIssue"
     @enter="keepLink" @leave="leaveLink()" />
   <el-image-viewer v-if="previewSrc" :url-list="[previewSrc]" teleported hide-on-click-modal @close="previewSrc = ''" />
-  <ul v-if="downloads.length" class="comment-attachments" :aria-label="attachmentLabel || '评论附件'">
-    <li v-for="file in downloads" :key="file.id">
+  <ul v-if="listedDownloads.length" class="comment-attachments" :aria-label="attachmentLabel || '评论附件'">
+    <li v-for="file in listedDownloads" :key="file.id">
       <span class="attachment-link" @click="click($event, file.uuid)"><a :href="file.href">
         <el-icon aria-hidden="true"><Paperclip/></el-icon>{{ file.name }}
       </a><span class="attachment-actions"><button v-if="openFile && previewFormat(file.name)" type="button">预览</button><button type="button">下载</button></span></span>

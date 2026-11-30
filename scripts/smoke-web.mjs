@@ -36,6 +36,7 @@ let failTimeline = false
 const imageFiles = new Map()
 const commentFiles = new Map()
 let failNextImage = false
+let uploadedFileId = 10000
 let failDeleteAsset
 let writes = 0
 let failNextLabels = false
@@ -107,14 +108,23 @@ const mock = createHttpServer(async (req, res) => {
     const chunks = []; for await (const chunk of req) chunks.push(chunk)
     const raw = Buffer.concat(chunks)
     if (path.endsWith('/assets')) {
-      if (failNextImage) { failNextImage = false; return send({}, 403) }
       const request = new Request('http://localhost', { method: 'POST', headers: { 'Content-Type': req.headers['content-type'] }, body: raw })
       const file = (await request.formData()).get('attachment')
-      const uuid = `12345678-1234-1234-1234-${String(imageFiles.size + 1).padStart(12, '0')}`
-      const attachment = { id: imageFiles.size + 1, uuid, name: file.name, size: file.size, browser_download_url: `http://127.0.0.1:${mock.address().port}/attachments/${uuid}` }
-      imageFiles.set(uuid, { attachment, bytes: Buffer.from(await file.arrayBuffer()), type: file.type, number: Number(path.match(/issues\/(\d+)/)[1]) })
-      // Gitea calls ChangeContent when attaching a file, even if the body is unchanged.
-      issues.find(item => item.number === Number(path.match(/issues\/(\d+)/)[1])).content_version++
+      if (failNextImage === true || failNextImage === file.name) { failNextImage = false; return send({}, 403) }
+      const id = ++uploadedFileId
+      const uuid = `12345678-1234-1234-1234-${String(id).padStart(12, '0')}`
+      const attachment = { id, uuid, name: file.name, size: file.size, browser_download_url: `http://127.0.0.1:${mock.address().port}/attachments/${uuid}` }
+      const stored = { attachment, bytes: Buffer.from(await file.arrayBuffer()), type: file.type }
+      if (commentAssetsPath) {
+        const owner = comments.find(item => item.id === Number(commentAssetsPath[1]))
+        owner.assets = [...(owner.assets || []), attachment]
+        commentFiles.set(uuid, stored)
+      } else {
+        const number = Number(path.match(/issues\/(\d+)/)[1])
+        imageFiles.set(uuid, { ...stored, number })
+        // Gitea calls ChangeContent when attaching a file, even if the body is unchanged.
+        issues.find(item => item.number === number).content_version++
+      }
       return send(attachment, 201)
     }
     const data = raw.length ? JSON.parse(raw.toString()) : {}
@@ -483,6 +493,46 @@ async function runWorkflows() {
     await firstIssue.click()
     await comment.getByText('请查收', { exact: true }).waitFor()
     assert.equal(await issueAttachments.count(), 0)
+    const composer = page.locator('.comment-editor')
+    const report = { name: '账号信息.xlsx', mimeType: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet', buffer: Buffer.from('PK-test') }
+    const note = { name: '补充.txt', mimeType: 'text/plain', buffer: Buffer.from('note') }
+    const commentCount = comments.length, fileCount = commentFiles.size
+    await composer.locator('input[type=file]').setInputFiles([report, note])
+    await composer.getByRole('link', { name: note.name }).waitFor()
+    assert.equal(commentFiles.size, fileCount)
+    assert.equal(await issueAttachments.count(), 0)
+    failNextImage = note.name
+    const publish = composer.getByRole('button', { name: '评论', exact: true })
+    await publish.click()
+    await page.getByText(/评论已创建，草稿已保留/).waitFor()
+    assert.equal(comments.length, commentCount + 1)
+    const owner = comments.at(-1)
+    assert.deepEqual(owner.assets.map(asset => asset.name), [report.name])
+    await publish.click()
+    await composer.getByRole('link', { name: report.name }).waitFor({ state: 'detached' })
+    const posted = page.locator(`.timeline-entry.comment[data-event-id="${owner.id}"]`)
+    await posted.getByRole('link', { name: report.name }).waitFor()
+    assert.equal(comments.length, commentCount + 1)
+    assert.deepEqual(owner.assets.map(asset => asset.name), [report.name, note.name])
+    assert.equal(commentFiles.size, fileCount + 2)
+    assert.doesNotMatch(owner.body, /taskflow-image:/)
+    const extra = { ...note, name: '编辑评论.txt' }
+    await posted.getByRole('button', { name: '编辑评论' }).click()
+    await posted.locator('input[type=file]').setInputFiles(extra)
+    await posted.getByRole('link', { name: extra.name }).waitFor()
+    await posted.getByRole('button', { name: '取消', exact: true }).click()
+    assert.equal(commentFiles.size, fileCount + 2)
+    await posted.getByRole('button', { name: '编辑评论' }).click()
+    await posted.locator('input[type=file]').setInputFiles(extra)
+    await posted.getByRole('link', { name: extra.name }).waitFor()
+    await posted.getByRole('button', { name: '保存评论' }).click()
+    await posted.getByRole('button', { name: '编辑评论' }).waitFor()
+    await page.reload()
+    await firstIssue.click()
+    await posted.getByRole('link', { name: extra.name }).waitFor()
+    await posted.getByRole('link', { name: report.name }).waitFor()
+    assert.equal(await issueAttachments.count(), 0)
+    assert.equal([...imageFiles.values()].some(file => file.number === 1), false)
     assert.deepEqual(errors, [])
     console.log('Attachment display, cancel, undo, partial failure, retry, comment link cleanup and persistence passed.')
     return
@@ -641,6 +691,11 @@ async function runWorkflows() {
   await searchBox.fill('exception_log')
   await searchTarget.waitFor()
   await setSearchMode('精确匹配')
+  await searchTarget.waitFor({ state: 'hidden' })
+  await searchBox.fill(issueBase + '2/?from=search#issuecomment-1')
+  await searchTarget.waitFor()
+  assert.equal(await page.locator('.tree-node.issue').count(), 1)
+  await searchBox.fill(issueBase + '20')
   await searchTarget.waitFor({ state: 'hidden' })
   await searchBox.fill('GATEWAY_EXCEPTION_LOG.PNG')
   await searchTarget.waitFor()
@@ -1182,23 +1237,28 @@ async function runWorkflows() {
   await page.locator('.comment-editor .ProseMirror').press('Home')
   await page.keyboard.press('ArrowRight')
   await page.keyboard.press('ArrowRight')
+  const issueFileCount = imageFiles.size
   await pasteImage()
   await page.getByRole('textbox', { name: '评论', exact: true }).getByRole('img', { name: 'clipboard.png' }).waitFor()
   assert.equal(await page.locator('.comment-editor .ProseMirror').textContent(), '前缀clipboard.png后缀')
-  assert.equal(imageFiles.size, 1)
+  assert.equal(imageFiles.size, issueFileCount)
   await page.getByRole('button', { name: '评论', exact: true }).click()
   await page.waitForFunction(() => { const image = document.querySelector('.comment img'); return image?.src.startsWith('data:image/png') && image.complete && image.naturalWidth > 0 })
-  assert.equal(imageFiles.size, 1)
+  assert.equal(imageFiles.size, issueFileCount)
   await page.locator('.comment-editor .ProseMirror').fill('失败时保留此草稿')
   failNextImage = true
-  const beforeImageFailure = writes
+  const beforeFailedComment = comments.length
   await pasteImage()
-  await page.getByText('没有执行此操作的权限，或登录已失效。', { exact: true }).waitFor()
-  assert.equal(await page.locator('.comment-editor .ProseMirror').textContent(), '失败时保留此草稿')
-  assert.equal(writes, beforeImageFailure + 1)
-  assert.equal(imageFiles.size, 1)
-  await page.locator('.comment-editor .ProseMirror').press('ControlOrMeta+a')
-  await page.keyboard.press('Backspace')
+  await page.locator('.comment-editor').getByRole('img', { name: 'clipboard.png' }).waitFor()
+  await page.getByRole('button', { name: '评论', exact: true }).click()
+  await page.getByText(/评论已创建，草稿已保留/).waitFor()
+  assert.equal(comments.length, beforeFailedComment + 1)
+  assert.match(await page.locator('.comment-editor .ProseMirror').textContent(), /clipboard\.png/)
+  await page.getByRole('button', { name: '评论', exact: true }).click()
+  await page.locator('.comment-editor').getByRole('img', { name: 'clipboard.png' }).waitFor({ state: 'detached' })
+  assert.equal(comments.length, beforeFailedComment + 1)
+  assert.equal(comments.at(-1).assets.length, 1)
+  assert.equal(imageFiles.size, issueFileCount)
   // Images uploaded through Gitea's comment editor belong to the comment,
   // and deliberately do not appear in the issue's /assets response.
   const commentBytes = await readFile(resolve('src/renderer/public/icon.png'))
@@ -1562,11 +1622,13 @@ async function runWorkflows() {
   await commentEditor.getByRole('link', { name: '评论.pdf', exact: true }).waitFor()
   await transferFile(commentEditor.locator('.ProseMirror'), 'drop', '评论.zip', 'application/zip', 'PK-comment')
   await commentEditor.getByRole('link', { name: '评论.zip', exact: true }).waitFor()
-  assert.ok([...imageFiles.values()].find(file => file.attachment.name === '评论.csv').bytes.equals(largeFile))
-  assert.equal(imageFiles.size, fileCount + 7)
+  assert.equal(imageFiles.size, fileCount + 4)
+  assert.equal(await page.getByRole('list', { name: '正文附件' }).getByRole('link', { name: '评论.csv' }).count(), 0)
   assert.equal(await commentEditor.getByRole('textbox').getByRole('img').count(), 0)
   await commentEditor.getByRole('button', { name: '评论', exact: true }).click()
   await page.locator('.comment').getByRole('link', { name: '评论.zip', exact: true }).waitFor()
+  assert.ok([...commentFiles.values()].find(file => file.attachment?.name === '评论.csv').bytes.equals(largeFile))
+  assert.equal(imageFiles.size, fileCount + 4)
   await screenshot('general-attachments.png')
   const posted = page.locator('.timeline-entry.comment').filter({ hasText: '评论.zip' })
   const postedId = Number(await posted.getAttribute('data-event-id'))

@@ -23,7 +23,7 @@ async function request<T>(method: string, args: unknown[], sealedPassword?: stri
       return undefined
     }) : undefined
     const headers = new Headers({ 'Content-Type': 'application/json', 'X-Taskflow-Client': 'web' })
-    if (method === 'uploadIssueImage' || method === 'uploadIssueAttachment') headers.set('X-Taskflow-Upload', method)
+    if (method === 'uploadIssueImage' || method === 'uploadIssueAttachment' || method === 'uploadCommentAttachment') headers.set('X-Taskflow-Upload', method)
     const response = await fetch('/__taskflow', { method: 'POST', headers, body: JSON.stringify({ method, args, baseline, revisions, view, sealedPassword, rememberWithoutWebCrypto: method === 'connect' && !crypto.subtle }) })
     if (response.status === 413) return { ok: false, error: { code: 'HTTP', status: 413, message: '提交内容超过服务器允许的大小。' } }
     const result = await response.json() as Result<T> & { scopes?: Record<string, string>; updates?: Record<string, ChangeState>; sealedPassword?: string }
@@ -144,6 +144,8 @@ const api: TaskFlowApi = {
     } catch { return { ok: false, error: { code: 'NETWORK', message: '附件读取失败，请检查连接后重试。' } } }
   },
   issuePreview: (context, number) => call('issuePreview', context, number),
+  onClipboardIssue: () => () => {},
+  setClipboardMonitoring: async () => ({ ok: false, error: { code: 'UNSUPPORTED', message: '剪贴板监测仅在桌面版提供。' } }),
   openIssueWindow: async (context, number) => {
     try {
       const url = new URL(window.location.href)
@@ -203,6 +205,7 @@ const api: TaskFlowApi = {
   deleteComment: (context, number, id, original) => call('deleteComment', context, number, id, original),
   uploadIssueImage: (context, number, image) => call('uploadIssueImage', context, number, image),
   uploadIssueAttachment: (context, number, file) => call('uploadIssueAttachment', context, number, file),
+  uploadCommentAttachment: (context, number, id, original, file) => call('uploadCommentAttachment', context, number, id, original, file),
   deleteAttachment: (context, number, id, commentId) => call('deleteAttachment', context, number, id, commentId),
   issueImage: (context, number, uuid) => call('issueImage', context, number, uuid),
   saveGroup: (context, kind, input, original) => call('saveGroup', context, kind, input, original),

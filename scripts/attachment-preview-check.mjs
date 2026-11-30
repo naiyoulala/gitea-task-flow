@@ -149,6 +149,7 @@ export async function checkAttachmentPreview({ page, application, base, issue, s
   await page.locator('.comment-editor .ProseMirror').fill('未发表的草稿')
   const inline = page.getByRole('link', { name: '正文清单' })
   await inline.focus()
+  assert.equal(await fileLink(filename).count(), 0)
   const scroll = await page.locator('.detail-scroll').evaluate(el => el.scrollTop)
   await page.keyboard.press('Enter')
   await panel.getByRole('tab', { name: '金华' }).click()
@@ -169,7 +170,7 @@ export async function checkAttachmentPreview({ page, application, base, issue, s
   await search.press('Escape')
   await page.getByRole('tab', { name: '预览', exact: true }).click()
   await page.waitForFunction(value => Math.abs((document.querySelector('.detail-scroll')?.scrollTop ?? -1000) - value) <= 1, scroll)
-  await fileLink(filename).click()
+  await inline.click()
   await panel.getByText('金华核对完成').waitFor()
   assert.equal(await page.getByRole('tab', { name: filename, exact: true }).count(), 1)
   await close(filename)
@@ -255,12 +256,12 @@ export async function checkAttachmentPreview({ page, application, base, issue, s
     await application.evaluate(({ dialog }) => {
       dialog.showSaveDialog = async (_sender, options) => { globalThis.previewSaveName = options.defaultPath; return { canceled: true } }
     })
-    await downloadFromMenu(fileLink(filename))
+    await downloadFromMenu(inline)
     await application.evaluate(async () => {
       for (let i = 0; !globalThis.previewSaveName && i < 50; i++) await new Promise(resolve => setTimeout(resolve, 20))
     })
     assert.equal(await application.evaluate(() => globalThis.previewSaveName), filename)
-  } else await verifySave(fileLink(filename), filename, excel.bytes)
+  } else await verifySave(inline, filename, excel.bytes)
   // End the session while the authenticated download is in flight.
   const started = Promise.withResolvers(), release = Promise.withResolvers()
   broken.beforeSend = () => { started.resolve(); return release.promise }

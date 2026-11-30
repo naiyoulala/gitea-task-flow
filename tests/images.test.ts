@@ -31,6 +31,22 @@ it('拒绝伪造图片，上传失败不自动重试', async () => {
   await expect(client.uploadIssueImage('team/repo', 1, upload)).rejects.toMatchObject({ status: 413 })
   expect(fetcher).toHaveBeenCalledTimes(1)
 })
+it('评论附件仅上传到对应评论，拒绝跨工作内容或正文已变更的上传', async () => {
+  const comment = { id: 45, body: '进展' }
+  const page = (items: typeof comment[]) => new Response(JSON.stringify(items), { headers: { 'X-Total-Count': String(items.length) } })
+  const fetcher = vi.fn<typeof fetch>()
+    .mockResolvedValueOnce(page([comment]))
+    .mockResolvedValueOnce(json(attachment, 201))
+    .mockResolvedValueOnce(page([]))
+    .mockResolvedValueOnce(page([{ ...comment, body: '已修改' }]))
+  const client = new GiteaClient(connection, fetcher)
+  expect(await client.uploadCommentAttachment('team/repo', 1, 45, comment.body, upload)).toEqual(attachment)
+  await expect(client.uploadCommentAttachment('team/repo', 2, 45, comment.body, upload)).rejects.toMatchObject({ code: 'NOT_FOUND' })
+  await expect(client.uploadCommentAttachment('team/repo', 1, 45, comment.body, upload)).rejects.toMatchObject({ code: 'CONFLICT' })
+  const writes = fetcher.mock.calls.filter(([, options]) => options?.method === 'POST')
+  expect(writes).toHaveLength(1)
+  expect(writes[0][0]).toBe('http://gitea.test/api/v1/repos/team/repo/issues/comments/45/assets')
+})
 it('超过 10 MB 的图片可上传并通过归属校验后读取', async () => {
   const bytes = Buffer.alloc(13 * 1024 * 1024)
   Buffer.from(base64, 'base64').copy(bytes)

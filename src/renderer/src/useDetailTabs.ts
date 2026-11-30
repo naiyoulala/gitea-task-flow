@@ -1,15 +1,17 @@
-import { computed, nextTick, ref, watch, type InjectionKey, type Ref } from 'vue'
+import { computed, markRaw, nextTick, ref, watch, type InjectionKey, type Raw, type Ref } from 'vue'
 import type { IssueWindowTarget } from '../../shared/issueWindow'
 import type { AttachmentTarget } from '../../shared/attachmentPreview'
 import { plain, useWorkspace } from './store'
+import { DraftImages } from './draftImages'
+import type { Comment } from '../../shared/types'
 
 interface Target { repo: string; number: number }
-export interface DetailTab { key: string; target?: Target; attachment?: AttachmentTarget; sourceKey?: string; draft: string; scroll: number; title: string; error: string; pinned: boolean }
+export interface DetailTab { key: string; target?: Target; attachment?: AttachmentTarget; sourceKey?: string; draft: string; files: Raw<DraftImages>; createdComment?: Comment; scroll: number; title: string; error: string; pinned: boolean }
 export const openAttachmentTab: InjectionKey<(file: AttachmentTarget) => void> = Symbol('openAttachmentTab')
 export const openLinkedIssue: InjectionKey<(target: IssueWindowTarget) => void> = Symbol('openLinkedIssue')
 const fixedKey = 'directory'
 function tab(key: string, target?: Target): DetailTab {
-  return { key, target, draft: '', scroll: 0, title: '', error: '', pinned: false }
+  return { key, target, draft: '', files: markRaw(new DraftImages()), scroll: 0, title: '', error: '', pinned: false }
 }
 function issueKey(target: Target): string { return JSON.stringify([target.repo, target.number]) }
 

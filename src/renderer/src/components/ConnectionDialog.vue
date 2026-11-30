@@ -17,6 +17,18 @@ const emit = defineEmits<{ 'update:modelValue': [boolean]; connected: []; dirty:
 const store = useWorkspace()
 const loading = ref(false), testResult = ref('')
 const clearingChanges = ref(false)
+const savingClipboard = ref(false)
+const clipboardMonitoring = computed(() => store.config?.clipboardMonitoring !== false)
+const settingsBusy = computed(() => clearingChanges.value || savingClipboard.value)
+async function changeClipboardMonitoring(value: boolean | string | number): Promise<void> {
+  if (typeof value !== 'boolean' || savingClipboard.value) return
+  savingClipboard.value = true
+  try {
+    unwrap(await window.taskflow.setClipboardMonitoring(value))
+    if (store.config) store.config.clipboardMonitoring = value
+  } catch (error) { ElMessage.error((error as Error).message) }
+  finally { savingClipboard.value = false }
+}
 const canClearChanges = computed(() => !!store.context && (!store.busy || clearingChanges.value))
 async function clearChanges(): Promise<void> {
   if (clearingChanges.value || store.busy) return
@@ -48,7 +60,7 @@ watch(() => props.modelValue, open => {
 })
 watch(form, () => emit('dirty', props.modelValue && !locked.value && JSON.stringify(form.value) !== initial), { deep: true })
 async function close(done: () => void): Promise<void> {
-  if (loading.value || clearingChanges.value) return
+  if (loading.value || settingsBusy.value) return
   if (locked.value || JSON.stringify(form.value) === initial) { done(); return }
   if (!canSave.value) {
     try { await ElMessageBox.confirm('连接配置尚未完成，是否放弃修改？', '未保存的配置', { confirmButtonText: '放弃修改', cancelButtonText: '继续填写' }); emit('dirty', false); done() } catch { /* Keep editing. */ }
@@ -83,7 +95,7 @@ async function run(save: boolean): Promise<boolean> {
 }
 </script>
 <template>
-  <el-dialog :model-value="modelValue" title="连接 Gitea" :width="locked ? '920px' : '510px'" align-center :before-close="close" :close-on-click-modal="false" :close-on-press-escape="!loading && !clearingChanges" :show-close="!loading && !clearingChanges" @update:model-value="emit('update:modelValue', $event)">
+  <el-dialog :model-value="modelValue" title="连接 Gitea" :width="locked ? '920px' : '510px'" align-center :before-close="close" :close-on-click-modal="false" :close-on-press-escape="!loading && !settingsBusy" :show-close="!loading && !settingsBusy" @update:model-value="emit('update:modelValue', $event)">
     <template #header="{ titleId, titleClass }">
       <div v-if="locked" class="settings-columns settings-heading"><span :id="titleId" :class="titleClass">连接 Gitea</span><span :class="titleClass">设置</span></div>
       <span v-else :id="titleId" :class="titleClass">连接 Gitea</span>
@@ -99,7 +111,7 @@ async function run(save: boolean): Promise<boolean> {
           <el-alert v-if="locked" title="当前工作区仓库已固定，如需更换请先退出登录。" type="info" :closable="false"/>
           <el-checkbox v-else :model-value="form.remember" @update:model-value="setRemember" :disabled="loading">记住密码（{{ isWeb ? '仅在此浏览器保存' : '使用系统加密存储' }}）</el-checkbox>
         </el-form>
-        <el-button v-if="locked" class="mt" type="danger" plain :icon="SwitchButton" :disabled="logoutDisabled || clearingChanges" @click="emit('logout')">退出登录</el-button>
+        <el-button v-if="locked" class="mt" type="danger" plain :icon="SwitchButton" :disabled="logoutDisabled || settingsBusy" @click="emit('logout')">退出登录</el-button>
         <el-alert v-if="testResult" :title="testResult" type="success" :closable="false" class="mt" />
         <McpSettings v-if="modelValue && !isWeb && !locked"/>
       </section>
@@ -110,6 +122,12 @@ async function run(save: boolean): Promise<boolean> {
             <el-option v-for="value in zoomOptions" :key="value" :value="value" :label="`${value}%${value === 100 ? '（默认）' : ''}`"/>
           </el-select>
           <p>立即生效，自动保存，下次启动时恢复。</p>
+          <template v-if="!isWeb">
+            <hr class="settings-divider"/>
+            <label for="clipboard-monitoring">剪贴板监测</label>
+            <el-switch id="clipboard-monitoring" aria-label="剪贴板监测" :model-value="clipboardMonitoring" :loading="savingClipboard" @update:model-value="changeClipboardMonitoring"/>
+            <p>复制已选仓库的工作内容链接时，在主窗口标签页打开。</p>
+          </template>
           <hr class="settings-divider"/>
           <span>变更标识</span>
           <el-button :loading="clearingChanges" :disabled="!canClearChanges" @click="clearChanges">一键清理变更标识</el-button>
@@ -124,7 +142,7 @@ async function run(save: boolean): Promise<boolean> {
         </section>
       </aside>
     </div>
-    <template #footer><el-button v-if="locked" type="primary" :disabled="clearingChanges" @click="emit('update:modelValue', false)">完成</el-button><template v-else><el-button :loading="loading" @click="run(false)">测试连接</el-button><el-button type="primary" :loading="loading" :disabled="!canSave" @click="run(true)">保存并连接</el-button></template></template>
+    <template #footer><el-button v-if="locked" type="primary" :disabled="settingsBusy" @click="emit('update:modelValue', false)">完成</el-button><template v-else><el-button :loading="loading" @click="run(false)">测试连接</el-button><el-button type="primary" :loading="loading" :disabled="!canSave" @click="run(true)">保存并连接</el-button></template></template>
   </el-dialog>
 </template>
 <style scoped>

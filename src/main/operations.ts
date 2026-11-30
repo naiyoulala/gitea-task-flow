@@ -222,6 +222,10 @@ const methods = {
     writable(context); positive(number)
     return guard.write(context, () => service().uploadIssueAttachment(context.repo, number, file))
   },
+  uploadCommentAttachment: (context: Context, number: number, id: number, original: string, file: AttachmentUpload) => {
+    writable(context); positive(number); positive(id)
+    return guard.write(context, () => service().uploadCommentAttachment(context.repo, number, id, original, file))
+  },
   issueImage: (context: Context, number: number, uuid: string) => {
     positive(number); return scoped(context, client => client.issueImage(context.repo, number, uuid))
   },

@@ -1,5 +1,6 @@
 import { contextBridge, ipcRenderer } from 'electron'
 import type { TaskFlowApi } from '../shared/types'
+import type { IssueWindowTarget } from '../shared/issueWindow'
 const api: TaskFlowApi = {
   mcp: {
     status: () => ipcRenderer.invoke('taskflow:mcpStatus'),
@@ -14,7 +15,17 @@ const api: TaskFlowApi = {
     }
   },
   issuePreview: (context, number) => ipcRenderer.invoke('taskflow:issuePreview', context, number),
+  setClipboardMonitoring: enabled => ipcRenderer.invoke('taskflow:setClipboardMonitoring', enabled),
   openIssueWindow: (context, number) => ipcRenderer.invoke('taskflow:openIssueWindow', context, number),
+  onClipboardIssue: listener => {
+    const receive = async () => {
+      const targets: IssueWindowTarget[] = await ipcRenderer.invoke('taskflow:takeClipboardIssues')
+      for (const target of targets) listener(target)
+    }
+    ipcRenderer.on('taskflow:clipboardIssuesAvailable', receive)
+    void receive() // Also pick up links copied while the main window was loading.
+    return () => { ipcRenderer.removeListener('taskflow:clipboardIssuesAvailable', receive) }
+  },
   issueWindowMetadata: context => ipcRenderer.invoke('taskflow:issueWindowMetadata', context),
   saveDashboardImage: dataUrl => ipcRenderer.invoke('taskflow:saveDashboardImage', dataUrl),
   setZoom: percent => ipcRenderer.invoke('taskflow:setZoom', percent),
@@ -37,6 +48,7 @@ const api: TaskFlowApi = {
   deleteComment: (context, number, id, original) => ipcRenderer.invoke('taskflow:deleteComment', context, number, id, original),
   uploadIssueImage: (context, number, image) => ipcRenderer.invoke('taskflow:uploadIssueImage', context, number, image),
   uploadIssueAttachment: (context, number, file) => ipcRenderer.invoke('taskflow:uploadIssueAttachment', context, number, file),
+  uploadCommentAttachment: (context, number, id, original, file) => ipcRenderer.invoke('taskflow:uploadCommentAttachment', context, number, id, original, file),
   deleteAttachment: (context, number, id, commentId) => ipcRenderer.invoke('taskflow:deleteAttachment', context, number, id, commentId),
   issueImage: (context, number, uuid) => ipcRenderer.invoke('taskflow:issueImage', context, number, uuid),
   previewIssueAttachment: (context, number, uuid) => ipcRenderer.invoke('taskflow:previewIssueAttachment', context, number, uuid),

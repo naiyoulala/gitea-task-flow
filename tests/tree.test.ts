@@ -3,6 +3,16 @@ import { buildTree, filterIssues } from '../src/shared/tree'
 import { issue, milestone, project } from './fixtures'
 const all = { state: 'all' as const, search: '', assignees: [] }
 describe('三级工作树', () => {
+  it('工作内容地址在各搜索模式下精确匹配编号，并保留其他筛选条件', () => {
+    const url = 'https://gitea.test/team/repo/issues/1006'
+    const target = { ...issue, number: 1006 }
+    const items = [target, { ...issue, number: 10060, body: url }]
+    for (const searchMode of ['smart', 'contains', 'exact'] as const) {
+      const filter = { ...all, search: url, issueNumber: 1006, searchMode }
+      expect(filterIssues(items, filter)).toEqual([target])
+      expect(filterIssues(items, { ...filter, state: 'closed' })).toEqual([])
+    }
+  })
   it('按字段独立匹配缩写、连续片段和词内顺序跳字', () => {
     const item = { ...issue, number: 1001, title: 'system_exception_log', body: 'orders' }
     const search = (query: string) => filterIssues([item], { ...all, search: query }, undefined,
