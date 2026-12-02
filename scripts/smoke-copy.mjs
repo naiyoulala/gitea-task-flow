@@ -48,7 +48,7 @@ try {
       created_at: '2026-11-11T00:00:00Z', updated_at: '2026-11-11T00:00:00Z',
       html_url: url, comments: 0 }
   }, issueUrl)
-  await page.getByRole('button', { name: '复制 Gitea 链接地址', exact: true }).click()
+  await page.getByRole('button', { name: '复制链接地址', exact: true }).click()
   await page.getByText('Gitea 链接已复制', { exact: true }).waitFor()
   await expectClipboardText(issueUrl)
   const invalid = await page.evaluate(() => window.taskflow.copyIssueLink('javascript:alert(1)'))

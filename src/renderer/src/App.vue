@@ -24,6 +24,7 @@ import WorkTree from './components/WorkTree.vue'
 import WorkDashboard from './components/WorkDashboard.vue'
 import { useDetailTabs, openLinkedIssue, openAttachmentTab, type DetailTab } from './useDetailTabs'
 import AttachmentPreview from './components/AttachmentPreview.vue'
+import PushpinIcon from './components/PushpinIcon.vue'
 import { usePanelResize } from './usePanelResize'
 import { useIssueSearch } from './useIssueSearch'
 import { useCommentFiles, uploadCommentFiles } from './useCommentFiles'
@@ -460,6 +461,10 @@ async function openExternal(): Promise<void> { if (store.issue) { try { unwrap(a
 async function copyIssueLink(): Promise<void> {
   if (store.issue) await copyIssueUrl(store.issue.html_url)
 }
+async function pinPreview(): Promise<void> {
+  const context = store.detailContext, number = store.issue?.number
+  if (context && number && !pending.value && await leaveInlineEdit()) open({ context, number }, true)
+}
 async function copyDetailMcpReference(): Promise<void> {
   const issue = store.issue, repo = store.detailContext?.repo
   if (!issue || !repo) return
@@ -661,7 +666,7 @@ onBeforeUnmount(() => {
               <button role="tab" :aria-selected="item === active" :disabled="pending" :title="item.target ? item.target.repo + ' · ' + tabTitle(item) : tabTitle(item)"
                 :draggable="item !== fixed && !pending" @dragstart="startTabDrag($event, item)" @click="switchTab(item)">
                 <template v-if="item === fixed"><el-icon class="preview-icon" aria-hidden="true"><Document/></el-icon>预览</template>
-                <template v-else><el-icon v-if="item.pinned" class="preview-icon" aria-label="已固定"><Flag/></el-icon>{{ tabTitle(item) }}</template>
+                <template v-else><el-icon v-if="item.pinned" class="preview-icon" aria-label="已固定"><PushpinIcon/></el-icon>{{ tabTitle(item) }}</template>
               </button>
               <button v-if="item !== fixed && !item.pinned" class="tab-close" :disabled="pending" :aria-label="'关闭标签 ' + tabTitle(item)" @click="closeTab(item)">×</button>
               </div>
@@ -679,9 +684,10 @@ onBeforeUnmount(() => {
             <div class="detail-breadcrumb">
               <template v-if="Object.keys(store.workspaces).length > 1">{{ store.detailContext?.repo }}<el-icon><ArrowRight/></el-icon></template>{{ projectName }}<el-icon><ArrowRight/></el-icon>{{ store.issue.milestone?.title || '未分配里程碑' }}<el-icon><ArrowRight/></el-icon>#{{ store.issue.number }}
               <div class="detail-link-actions">
+                <el-button v-if="!detached && active === fixed" text :icon="PushpinIcon" class="external-button" :disabled="pending" @click="pinPreview">固定到新标签页</el-button>
                 <el-button text :icon="CopyDocument" class="external-button" @click="copyDetailMcpReference">复制MCP信息</el-button>
-                <el-button text :icon="CopyDocument" class="external-button" @click="copyIssueLink">复制 Gitea 链接地址</el-button>
-                <el-button text :icon="Link" class="external-button" @click="openExternal">在 Gitea 中打开</el-button>
+                <el-button text :icon="CopyDocument" class="external-button" @click="copyIssueLink">复制链接地址</el-button>
+                <el-button text :icon="Link" class="external-button" @click="openExternal">Gitea中打开</el-button>
               </div>
             </div>
             <div ref="scrollArea" class="detail-scroll">

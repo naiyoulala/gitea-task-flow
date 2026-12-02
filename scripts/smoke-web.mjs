@@ -752,7 +752,7 @@ async function runWorkflows() {
   const detailActions = page.locator('.detail-link-actions')
   for (const theme of ['亮色', '暗色']) {
     await chooseTheme(theme)
-    for (const name of ['复制MCP信息', '复制 Gitea 链接地址', '在 Gitea 中打开']) {
+    for (const name of ['固定到新标签页', '复制MCP信息', '复制链接地址', 'Gitea中打开']) {
       const button = detailActions.getByRole('button', { name, exact: true })
       const handle = await button.elementHandle()
       const checkColor = lightBackground => page.waitForFunction(({ el, background }) =>
@@ -760,7 +760,7 @@ async function runWorkflows() {
       { el: handle, background: theme === '暗色' ? 'rgb(43, 54, 70)' : lightBackground })
       await button.hover()
       await checkColor('rgb(245, 247, 250)')
-      if (theme === '暗色' && name === '复制 Gitea 链接地址') {
+      if (theme === '暗色' && name === '复制链接地址') {
         await page.locator('.detail-breadcrumb').screenshot({ path: resolve(output, 'detail-actions-dark.png') })
       }
       await page.mouse.down()
@@ -770,6 +770,14 @@ async function runWorkflows() {
     }
   }
   if (process.argv.includes('--issue-links')) {
+    const pinPreview = detailActions.getByRole('button', { name: '固定到新标签页' })
+    await pinPreview.click()
+    await page.getByRole('tab', { selected: true }).locator('[aria-label=已固定]').waitFor()
+    await page.getByRole('heading', { name: issue.title, exact: true }).waitFor()
+    assert.equal(await pinPreview.count(), 0)
+    await page.getByRole('tab', { name: '预览' }).click()
+    await pinPreview.click()
+    assert.equal(await page.getByRole('tab').count(), 2)
     assert.deepEqual(errors, [])
     console.log(`${mode}: linked issue previews, authenticated images and nested tabs and session restoration passed.`)
     return
@@ -906,11 +914,11 @@ async function runWorkflows() {
         Object.defineProperty(navigator, 'clipboard', { configurable: true, value: { writeText: async text => { window.copiedIssueLink = text } } })
       }
     })
-    await page.getByRole('button', { name: '复制 Gitea 链接地址', exact: true }).click()
+    await page.getByRole('button', { name: '复制链接地址', exact: true }).click()
     await page.getByText('Gitea 链接已复制', { exact: true }).waitFor()
     assert.equal(await page.evaluate(() => window.copiedIssueLink), issue.html_url)
     await page.evaluate(() => { Object.defineProperty(navigator, 'clipboard', { configurable: true, value: { writeText: async () => { throw new Error('denied') } } }) })
-    await page.getByRole('button', { name: '复制 Gitea 链接地址', exact: true }).click()
+    await page.getByRole('button', { name: '复制链接地址', exact: true }).click()
     await page.getByText('复制失败，请检查剪贴板权限后重试。', { exact: true }).waitFor()
   }
   issue.title = '跨仓库发布前的接口联调与异常场景验收结果复核'

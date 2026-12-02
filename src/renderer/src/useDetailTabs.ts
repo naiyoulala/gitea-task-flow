@@ -92,7 +92,7 @@ export function useDetailTabs(scrollArea: Ref<HTMLElement | undefined>) {
       if (token === revision) item.error = (reason as Error).message || '工作内容加载失败。'
     }
   }
-  function open(target: IssueWindowTarget): void {
+  function open(target: IssueWindowTarget, pin = false): void {
     if (store.workspaces[target.context.repo]?.context.generation !== target.context.generation) return
     const dest = { repo: target.context.repo, number: target.number }
     const key = issueKey(dest)
@@ -101,6 +101,7 @@ export function useDetailTabs(scrollArea: Ref<HTMLElement | undefined>) {
       tabs.value.push(tab(key, dest))
       item = tabs.value[tabs.value.length - 1]
     }
+    if (pin && !item.pinned) togglePin(item)
     void show(item, true)
   }
   function openAttachment(file: AttachmentTarget): void {
