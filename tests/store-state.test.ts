@@ -1,11 +1,50 @@
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { createPinia, setActivePinia } from 'pinia'
+import { nextTick } from 'vue'
 import { useWorkspace } from '../src/renderer/src/store'
 import { issue, snapshot } from './fixtures'
 import type { Result, Snapshot } from '../src/shared/types'
 const context = { generation: 1, repo: 'team/repo' }
 beforeEach(() => setActivePinia(createPinia()))
 afterEach(() => vi.unstubAllGlobals())
+it('重启按账号及仓库组合恢复全部筛选，加载失败和退出都保留上次成功的条件', async () => {
+  const saved = new Map<string, string>()
+  vi.stubGlobal('localStorage', { getItem: (key: string) => saved.get(key) ?? null, setItem: (key: string, value: string) => saved.set(key, value) })
+  const selectRepository = vi.fn(async (repo: string) => ({ ok: true, data: { context: { ...context, repo }, snapshot } }))
+  const refresh = vi.fn().mockResolvedValue({ ok: true, data: snapshot })
+  vi.stubGlobal('window', { taskflow: { selectRepository, refresh } })
+  const names = [context.repo, 'team/other']
+  async function start(id = 1, repos = names) {
+    setActivePinia(createPinia())
+    const store = useWorkspace()
+    store.user = { id, login: 'test' }
+    store.config = { baseUrl: 'https://git.test', username: 'test', remember: true, hasPassword: true, repository: repos[0], selectedRepositories: repos }
+    await store.select(repos[0])
+    return store
+  }
+  const initial = await start()
+  const defaults = JSON.parse(JSON.stringify(initial.filters))
+  const filters = { search: '#123', searchMode: 'exact', projectKeys: ['team/repo:p:1'], milestoneKeys: ['team/repo:10'],
+    labelKeys: ['team/repo:1'], excludedLabelKeys: ['team/other:1'], assignees: ['test'], onlyMine: true, deadline: 'today' }
+  const range = { since: '2026-11-01T00:00:00.000Z', before: '2026-11-30T23:59:59.999Z' }
+  Object.assign(initial.filters, filters)
+  await initial.refresh('closed', range)
+  initial.clear()
+  const restored = await start(1, [...names].reverse())
+  expect(restored.filters).toEqual(filters)
+  expect(restored.issueRange).toEqual(range)
+  expect(selectRepository).toHaveBeenLastCalledWith(context.repo, 'closed', range)
+  expect((await start(2)).filters.search).toBe('')
+  expect((await start(1, [context.repo])).filters.search).toBe('')
+  refresh.mockResolvedValueOnce({ ok: false, error: { code: 'NETWORK', message: '断线' } })
+  await expect(restored.clearFilters()).rejects.toThrow('断线')
+  expect(restored.filters).toEqual(filters)
+  await restored.clearFilters()
+  await nextTick()
+  const cleared = await start()
+  expect(cleared.issueState).toBe('open')
+  expect(JSON.parse(JSON.stringify(cleared.filters))).toEqual(defaults)
+})
 it('加载里程碑已关闭工作失败时保留原状态，退出后忽略迟到结果', async () => {
   const closed = { ...issue, id: 101, number: 2, state: 'closed' as const }
   let finish!: (value: Result<typeof closed[]>) => void

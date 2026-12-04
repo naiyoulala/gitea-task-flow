@@ -1195,7 +1195,8 @@ async function runWorkflows() {
   await firstIssue.waitFor()
   assert.equal(await page.locator('.tree-node.issue').count(), 3)
   const tabStorageKey = 'gitea-task-flow.detail-tabs.' + JSON.stringify([`http://127.0.0.1:${mock.address().port}`, user.id])
-  assert.deepEqual(await page.evaluate(() => ({ localKeys: Object.keys(localStorage).sort(), session: sessionStorage.length, node: typeof window.require })), { localKeys: [tabStorageKey, 'gitea-task-flow.search-match-mode', 'gitea-task-flow.theme'], session: 0, node: 'undefined' })
+  const filterKey = repos => 'gitea-task-flow.filters.' + JSON.stringify([`http://127.0.0.1:${mock.address().port}`, user.id, repos.sort()])
+  assert.deepEqual(await page.evaluate(() => ({ localKeys: Object.keys(localStorage).sort(), session: sessionStorage.length, node: typeof window.require })), { localKeys: [tabStorageKey, filterKey(['team/web']), 'gitea-task-flow.theme'], session: 0, node: 'undefined' })
   await page.setViewportSize({ width: 1219, height: 871 })
   await page.waitForFunction(() => Math.abs(document.querySelector('.tree-panel').getBoundingClientRect().width - Math.round(document.querySelector('.workspace-panels').clientWidth * 0.35)) < 2)
   await page.locator('.el-message').first().waitFor({ state: 'hidden' })
@@ -1733,7 +1734,8 @@ async function runWorkflows() {
   const mineCount = [...issues, secondIssue].filter(item => item.state === 'open' && item.assignees?.some(person => person.login === user.login)).length
   await page.waitForFunction(count => document.querySelectorAll('.tree-node.issue').length === count, mineCount)
   assert.equal(await page.locator('.assignee-select input').isDisabled(), true)
-  assert.equal(await page.evaluate(() => localStorage.getItem('gitea-task-flow.only-mine')), 'true')
+  const multiFilterKey = filterKey(['team/web', 'team/other'])
+  assert.equal(await page.evaluate(key => JSON.parse(localStorage.getItem(key)).onlyMine, multiFilterKey), true)
   await chooseTheme('暗色')
   const assigneeBackground = () => page.locator('.assignee-select .el-select__wrapper').evaluate(element => getComputedStyle(element).backgroundColor)
   const lockedAssigneeBackground = await assigneeBackground()
@@ -1751,7 +1753,7 @@ async function runWorkflows() {
   await page.waitForFunction(count => document.querySelectorAll('.tree-node.issue').length === count, mineCount)
   assert.equal(await onlyMine.isChecked(), true)
   await page.locator('.only-mine-filter').click()
-  assert.equal(await page.evaluate(() => localStorage.getItem('gitea-task-flow.only-mine')), 'false')
+  assert.equal(await page.evaluate(key => JSON.parse(localStorage.getItem(key)).onlyMine, multiFilterKey), false)
   assert.equal(await page.locator('.assignee-select input').isDisabled(), false)
   assert.notEqual(await assigneeBackground(), lockedAssigneeBackground)
   user.full_name = ''

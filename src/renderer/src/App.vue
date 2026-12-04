@@ -1,11 +1,11 @@
 <script setup lang="ts">
-import { computed, nextTick, onMounted, onBeforeUnmount, provide, reactive, ref, toRef, watch } from 'vue'
+import { computed, nextTick, onMounted, onBeforeUnmount, provide, ref, toRef, toRefs, watch } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { Plus, Refresh, Search, Setting, Folder, Flag, Document, ArrowRight, Check, Connection, Link, CopyDocument, Edit, CircleCheck, CircleClose, ChatDotRound, DataBoard } from '@element-plus/icons-vue'
 import { buildTree, dashboardGroups, filterIssues, projectOptions } from '../../shared/tree'
 import { projectGroupIds, projectTitle, projectTitles } from '../../shared/issueProjects'
 import { absoluteIssueTarget, readIssueWindow, type IssueWindowTarget } from '../../shared/issueWindow'
-import type { Issue, IssueFilter, IssueSearchMode, McpChangeNotice, TreeNode } from '../../shared/types'
+import type { Issue, IssueFilter, McpChangeNotice, TreeNode } from '../../shared/types'
 import { useWorkspace, plain, unwrap } from './store'
 import LabelFilter from './components/LabelFilter.vue'
 import { assigneeSearchKeys, matchesAssignee } from '../../shared/assigneeSearch'
@@ -155,26 +155,17 @@ async function switchTab(item: DetailTab): Promise<void> {
 const creationTarget = ref<{ projectId?: number; milestoneId?: number }>({})
 const displayName = computed(() => store.user?.full_name?.trim() || store.user?.login || '')
 const activeRepository = computed(() => store.context?.repo || store.config?.repository || '')
-const filters = reactive<IssueFilter>({ state: 'open', search: '', assignees: [] })
-const searchMode = ref<IssueSearchMode>('smart')
+const filters = store.filters
+const { projectKeys, milestoneKeys, labelKeys, excludedLabelKeys, onlyMine, searchMode } = toRefs(filters)
 const searchModes = { smart: '智能匹配', contains: '连续包含', exact: '精确匹配' } as const
 const modeHelp = {
   smart: '支持缩写和按顺序跳字，例如“网连”可找到“网关连接”。',
   contains: '搜索词必须连续出现，例如“101”不能匹配“1001”。',
   exact: '整个字段必须与搜索词相同，例如搜索附件时需输入含扩展名的完整文件名。'
 }
-const searchModeKey = 'gitea-task-flow.search-match-mode'
-try {
-  const saved = localStorage.getItem(searchModeKey)
-  if (saved === 'contains' || saved === 'exact') searchMode.value = saved
-} catch { /* Use the default when storage is unavailable. */ }
-watch(searchMode, mode => {
-  try { localStorage.setItem(searchModeKey, mode) } catch { ElMessage.warning('无法保存搜索匹配设置，本次选择仍然有效。') }
-})
 const searchTarget = computed(() => store.config && store.context &&
   absoluteIssueTarget(filters.search, store.config.baseUrl, Object.keys(store.workspaces), store.context.generation))
 const { searchFields, loading: searchLoading, incomplete: searchIncomplete } = useIssueSearch(computed(() => !!filters.search.trim() && !searchTarget.value))
-const projectKeys = ref<string[]>([])
 const projects = computed(() => projectOptions(Object.values(store.workspaces)))
 const selectedProjects = computed(() => projects.value.filter(project => projectKeys.value.includes(project.key)))
 watch(projects, options => {
@@ -183,21 +174,17 @@ watch(projects, options => {
   if (remaining.length !== projectKeys.value.length) projectKeys.value = remaining
 })
 const metadata = computed(() => metadataOptions(Object.values(store.workspaces), store.loadedScope))
-const { keys: milestoneKeys, index: milestoneIndex, idsFor: milestoneIdsFor } = useMetadataFilter(computed(() => metadata.value.milestones))
+const { index: milestoneIndex, idsFor: milestoneIdsFor } = useMetadataFilter(computed(() => metadata.value.milestones), milestoneKeys)
 const labelOptions = computed(() => metadata.value.labels)
-const { keys: labelKeys, index: labelIndex, idsFor: labelIdsFor } = useMetadataFilter(labelOptions)
-const { keys: excludedLabelKeys, idsFor: excludedLabelIdsFor } = useMetadataFilter(labelOptions)
+const { index: labelIndex, idsFor: labelIdsFor } = useMetadataFilter(labelOptions, labelKeys)
+const { idsFor: excludedLabelIdsFor } = useMetadataFilter(labelOptions, excludedLabelKeys)
 const assigneeQuery = ref('')
 const milestoneQuery = ref('')
 function filterMilestoneOptions(query: string): void { milestoneQuery.value = query }
 const assigneeIndex = computed(() => (store.snapshot?.assignees || []).map(user => ({ user, keys: assigneeSearchKeys(user) })))
 function filterAssignees(query: string): void { assigneeQuery.value = query }
-const onlyMine = ref(false)
-try { onlyMine.value = localStorage.getItem('gitea-task-flow.only-mine') === 'true' } catch { /* Use the default when storage is unavailable. */ }
-watch(onlyMine, value => {
-  try { localStorage.setItem('gitea-task-flow.only-mine', String(value)) } catch { ElMessage.warning('无法保存筛选偏好，本次筛选仍然有效。') }
-})
-const effectiveFilters = computed<IssueFilter>(() => ({ ...filters, searchMode: searchMode.value, assignees: onlyMine.value && store.user ? [store.user.login] : filters.assignees }))
+const effectiveFilters = computed<IssueFilter>(() => ({ state: store.issueState, search: filters.search, searchMode: searchMode.value,
+  deadline: filters.deadline, assignees: onlyMine.value && store.user ? [store.user.login] : filters.assignees }))
 function repositoryFilters(repo: string): IssueFilter | undefined {
   const target = searchTarget.value
   if (target && target.context.repo !== repo) return
@@ -208,7 +195,9 @@ function repositoryFilters(repo: string): IssueFilter | undefined {
   return { ...effectiveFilters.value, issueNumber: target?.number, projectIds: selected.map(project => project.projectId),
     labelIds, excludedLabelIds: excludedLabelIdsFor(repo), milestoneIds, closedMilestones: store.closedMilestones[repo] }
 }
-watch(() => store.issueState, state => { filters.state = state }, { flush: 'sync' })
+async function clearFilters(): Promise<void> {
+  try { await store.clearFilters() } catch (error) { report(error) }
+}
 async function selectState(value: string | number | boolean | undefined): Promise<void> {
   if (mutating.value || booting.value || !['open', 'closed', 'all'].includes(String(value))) return
   try { await store.refresh(value as IssueFilter['state']) } catch (error) { report(error) }
@@ -317,8 +306,7 @@ async function guardComment(item: DetailTab = active.value): Promise<boolean> {
 }
 async function afterConnect(): Promise<void> {
   reset()
-  selectedNode.value = undefined; filters.assignees = []; filters.search = ''; projectKeys.value = []; labelKeys.value = []; excludedLabelKeys.value = []; milestoneKeys.value = []; commentDraft.value = ''
-  filters.deadline = undefined
+  selectedNode.value = undefined; commentDraft.value = ''
   if (!store.config?.repository) return
   booting.value = true
   try {
@@ -581,9 +569,9 @@ onBeforeUnmount(() => {
     <header v-if="!detached" class="app-header" :class="{ 'with-workspace': store.user, 'has-date-range': store.user && store.issueState !== 'open' }">
       <div class="brand"><img class="brand-icon" src="/icon.svg" alt=""/><div><strong>Gitea工作管理</strong><span>GITEA TASK FLOW</span></div></div>
       <div class="header-separator"></div>
-      <OverflowToolbar v-if="store.user" :items="toolbarItems">
+      <OverflowToolbar v-if="store.user" :items="toolbarItems" :inert="booting || !store.context">
         <template #search="{ setPopupOpen }">
-          <el-input v-model="filters.search" clearable placeholder="搜索工作内容" title="搜索完整工作内容地址、编号、标题、正文、评论及附件文件名" class="search-input" aria-label="搜索工作内容">
+          <el-input v-model="filters.search" :disabled="booting || !store.context" clearable placeholder="搜索工作内容" title="搜索完整工作内容地址、编号、标题、正文、评论及附件文件名" class="search-input" aria-label="搜索工作内容">
             <template #prefix>
               <el-icon aria-hidden="true"><Search/></el-icon>
               <el-dropdown trigger="click" placement="bottom-start" popper-class="search-match-menu" @command="searchMode = $event" @visible-change="setPopupOpen">
@@ -633,6 +621,11 @@ onBeforeUnmount(() => {
       </OverflowToolbar>
       <span v-else class="workspace-label">团队工作空间</span>
       <div class="header-right">
+        <el-tooltip v-if="store.user" content="清除所有筛选"><el-button class="clear-filters" circle :disabled="pending || !store.context" aria-label="清除所有筛选" @click="clearFilters">
+          <el-icon aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M3 4h18l-7 8v3m-4 5v-8L3 4m7 16 3-2M16 16l5 5m0-5-5 5"/>
+          </svg></el-icon>
+        </el-button></el-tooltip>
         <el-tooltip v-if="store.user" :content="`已连接 Gitea · ${displayName}`"><span class="user-chip connected-user" :aria-label="`已连接 Gitea · ${displayName}`"><i class="sync-dot"></i><span>{{ displayName }}</span></span></el-tooltip>
         <el-tooltip v-if="store.user" content="数据看板"><el-button class="dashboard-toggle" :icon="DataBoard" :type="dashboard ? 'primary' : 'default'" circle :aria-pressed="dashboard" aria-label="数据看板" @click="dashboard = !dashboard"/></el-tooltip>
         <el-tooltip v-if="store.user" content="刷新（F5）"><el-button :icon="Refresh" :loading="store.busy" :disabled="mutating || !activeRepository" circle aria-label="刷新" aria-keyshortcuts="F5" @click="refresh"/></el-tooltip>
@@ -650,6 +643,7 @@ onBeforeUnmount(() => {
     </main>
 
     <main v-else class="workspace">
+      <el-alert v-if="store.filterWarning" :title="store.filterWarning" type="warning" :closable="false"/>
       <el-alert v-if="store.stale" title="刷新失败，当前显示上次完整数据。请检查网络后重试。" type="warning" :closable="false"/>
       <el-alert v-if="searchLoading" title="正在搜索评论和附件文件名…" type="info" :closable="false"/>
       <el-alert v-else-if="searchIncomplete" title="部分评论或附件文件名加载失败，搜索结果可能不完整。请刷新重试。" type="warning" :closable="false"/>

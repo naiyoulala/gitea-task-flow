@@ -1,5 +1,6 @@
 import { defineStore } from 'pinia'
-import { computed, nextTick, ref, shallowReactive } from 'vue'
+import { computed, nextTick, reactive, ref, shallowReactive, watch } from 'vue'
+import { defaultFilters, readWorkspaceFilters } from './workspaceFilters'
 import { commentSearchFields } from '../../shared/issueSearch'
 import { inClosedMilestone } from '../../shared/issueProjects'
 import { inIssueRange, recentIssueRange } from '../../shared/issueRange'
@@ -17,6 +18,20 @@ export const useWorkspace = defineStore('workspace', () => {
   const issueState = ref<IssueState>('open')
   const issueRange = ref<IssueDateRange>(recentIssueRange())
   const loadedScope = ref({ state: issueState.value, range: plain(issueRange.value) })
+  const filters = reactive(defaultFilters())
+  let filterKey: string | undefined
+  const filterWarning = ref('')
+  function saveFilters(): void {
+    if (!filterKey) return
+    try {
+      const { state, range } = loadedScope.value
+      const recent = recentIssueRange()
+      const useDefaultRange = state === 'open' && range.since === recent.since && range.before === recent.before
+      localStorage.setItem(filterKey, JSON.stringify({ ...filters, state, range: useDefaultRange ? undefined : range }))
+      filterWarning.value = ''
+    } catch { filterWarning.value = '无法保存筛选条件，本次选择仍然有效。' }
+  }
+  watch([filters, loadedScope], saveFilters, { deep: true })
   const workspaces = ref<Record<string, { context: Context; snapshot: Snapshot }>>({})
   const closedMilestones = ref<Record<string, ClosedMilestones>>({})
   function preferenceKey(repository: Repository) {
@@ -104,24 +119,36 @@ export const useWorkspace = defineStore('workspace', () => {
   let revision = 0, detailRevision = 0, snapshotRevision = 0
   const canWrite = computed(() => !!snapshot.value && !snapshot.value.repository.archived)
   function clearDetail(): void { detailRevision++; issue.value = undefined; comments.value = []; changes.value = []; timelineWarning.value = undefined; detailLoading.value = false }
-  function clear(): void { detailRepo.value = ''; clearDetail(); workspaces.value = {}; closedMilestones.value = {}; localChanges.value = {}; changeError.value = ''; revision++; detailRevision++; snapshotRevision++; issueState.value = 'open'; issueRange.value = recentIssueRange(); loadedScope.value = { state: 'open', range: plain(issueRange.value) }; context.value = undefined; snapshot.value = undefined; issue.value = undefined; comments.value = []; stale.value = false; syncedAt.value = ''; detailLoading.value = false; busy.value = false }
+  function clear(): void {
+    saveFilters()
+    filterKey = undefined; filterWarning.value = ''; Object.assign(filters, defaultFilters())
+    detailRepo.value = ''; clearDetail(); workspaces.value = {}; closedMilestones.value = {}; localChanges.value = {}; changeError.value = ''; revision++; detailRevision++; snapshotRevision++; issueState.value = 'open'; issueRange.value = recentIssueRange(); loadedScope.value = { state: 'open', range: plain(issueRange.value) }; context.value = undefined; snapshot.value = undefined; issue.value = undefined; comments.value = []; stale.value = false; syncedAt.value = ''; detailLoading.value = false; busy.value = false
+  }
   async function select(repo: string): Promise<void> {
     clear(); const token = revision; busy.value = true
     try {
       const loaded: Record<string, Workspace> = {}
       let historyError: unknown
-      for (const name of config.value?.selectedRepositories || [repo]) {
-        const workspace = unwrap(await window.taskflow.selectRepository(name, issueState.value))
+      const names = config.value?.selectedRepositories || [repo]
+      const key = config.value && user.value ? 'gitea-task-flow.filters.' + JSON.stringify([config.value.baseUrl, user.value.id, [...names].sort()]) : undefined
+      const saved = readWorkspaceFilters(key)
+      const { state, range } = saved.scope
+      for (const name of names) {
+        const workspace = unwrap(await window.taskflow.selectRepository(name, state, state === 'open' ? undefined : range))
         if (token !== revision) return
         mergeChanges(name, workspace.snapshot.localChanges)
         loaded[name] = workspace
         const groups = restoreMilestones(workspace.snapshot.repository)
         closedMilestones.value[name] = groups
-        try { appendClosed(workspace.snapshot.issues, await loadClosedGroups(workspace.context, groups)) }
+        try { if (state === 'open') appendClosed(workspace.snapshot.issues, await loadClosedGroups(workspace.context, groups)) }
         catch (error) { historyError = error }
         if (token !== revision) return
       }
       workspaces.value = loaded; activate(loaded[repo] ? repo : Object.keys(loaded)[0]); syncedAt.value = new Date().toLocaleTimeString('zh-CN')
+      issueState.value = state; issueRange.value = range; loadedScope.value = saved.scope
+      Object.assign(filters, saved.filters)
+      filterKey = key
+      saveFilters()
       if (historyError) throw new Error(`已关闭工作加载失败：${(historyError as Error).message}`)
     } finally { if (token === revision) busy.value = false }
   }
@@ -148,6 +175,18 @@ export const useWorkspace = defineStore('workspace', () => {
       workspaces.value = nextWorkspaces; snapshot.value = nextWorkspaces[context.value.repo].snapshot; loadedScope.value = { state, range: requestedRange }; stale.value = false; syncedAt.value = new Date().toLocaleTimeString('zh-CN')
     } catch (error) { if (current()) { stale.value = true; issueState.value = loadedScope.value.state; issueRange.value = plain(loadedScope.value.range); throw error } }
     finally { if (current()) busy.value = false }
+  }
+  async function clearFilters(): Promise<void> {
+    if (busy.value || !context.value) return
+    const token = revision, range = recentIssueRange()
+    if (issueState.value !== 'open') {
+      await refresh('open', range)
+      if (token !== revision || loadedScope.value.state !== 'open' || busy.value) return
+    } else {
+      issueRange.value = range
+      loadedScope.value = { state: 'open', range }
+    }
+    Object.assign(filters, defaultFilters())
   }
   async function resetIssueChanges(): Promise<void> {
     if (!context.value || busy.value) throw new UiError('BUSY', '请等待当前加载完成后再清理。')
@@ -246,6 +285,6 @@ export const useWorkspace = defineStore('workspace', () => {
     }
     if (issue.value && detailContext.value?.repo === context.value?.repo) issue.value.labels = (issue.value.labels || []).map(label => label.id === value.id ? value : label)
   }
-  return { detailRepo, detailContext, detailSnapshot, canEditDetail, workspaces, closedMilestones, toggleClosedMilestone, localChanges, changeWarning, syncIssueChanges, activate, user, repositories, config, context, snapshot, issue, comments, changes, timelineWarning, busy, detailLoading, stale, syncedAt, issueState, issueRange, loadedScope, canWrite, clear, clearDetail, select, refresh, resetIssueChanges, selectIssue, acceptIssue, acceptLabel, uploadAttachment, acceptComments, localCommentFields }
+  return { filters, clearFilters, filterWarning, detailRepo, detailContext, detailSnapshot, canEditDetail, workspaces, closedMilestones, toggleClosedMilestone, localChanges, changeWarning, syncIssueChanges, activate, user, repositories, config, context, snapshot, issue, comments, changes, timelineWarning, busy, detailLoading, stale, syncedAt, issueState, issueRange, loadedScope, canWrite, clear, clearDetail, select, refresh, resetIssueChanges, selectIssue, acceptIssue, acceptLabel, uploadAttachment, acceptComments, localCommentFields }
 })
 

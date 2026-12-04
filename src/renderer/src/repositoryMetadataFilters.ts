@@ -49,8 +49,7 @@ export function metadataOptions(workspaces: Workspace[], scope: { state: IssueSt
   return { labels, milestones }
 }
 
-export function useMetadataFilter(options: ComputedRef<MetadataOption[]>) {
-  const keys = ref<string[]>([])
+export function useMetadataFilter(options: ComputedRef<MetadataOption[]>, keys = ref<string[]>([])) {
   const index = computed(() => options.value.map(option => ({ ...option, searchKeys: textSearchKeys(option.title) })))
   const selected = computed(() => options.value.filter(option => keys.value.includes(option.key)))
   watch(options, () => {
