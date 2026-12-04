@@ -1,6 +1,7 @@
 import { z } from 'zod'
 import { ApiError, issueComparable } from '../api'
 import { issueForm } from '../../shared/issueForm'
+import { issueProjectIds } from '../../shared/issueProjects'
 import { canManageComment, discussionTimeline } from '../../shared/timeline'
 import type { Comment, Issue, IssueInput } from '../../shared/types'
 import { upload, uploadFile, fileInput } from './attachments'
@@ -14,7 +15,9 @@ const commentResult = (repo: string, number: number, record: Comment) => ({ reco
 async function checkMetadata(box: Toolbox, repo: string, form: IssueInput, original?: Issue) {
   const data = await box.ops.issueWindowMetadata(box.context(repo))
   const old = issueForm(original)
-  if (form.project && old.project !== form.project && !data.projects.some(p => p.id === form.project && !p.is_closed)) throw new ApiError('VALIDATION', '项目无效或已关闭。')
+  const previous = original ? issueProjectIds(original) : []
+  const selected = Array.isArray(form.project) ? form.project : [form.project]
+  if (selected.some(id => id && !previous.includes(id) && !data.projects.some(p => p.id === id && !p.is_closed))) throw new ApiError('VALIDATION', '项目无效或已关闭。')
   if (form.milestone && old.milestone !== form.milestone && !data.milestones.some(m => m.id === form.milestone && m.state === 'open')) throw new ApiError('VALIDATION', '里程碑无效或已关闭。')
   if (form.labels.some(id => !old.labels.includes(id) && !data.labels.some(l => l.id === id && !l.is_archived))) throw new ApiError('VALIDATION', '标签无效或已归档。')
   if (form.assignees.some(login => !old.assignees.includes(login) && !data.assignees.some(u => u.login === login))) throw new ApiError('VALIDATION', '负责人不属于此仓库的可指派人员。')

@@ -30,12 +30,12 @@ function visibility(open: boolean): void {
 const openMilestones = computed(() => (catalog.value?.milestones || []).filter(m => m.state === 'open'))
 const selectedMilestone = computed(() => catalog.value?.milestones.find(m => m.id === props.form.milestone) || (props.original?.milestone?.id === props.form.milestone ? props.original?.milestone : undefined))
 const projects = computed(() => {
-  const all = catalog.value?.projects || []
-  const options = all.filter(p => !p.is_closed)
-  if (props.form.project && !all.some(p => p.id === props.form.project)) options.push({ id: props.form.project, title: `未知项目 #${props.form.project}`, description: '', is_closed: false })
-  return options
+  const selected = props.form.project
+  const ids = Array.isArray(selected) ? selected : selected ? [selected] : []
+  const all = new Map([...(props.original?.projects || []), ...(catalog.value?.projects || [])].map(p => [p.id, p]))
+  for (const id of ids) if (!all.has(id)) all.set(id, { id, title: `未知项目 #${id}`, description: '', is_closed: false })
+  return [...all.values()].filter(p => !p.is_closed || ids.includes(p.id))
 })
-const selectedProject = computed(() => catalog.value?.projects.find(p => p.id === props.form.project))
 const assignees = computed(() => {
   const map = new Map((catalog.value?.assignees || []).map(u => [u.login, u]))
   for (const user of props.original?.assignees || []) map.set(user.login, user)
@@ -57,10 +57,10 @@ const noProjectKeys = textSearchKeys('未分配项目'), noMilestoneKeys = textS
 </script>
 <template>
   <el-select v-if="field === 'project'" ref="control" v-model="form.project" aria-label="项目"
-    filterable :automatic-dropdown="inline" :filter-method="filterOptions" @visible-change="visibility" @change="emit('change')">
-    <template #label="{ label }">{{ selectedProject?.is_closed ? `${selectedProject.title}（已关闭，保留原关联）` : label }}</template>
-    <el-option v-show="matchesText(noProjectKeys, query)" label="未分配项目" :value="0"/>
-    <el-option v-for="{ project, keys } in projectIndex" v-show="matchesText(keys, query)" :key="project.id" :label="project.title" :value="project.id"/>
+    :multiple="Array.isArray(form.project)" placeholder="未分配项目" filterable :automatic-dropdown="inline" :filter-method="filterOptions" @visible-change="visibility" @change="changed">
+    <el-option v-if="!Array.isArray(form.project)" v-show="matchesText(noProjectKeys, query)" label="未分配项目" :value="0"/>
+    <el-option v-for="{ project, keys } in projectIndex" v-show="matchesText(keys, query)" :key="project.id"
+      :label="project.is_closed ? project.title + '（已关闭，保留原关联）' : project.title" :value="project.id"/>
   </el-select>
   <el-select v-else-if="field === 'milestone'" ref="control" v-model="form.milestone" aria-label="里程碑"
     filterable :automatic-dropdown="inline" :filter-method="filterOptions" @visible-change="visibility" @change="emit('change')">

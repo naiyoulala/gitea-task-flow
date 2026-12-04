@@ -1,6 +1,7 @@
 import { defineStore } from 'pinia'
 import { computed, nextTick, ref, shallowReactive } from 'vue'
 import { commentSearchFields } from '../../shared/issueSearch'
+import { inClosedMilestone } from '../../shared/issueProjects'
 import { inIssueRange, recentIssueRange } from '../../shared/issueRange'
 import type { AttachmentUpload, ClosedMilestones, Comment, Context, Issue, IssueChanges, IssueDateRange, IssueState, Label, PublicConfig, Repository, Result, Snapshot, TimelineEvent, User, Workspace } from '../../shared/types'
 
@@ -33,7 +34,7 @@ export const useWorkspace = defineStore('workspace', () => {
     for (const milestone of new Set(Object.values(groups).flat())) {
       const closed = unwrap(await window.taskflow.closedMilestoneIssues(plain(target), milestone))
       for (const item of closed) {
-        if (groups[item.project_id || 0]?.includes(item.milestone?.id || 0)) issues.push(item)
+        if (inClosedMilestone(item, groups)) issues.push(item)
       }
     }
     return issues
@@ -63,8 +64,7 @@ export const useWorkspace = defineStore('workspace', () => {
           if (token !== snapshotRevision) return
           appendClosed(workspace.snapshot.issues, closed)
         } else {
-          workspace.snapshot.issues = workspace.snapshot.issues.filter(item => item.state !== 'closed' ||
-            (item.project_id || 0) !== project || (item.milestone?.id || 0) !== milestone)
+          workspace.snapshot.issues = workspace.snapshot.issues.filter(item => item.state !== 'closed' || inClosedMilestone(item, groups))
         }
       }
       closedMilestones.value[repo] = groups
@@ -206,7 +206,7 @@ export const useWorkspace = defineStore('workspace', () => {
     if (sameRepo && (select || issue.value?.number === value.number)) issue.value = value
     if (list) {
       const index = list.issues.findIndex(i => i.number === value.number)
-      const showClosed = loadedScope.value.state === 'open' && value.state === 'closed' && closedMilestones.value[target.repo]?.[value.project_id || 0]?.includes(value.milestone?.id || 0)
+      const showClosed = loadedScope.value.state === 'open' && value.state === 'closed' && inClosedMilestone(value, closedMilestones.value[target.repo])
       if ((loadedScope.value.state !== 'all' && value.state !== loadedScope.value.state && !showClosed) || (loadedScope.value.state !== 'open' && !inIssueRange(value.updated_at, loadedScope.value.range))) { if (index >= 0) list.issues.splice(index, 1) }
       else if (index >= 0) list.issues[index] = value
       else list.issues.unshift(value)

@@ -2,7 +2,8 @@
 import { computed, nextTick, onMounted, onBeforeUnmount, provide, reactive, ref, toRef, watch } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { Plus, Refresh, Search, Setting, Folder, Flag, Document, ArrowRight, Check, Connection, Link, CopyDocument, Edit, CircleCheck, CircleClose, ChatDotRound, DataBoard } from '@element-plus/icons-vue'
-import { buildTree, filterIssues, projectOptions } from '../../shared/tree'
+import { buildTree, dashboardGroups, filterIssues, projectOptions } from '../../shared/tree'
+import { projectGroupIds, projectTitle, projectTitles } from '../../shared/issueProjects'
 import { absoluteIssueTarget, readIssueWindow, type IssueWindowTarget } from '../../shared/issueWindow'
 import type { Issue, IssueFilter, IssueSearchMode, McpChangeNotice, TreeNode } from '../../shared/types'
 import { useWorkspace, plain, unwrap } from './store'
@@ -242,7 +243,7 @@ const tree = computed<TreeNode[]>(() => {
     const children = filter ? buildTree(repo, workspace.snapshot.issues, workspace.snapshot.projects, workspace.snapshot.milestones, filter, day, searchFields) : []
     const mark = (nodes: TreeNode[]) => { for (const node of nodes) { node.repo = repo; if (node.children) mark(node.children) } }
     mark(children)
-    return { key: `repository:${repo}`, kind: 'repository', repo, label: repo, count: children.reduce((sum, node) => sum + node.count, 0), projectId: 0, children } as TreeNode
+    return { key: `repository:${repo}`, kind: 'repository', repo, label: repo, count: dashboardGroups(children).issues.length, projectId: 0, children } as TreeNode
   })
 })
 function activateNode(node?: TreeNode): void {
@@ -257,7 +258,12 @@ const selectedVisible = computed(() => {
   const listed = store.detailSnapshot?.issues.find(item => item.number === store.issue!.number)
   return !!filter && filterIssues([listed || store.issue], filter, undefined, searchFields).length > 0 && (store.issueState === 'open' || inIssueRange(store.issue.updated_at, store.issueRange))
 })
-const projectName = computed(() => store.issue?.project_id ? store.detailSnapshot?.projects.find(p => p.id === store.issue!.project_id)?.title || `未知项目 #${store.issue.project_id}` : '未分配项目')
+const detailProjects = computed(() => {
+  if (!store.issue) return []
+  const titles = projectTitles(store.detailSnapshot?.projects || [], [store.issue])
+  return projectGroupIds(store.issue).map(id => ({ id, title: projectTitle(id, titles) }))
+})
+const projectName = computed(() => detailProjects.value.map(project => project.title).join('、'))
 function report(error: unknown): void { ElMessage.error((error as Error).message || '操作失败，请重试。') }
 function date(value?: string | null): string { return value ? new Date(value).toLocaleString('zh-CN', { hour12: false }) : '—' }
 
@@ -471,7 +477,8 @@ async function copyDetailMcpReference(): Promise<void> {
   try {
     unwrap(await window.taskflow.copyMcpReference({
       repo,
-      project: { id: issue.project_id || 0, title: projectName.value },
+      project: detailProjects.value.find(project => selectedNode.value?.issueNumber === issue.number &&
+        (selectedNode.value.repo || store.context?.repo) === repo && selectedNode.value.projectId === project.id) || detailProjects.value[0],
       milestone: { id: issue.milestone?.id || 0, title: issue.milestone?.title || '未分配里程碑' },
       issue: { number: issue.number, title: issue.title }
     }))

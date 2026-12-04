@@ -18,7 +18,7 @@ it('加载里程碑已关闭工作失败时保留原状态，退出后忽略迟�
   const workspace = { context, snapshot: structuredClone(snapshot) }
   store.workspaces = { [context.repo]: workspace }
   store.activate(context.repo)
-  const toggle = () => store.toggleClosedMilestone(context.repo, issue.project_id, issue.milestone!.id)
+  const toggle = () => store.toggleClosedMilestone(context.repo, issue.project_id!, issue.milestone!.id)
   await expect(toggle()).rejects.toThrow('断线')
   expect(store.closedMilestones).toEqual({})
   const pending = toggle()

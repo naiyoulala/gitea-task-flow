@@ -2,6 +2,7 @@ import { randomUUID } from 'node:crypto'
 import { z } from 'zod'
 import { ApiError } from '../api'
 import { dashboardGroups, buildTree, filterIssues } from '../../shared/tree'
+import { issueProjectIds } from '../../shared/issueProjects'
 import { searchSources } from '../../shared/issueSearch'
 import { inIssueRange } from '../../shared/issueRange'
 import { linkedIssueTarget } from '../../shared/issueWindow'
@@ -79,8 +80,11 @@ export function registerQueries(box: Toolbox) {
   for (const name of ['issue_list', 'issue_search']) {
     box.tool(name, '跨仓库筛选工作内容摘要；搜索覆盖编号、标题、正文、评论和附件名。', { ...filters, ...paging, search: name === 'issue_search' ? z.string().trim().min(1) : filters.search }, pageSchema, 'read', async input => {
       const { entries } = await load(box, input)
-      const items = entries.map(({ repo, issue }) => ({ repo, number: issue.number, title: issue.title, state: issue.state, project: issue.project_id,
-        milestone: issue.milestone?.id, labels: issue.labels, assignees: issue.assignees, dueDate: issue.due_date, updatedAt: issue.updated_at, url: issue.html_url }))
+      const items = entries.map(({ repo, issue }) => {
+        const projects = issueProjectIds(issue)
+        return { repo, number: issue.number, title: issue.title, state: issue.state, project: projects[0] || 0, projects,
+          milestone: issue.milestone?.id, labels: issue.labels, assignees: issue.assignees, dueDate: issue.due_date, updatedAt: issue.updated_at, url: issue.html_url }
+      })
       return paginate(items, input, [box.env.scope, name, { ...input, cursor: undefined, limit: undefined }])
     })
   }

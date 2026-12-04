@@ -1,5 +1,6 @@
 import { describe, expect, it, vi } from 'vitest'
 import { GiteaClient, issuePayload, normalizeBaseUrl } from '../src/main/api'
+import { issueForm } from '../src/shared/issueForm'
 import { connection, input, issue, milestone, project, repository } from './fixtures'
 function response(data: unknown, status = 200, headers?: Record<string, string>): Response { return new Response(JSON.stringify(data), { status, headers }) }
 function clientWith(responses: Response[]) { const fetcher = vi.fn<typeof fetch>().mockImplementation(async () => { const next = responses.shift(); if (!next) throw new Error('unexpected request'); return next }); return { client: new GiteaClient(connection, fetcher), fetcher } }
@@ -100,6 +101,24 @@ describe('Gitea API', () => {
     await client.saveIssue('team/repo', { ...input, project: 2 }, issue)
     expect(fetcher.mock.calls.map(call => call[1]?.method)).toEqual(['POST', 'GET', 'PATCH'])
     expect(JSON.parse(fetcher.mock.calls[2][1]!.body as string).project).toBe(2)
+  })
+  it('28.4 新建、调整和清空项目时使用 ID 数组，编辑正文保留全部关联', async () => {
+    const other = { ...project, id: 2 }
+    const original = { ...issue, project_id: undefined, projects: [project, other] }
+    const form = issueForm(original)
+    expect(form.project).toEqual([1, 2])
+    expect(issuePayload(input)).toMatchObject({ project: 1, projects: [1] })
+    expect(issuePayload({ ...form, project: [2] }, original)).toHaveProperty('projects', [2])
+    expect(issuePayload({ ...form, project: [] }, original)).toHaveProperty('projects', [])
+    expect(issuePayload({ ...form, project: [1] }, { ...original, projects: null })).toHaveProperty('projects', [1])
+    const { client, fetcher } = clientWith([response({ ...original, projects: [other, project] }), response(original)])
+    await client.saveIssue('team/repo', { ...form, body: '修改正文' }, original)
+    const patch = JSON.parse(fetcher.mock.calls[1][1]!.body as string)
+    expect(patch).not.toHaveProperty('projects')
+    expect(patch).not.toHaveProperty('project')
+    const changed = clientWith([response({ ...original, projects: [project] })])
+    await expect(changed.client.saveIssue('team/repo', form, original)).rejects.toMatchObject({ code: 'CONFLICT' })
+    expect(changed.fetcher).toHaveBeenCalledTimes(1)
   })
   it('字段发生并发修改时阻止覆盖', async () => {
     const { client, fetcher } = clientWith([response({ ...issue, title: '其他人修改' })])

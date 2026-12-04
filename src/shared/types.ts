@@ -8,7 +8,7 @@ export interface Label { id: number; name: string; color: string; description?: 
 export interface LabelInput { name: string; color: string; description: string; isArchived: boolean }
 export interface Issue {
   id: number; number: number; title: string; body: string; state: 'open' | 'closed';
-  project_id: number; milestone: Milestone | null; assignees: User[] | null; labels: Label[];
+  project_id?: number; projects?: Project[] | null; milestone: Milestone | null; assignees: User[] | null; labels: Label[];
   user: User; created_at: string; updated_at: string; due_date: string | null;
   html_url: string; content_version?: number; pull_request?: unknown; comments: number; is_locked?: boolean; assets?: Attachment[]
 }
@@ -25,7 +25,7 @@ export interface IssueChanges { revision: number; items: Record<string, IssueCha
 export interface IssueDetail { issue: Issue; comments: Comment[]; changes: TimelineEvent[]; timelineWarning?: string; changeToken?: string }
 export interface CommentAccess { viewerId: number; canWriteIssues: boolean }
 export interface Snapshot { projects: Project[]; milestones: Milestone[]; issues: Issue[]; assignees: User[]; labels: Label[]; repository: Repository; commentAccess?: CommentAccess; localChanges?: IssueChanges }
-export interface IssueInput { title: string; body: string; project: number; milestone: number; assignees: string[]; labels: number[]; dueDate?: string }
+export interface IssueInput { title: string; body: string; project: number | number[]; milestone: number; assignees: string[]; labels: number[]; dueDate?: string }
 export interface GroupInput { title: string; description: string; dueDate?: string }
 export type IssueState = 'open' | 'closed' | 'all'
 export interface IssueDateRange { since: string; before: string }

@@ -5,6 +5,7 @@ import { webZoomFactor } from '../zoom'
 import { Check, Finished, Folder, Flag, Plus, SetUp, User as UserIcon } from '@element-plus/icons-vue'
 import type { IssueChange, TreeNode } from '../../../shared/types'
 import type { ProjectOption } from '../../../shared/tree'
+import { dashboardGroups, uniqueIssueNodes } from '../../../shared/tree'
 import { milestoneTiming } from '../../../shared/milestones'
 import { localDay } from '../../../shared/dates'
 import IssueDeadline from './IssueDeadline.vue'
@@ -37,7 +38,7 @@ const selectable = computed(() => {
     groups.set(node.key, issues)
     return issues
   }
-  const issues = multi.value ? props.tree.flatMap(visit) : []
+  const issues = multi.value ? uniqueIssueNodes(props.tree.flatMap(visit)) : []
   return { groups, issues }
 })
 const selected = computed(() => selectable.value.issues.filter(node => checked.value.has(issueKey(node))))
@@ -106,7 +107,7 @@ async function revealIssue(number: number): Promise<TreeNode | undefined> {
   }
 }
 defineExpose({ revealIssue })
-const count = computed(() => props.tree.reduce((sum, node) => sum + node.count, 0))
+const count = computed(() => dashboardGroups(props.tree).issues.length)
 const projectQuery = ref('')
 const projectFilter = ref<HTMLElement>()
 const projectSelectionWidth = ref(0), projectFilterFocused = ref(false), visibleProjects = ref(1)

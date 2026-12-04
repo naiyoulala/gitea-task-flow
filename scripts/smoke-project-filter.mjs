@@ -27,6 +27,12 @@ try {
     page.on('pageerror', error => errors.push(error.message))
     const snapshots = Object.fromEntries(repositories.map(repository => [repository.full_name, { repository, projects, milestones: [], assignees: [user], labels: [],
       issues: Array.from({ length: size }, (_, index) => ({ id: index + 1, number: index + 1, title: `${repository.name} 工作 ${index + 1}`, body: '正文', project_id: [0, 2, 1, 99][index % 4], milestone: null, state: 'open', assignees: [user], labels: [], user, comments: 0, created_at: '2026-11-13T00:00:00Z', updated_at: '2026-11-13T00:00:00Z', due_date: null, html_url: `https://example.test/${repository.full_name}/issues/${index + 1}` })) }]))
+    // Alpha returns the 28.4 issue shape, including a project shared with another group.
+    for (const issue of snapshots['test/alpha'].issues) {
+      const id = issue.project_id
+      delete issue.project_id
+      issue.projects = id === 2 ? projects.slice(0, 2) : id ? [projects.find(p => p.id === id) || { id, title: '未知项目 #99' }] : null
+    }
     await page.context().route('**/__taskflow', async route => {
       const { method, args } = route.request().postDataJSON()
       let data
@@ -75,6 +81,7 @@ try {
     }
     await select('alpha-同名项目')
     await page.locator('.tree-node.issue').first().click()
+    await page.getByRole('button', { name: '编辑所属项目' }).getByText('同名项目、另一个项目', { exact: true }).waitFor()
     await page.locator('.comment-editor .ProseMirror').fill('保留这份评论草稿')
     await select('beta-同名项目')
     assert.equal(await page.locator('.comment-editor .ProseMirror').textContent(), '保留这份评论草稿')

@@ -1,5 +1,6 @@
 import type { Attachment, AttachmentUpload, Comment, ConnectionInput, GroupInput, ImageUpload, Issue, IssueInput, IssueDateRange, IssueState, Label, LabelInput, Milestone, Project, Repository, Snapshot, User } from '../shared/types'
 import { recentIssueRange } from '../shared/issueRange'
+import { issueProjectIds } from '../shared/issueProjects'
 import { AsyncLocalStorage } from 'node:async_hooks'
 import { calendarDate } from '../shared/dates'
 import { IMAGE_MIME_TYPES, imageMime } from '../shared/images'
@@ -23,13 +24,21 @@ export function dateValue(value: string): string | undefined {
   return `${value}T00:00:00Z`
 }
 export function issueComparable(i: Issue): string {
-  return JSON.stringify([i.title, i.body || '', i.state, i.project_id || 0, i.milestone?.id || 0, (i.assignees || []).map(a => a.login).sort(), calendarDate(i.due_date), labelIds(i.labels)])
+  return JSON.stringify([i.title, i.body || '', i.state, issueProjectIds(i).sort((a, b) => a - b), i.milestone?.id || 0, (i.assignees || []).map(a => a.login).sort(), calendarDate(i.due_date), labelIds(i.labels)])
 }
 function labelIds(labels: Label[] | null | undefined): number[] { return (labels || []).map(label => label.id).sort((a, b) => a - b) }
 export function issuePayload(input: IssueInput, original?: Issue): Record<string, unknown> {
   assertTitle(input.title)
-  if (typeof input.body !== 'string' || !Array.isArray(input.assignees) || input.assignees.some(a => typeof a !== 'string') || !Number.isSafeInteger(input.project) || input.project < 0 || !Number.isSafeInteger(input.milestone) || input.milestone < 0) throw new ApiError('VALIDATION', '工作内容参数无效。')
-  const payload: Record<string, unknown> = { title: input.title.trim(), body: input.body, project: input.project, milestone: input.milestone, assignees: input.assignees }
+  if (typeof input.body !== 'string' || !Array.isArray(input.assignees) || input.assignees.some(a => typeof a !== 'string') || !Number.isSafeInteger(input.milestone) || input.milestone < 0) throw new ApiError('VALIDATION', '工作内容参数无效。')
+  const ids = Array.isArray(input.project) ? [...new Set(input.project)] : input.project === 0 ? [] : [input.project]
+  if (ids.some(id => !Number.isSafeInteger(id) || id <= 0)) throw new ApiError('VALIDATION', '项目参数无效。')
+  const payload: Record<string, unknown> = { title: input.title.trim(), body: input.body, milestone: input.milestone, assignees: input.assignees }
+  const previous = original && issueProjectIds(original)
+  if (!previous || ids.length !== previous.length || ids.some(id => !previous.includes(id))) {
+    // A new issue has no response shape yet. Each Gitea version reads its own field.
+    if (!original || original.projects !== undefined) payload.projects = ids
+    if (original?.projects === undefined) payload.project = ids[0] || 0
+  }
   if (!Array.isArray(input.labels) || input.labels.some(id => !Number.isSafeInteger(id) || id <= 0)) throw new ApiError('VALIDATION', '标签参数无效，请重新选择标签。')
   if (!original) payload.labels = [...new Set(input.labels)]
   if (input.dueDate !== undefined && input.dueDate !== calendarDate(original?.due_date)) {

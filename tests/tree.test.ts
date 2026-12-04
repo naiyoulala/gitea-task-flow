@@ -1,8 +1,23 @@
 import { describe, expect, it } from 'vitest'
-import { buildTree, filterIssues } from '../src/shared/tree'
-import { issue, milestone, project } from './fixtures'
+import { buildTree, dashboardGroups, filterIssues, projectOptions } from '../src/shared/tree'
+import { issue, milestone, project, snapshot } from './fixtures'
 const all = { state: 'all' as const, search: '', assignees: [] }
 describe('三级工作树', () => {
+  it('28.4 的多项目工作可从每个项目找到，总数按工作内容去重', () => {
+    const other = { ...project, id: 42, title: '组织项目' }
+    const modern = { ...issue, project_id: undefined, projects: [project, other] }
+    const issues = [modern, { ...modern, number: 2, projects: null }, { ...modern, number: 3, projects: [] }]
+    const tree = buildTree('team/repo', issues, [project], [], all)
+    expect(tree.map(p => [p.label, p.count])).toEqual([[project.title, 1], [other.title, 1], ['未分配项目', 2]])
+    expect(dashboardGroups(tree).openCount).toBe(3)
+    const options = projectOptions([{ context: { generation: 1, repo: 'team/repo' }, snapshot: { ...snapshot, issues } }])
+    expect(options.map(p => p.title)).toEqual(tree.map(p => p.label))
+    const closed = [{ ...modern, state: 'closed' as const }]
+    const filter = { ...all, state: 'open' as const, closedMilestones: { 42: [milestone.id] } }
+    expect(buildTree('team/repo', closed, [project], [], filter).map(p => p.projectId)).toEqual([42])
+    expect(filterIssues(closed, { ...filter, projectIds: [1] })).toEqual([])
+    expect(buildTree('team/repo', issues, [project], [], { ...all, projectIds: [42] }).map(p => p.projectId)).toEqual([42])
+  })
   it('工作内容地址在各搜索模式下精确匹配编号，并保留其他筛选条件', () => {
     const url = 'https://gitea.test/team/repo/issues/1006'
     const target = { ...issue, number: 1006 }
