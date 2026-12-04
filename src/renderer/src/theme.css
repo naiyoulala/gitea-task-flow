@@ -101,6 +101,7 @@ html.dark {
 
 * { scrollbar-color: var(--tf-scrollbar) transparent; }
 .filter-active :is(.el-input__wrapper, .el-select__wrapper):not(.assignee-select *),
+.filter-active .label-filter-trigger,
 .toolbar-more.filter-active {
   outline: 1px solid var(--tf-filter-edge);
   outline-offset: -1px;

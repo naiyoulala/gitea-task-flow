@@ -7,7 +7,7 @@ import { projectGroupIds, projectTitle, projectTitles } from '../../shared/issue
 import { absoluteIssueTarget, readIssueWindow, type IssueWindowTarget } from '../../shared/issueWindow'
 import type { Issue, IssueFilter, IssueSearchMode, McpChangeNotice, TreeNode } from '../../shared/types'
 import { useWorkspace, plain, unwrap } from './store'
-import { labelStyle } from './labelColors'
+import LabelFilter from './components/LabelFilter.vue'
 import { assigneeSearchKeys, matchesAssignee } from '../../shared/assigneeSearch'
 import { matchesText } from './textSearch'
 import { inIssueRange, issueDateRange, recentIssueRange } from '../../shared/issueRange'
@@ -184,12 +184,12 @@ watch(projects, options => {
 })
 const metadata = computed(() => metadataOptions(Object.values(store.workspaces), store.loadedScope))
 const { keys: milestoneKeys, index: milestoneIndex, idsFor: milestoneIdsFor } = useMetadataFilter(computed(() => metadata.value.milestones))
-const { keys: labelKeys, index: labelIndex, idsFor: labelIdsFor } = useMetadataFilter(computed(() => metadata.value.labels))
+const labelOptions = computed(() => metadata.value.labels)
+const { keys: labelKeys, index: labelIndex, idsFor: labelIdsFor } = useMetadataFilter(labelOptions)
+const { keys: excludedLabelKeys, idsFor: excludedLabelIdsFor } = useMetadataFilter(labelOptions)
 const assigneeQuery = ref('')
 const milestoneQuery = ref('')
 function filterMilestoneOptions(query: string): void { milestoneQuery.value = query }
-const labelQuery = ref('')
-function filterLabelOptions(query: string): void { labelQuery.value = query }
 const assigneeIndex = computed(() => (store.snapshot?.assignees || []).map(user => ({ user, keys: assigneeSearchKeys(user) })))
 function filterAssignees(query: string): void { assigneeQuery.value = query }
 const onlyMine = ref(false)
@@ -205,7 +205,8 @@ function repositoryFilters(repo: string): IssueFilter | undefined {
   if (selectedProjects.value.length && !selected.length) return
   const labelIds = labelIdsFor(repo), milestoneIds = milestoneIdsFor(repo)
   if ((labelKeys.value.length && !labelIds.length) || (milestoneKeys.value.length && !milestoneIds.length)) return
-  return { ...effectiveFilters.value, issueNumber: target?.number, projectIds: selected.map(project => project.projectId), labelIds, milestoneIds, closedMilestones: store.closedMilestones[repo] }
+  return { ...effectiveFilters.value, issueNumber: target?.number, projectIds: selected.map(project => project.projectId),
+    labelIds, excludedLabelIds: excludedLabelIdsFor(repo), milestoneIds, closedMilestones: store.closedMilestones[repo] }
 }
 watch(() => store.issueState, state => { filters.state = state }, { flush: 'sync' })
 async function selectState(value: string | number | boolean | undefined): Promise<void> {
@@ -217,7 +218,7 @@ const toolbarItems = computed(() => [
   { key: 'state', width: 105, label: '工作状态', active: store.issueState !== 'open' },
   ...(store.issueState !== 'open' ? [{ key: 'date', width: 220, label: '更新时间范围', active: true }] : []),
   { key: 'milestone', width: 115, label: '里程碑', active: !!milestoneKeys.value.length },
-  { key: 'label', width: 115, label: '标签', active: !!labelKeys.value.length },
+  { key: 'label', width: 115, label: '标签', active: !!(labelKeys.value.length || excludedLabelKeys.value.length) },
   { key: 'assignee', width: 115, label: '负责人', active: effectiveFilters.value.assignees.length > 0 },
   { key: 'onlyMine', width: 75, active: onlyMine.value },
   { key: 'deadline', width: 115, label: '截止时间', active: !!filters.deadline }
@@ -316,7 +317,7 @@ async function guardComment(item: DetailTab = active.value): Promise<boolean> {
 }
 async function afterConnect(): Promise<void> {
   reset()
-  selectedNode.value = undefined; filters.assignees = []; filters.search = ''; projectKeys.value = []; labelKeys.value = []; milestoneKeys.value = []; commentDraft.value = ''
+  selectedNode.value = undefined; filters.assignees = []; filters.search = ''; projectKeys.value = []; labelKeys.value = []; excludedLabelKeys.value = []; milestoneKeys.value = []; commentDraft.value = ''
   filters.deadline = undefined
   if (!store.config?.repository) return
   booting.value = true
@@ -612,11 +613,8 @@ onBeforeUnmount(() => {
           <el-option v-for="option in milestoneIndex" v-show="matchesText(option.searchKeys, milestoneQuery)" :key="option.key" :label="option.title" :value="option.key"/>
         </el-select>
         </template>
-        <template #label="{ setPopupOpen }">
-        <el-select v-model="labelKeys" class="label-select" multiple :reserve-keyword="false" collapse-tags collapse-tags-tooltip clearable filterable :filter-method="filterLabelOptions" @visible-change="(value: boolean) => { labelQuery = ''; setPopupOpen(value) }" placeholder="全部标签" aria-label="筛选标签">
-          <template #label="{ label, value }"><span v-if="value !== 'none'" class="gitea-label filter-label" :style="labelStyle(labelIndex.find(option => option.key === value)?.color)">{{ label }}</span><span v-else>{{ label }}</span></template>
-          <el-option v-for="option in labelIndex" v-show="matchesText(option.searchKeys, labelQuery)" :key="option.key" :label="option.title" :value="option.key"><span v-if="option.repo" class="gitea-label label-chip" :style="labelStyle(option.color)">{{ option.title }}</span><span v-else>{{ option.title }}</span></el-option>
-        </el-select>
+        <template #label="{ setPopupOpen, popupParent }">
+          <LabelFilter v-model:included="labelKeys" v-model:excluded="excludedLabelKeys" :options="labelIndex" :popup-parent="popupParent" @visible-change="setPopupOpen"/>
         </template>
         <template #assignee="{ setPopupOpen }">
         <el-select :model-value="effectiveFilters.assignees" @update:model-value="filters.assignees = $event || []" :disabled="onlyMine" class="assignee-select" multiple :reserve-keyword="false" collapse-tags collapse-tags-tooltip clearable filterable :filter-method="filterAssignees" @visible-change="(value: boolean) => { assigneeQuery = ''; setPopupOpen(value) }" placeholder="所有负责人" aria-label="负责人"><el-option v-for="{ user: u, keys } in assigneeIndex" v-show="matchesAssignee(keys, assigneeQuery)" :key="u.login" :label="u.full_name || u.login" :value="u.login"/></el-select>

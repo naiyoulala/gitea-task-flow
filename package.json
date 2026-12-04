@@ -1,6 +1,6 @@
 {
   "name": "gitea-task-flow",
-  "version": "2.1.4",
+  "version": "2.1.5",
   "description": "基于 Gitea 的工作管理工具",
   "author": "倪加奇",
   "private": true,

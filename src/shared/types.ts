@@ -32,7 +32,7 @@ export interface IssueDateRange { since: string; before: string }
 export type DeadlineFilter = 'dated' | 'week' | 'today' | 'overdue'
 export type IssueSearchMode = 'smart' | 'contains' | 'exact'
 export type ClosedMilestones = Record<number, number[]>
-export interface IssueFilter { state: IssueState; search: string; searchMode?: IssueSearchMode; issueNumber?: number; assignees: string[]; projectIds?: number[]; labelIds?: number[]; milestoneIds?: number[]; deadline?: DeadlineFilter; closedMilestones?: ClosedMilestones }
+export interface IssueFilter { state: IssueState; search: string; searchMode?: IssueSearchMode; issueNumber?: number; assignees: string[]; projectIds?: number[]; labelIds?: number[]; excludedLabelIds?: number[]; milestoneIds?: number[]; deadline?: DeadlineFilter; closedMilestones?: ClosedMilestones }
 export interface TreeNode { key: string; repo?: string; kind: 'repository' | 'project' | 'milestone' | 'issue'; label: string; count: number; projectId: number; milestoneId?: number; dueDate?: string; issueNumber?: number; issueId?: number; state?: string; assignees?: User[]; labels?: Label[]; children?: TreeNode[] }
 export interface AttachmentUpload { name: string; mimeType: string; base64: string }
 export type ImageUpload = AttachmentUpload

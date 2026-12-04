@@ -100,6 +100,57 @@ try {
   await deadlineSelect.hover()
   await deadlineSelect.locator('.el-select__clear').click()
   assert.equal(await page.locator('.tree-node.issue').count(), treeKeys.length)
+  const labelTrigger = page.locator('.label-filter-trigger')
+  const includeSelect = '.el-select:has(#label-filter-included)'
+  const excludeSelect = '.el-select:has(#label-filter-excluded)'
+  const chooseMany = async (selector, names) => {
+    const picker = page.locator(selector)
+    const isLabel = selector === includeSelect || selector === excludeSelect
+    await picker.click()
+    const dropdown = isLabel ? picker : page.locator('.el-select-dropdown:visible')
+    for (const name of names) await dropdown.getByRole('option', { name, exact: true }).click()
+    await page.keyboard.press('Escape')
+  }
+  const clearSelect = async selector => {
+    const select = page.locator(selector)
+    await select.hover(); await select.locator('.el-select__clear').click()
+  }
+  // Both repositories use the same label names and IDs.
+  await labelTrigger.click()
+  await chooseMany(excludeSelect, ['beta/紧急'])
+  const expectedKeys = matches => repositories.flatMap(repo => snapshots[repo.full_name].issues
+    .filter(issue => issue.state === 'open' && matches(repo.name, issue))
+    .map(issue => repo.full_name + ':' + issue.number)).sort()
+  const keys = nodes => nodes.map(node => node.dataset.repo + ':' + node.dataset.issueNumber).sort()
+  const treeIssues = page.locator('.tree-node.issue')
+  assert.deepEqual(await treeIssues.evaluateAll(keys), expectedKeys((repo, issue) => repo === 'alpha' || !issue.labels.length))
+  await chooseMany(includeSelect, ['alpha/紧急', 'beta/协作'])
+  const alphaLabelled = expectedKeys((repo, issue) => repo === 'alpha' && issue.labels.length)
+  assert.deepEqual(await treeIssues.evaluateAll(keys), alphaLabelled)
+  assert.equal(await labelTrigger.innerText(), '含 2 · 排 1')
+  await labelTrigger.click()
+  await toggle.click()
+  await waitCount(alphaLabelled.length)
+  assert.deepEqual(await cards.evaluateAll(keys), alphaLabelled)
+  await page.setViewportSize({ width: 600, height: 871 })
+  await page.getByRole('button', { name: '更多筛选', exact: true }).hover()
+  await page.locator('.toolbar-overflow-content .label-filter-trigger').click()
+  await page.waitForFunction(() => {
+    const panel = document.querySelector('.label-filter-panel')?.closest('.el-popover')
+    return panel && getComputedStyle(panel).opacity === '1'
+  })
+  const narrowInclude = page.locator(includeSelect)
+  await narrowInclude.getByRole('combobox').fill('beta/紧急')
+  await narrowInclude.getByRole('option', { name: 'beta/紧急', exact: true }).click()
+  await page.keyboard.press('Escape')
+  assert.equal(await labelTrigger.innerText(), '含 3')
+  await waitCount(expectedKeys((repo, issue) => issue.labels.length).length)
+  await clearSelect(includeSelect)
+  await labelTrigger.click()
+  await page.setViewportSize({ width: 1440, height: 960 })
+  await page.locator('.header-filters .label-filter-trigger').getByText('全部标签').waitFor()
+  await waitCount(openIssues.length)
+  await toggle.click()
   await page.getByRole('button', { name: '一键折叠', exact: true }).click()
   await toggle.click()
   await waitCount(openIssues.length)
@@ -216,15 +267,6 @@ try {
     assert.equal(await page.locator('.work-dashboard').evaluate(node => node.scrollHeight <= node.clientHeight), true)
   }
   await page.setViewportSize({ width: 1440, height: 960 })
-  const chooseMany = async (selector, names) => {
-    await page.locator(selector).click()
-    for (const name of names) await page.locator('.el-select-dropdown:visible').getByRole('option', { name, exact: true }).click()
-    await page.keyboard.press('Escape')
-  }
-  const clearSelect = async selector => {
-    const select = page.locator(selector)
-    await select.hover(); await select.locator('.el-select__clear').click()
-  }
   // Project IDs are repository-scoped; each selection contributes only its own issues.
   await chooseMany('.dashboard-actions .el-select', ['alpha-平台建设', 'beta-交付协作'])
   const projectExpected = repositories.flatMap(repository => snapshots[repository.full_name].issues.filter(issue => issue.state === 'open' && issue.project_id === (repository.name === 'alpha' ? 1 : 2)).map(issue => `${repository.full_name}:${issue.number}`)).sort()
@@ -246,7 +288,9 @@ try {
   const cardKeys = () => cards.evaluateAll(nodes => nodes.map(node => `${node.dataset.repo}:${node.dataset.issueNumber}`).sort())
   await waitCount(alphaMilestone.length + betaMilestone.length)
   assert.deepEqual(await cardKeys(), [...alphaMilestone.map(issue => 'test/alpha:' + issue.number), ...betaMilestone.map(issue => 'test/beta:' + issue.number)].sort())
-  await chooseMany('.label-select', ['beta/紧急', 'beta/协作'])
+  await labelTrigger.click()
+  await chooseMany(includeSelect, ['beta/紧急', 'beta/协作'])
+  await labelTrigger.click()
   const labelExpected = betaMilestone.filter(issue => issue.labels.length)
   await waitCount(labelExpected.length)
   assert.deepEqual(await cardKeys(), labelExpected.map(issue => 'test/beta:' + issue.number).sort())
@@ -265,7 +309,10 @@ try {
     await checkSelectionColors('.header-filters .el-select__selected-item > .el-tag', dark)
     await page.screenshot({ path: resolve(`test-results/multi-select-${dark ? 'dark' : 'light'}.png`), animations: 'disabled' })
   }
-  for (const selector of ['.assignee-select', '.label-select', '.milestone-select']) await clearSelect(selector)
+  await labelTrigger.click()
+  await clearSelect(includeSelect)
+  await labelTrigger.click()
+  for (const selector of ['.assignee-select', '.milestone-select']) await clearSelect(selector)
   await waitCount(openIssues.length)
   await page.getByRole('button', { name: '返回工作目录', exact: true }).click()
   assert.equal(await page.locator('.tree-node.issue:visible').count(), 0)

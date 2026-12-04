@@ -8,7 +8,6 @@
 .header-filters{display:flex;align-items:center;flex-wrap:nowrap;gap:10px;flex:1;min-width:0;white-space:nowrap;overflow:hidden;padding:4px 0}
 .header-filters .search-input{min-width:150px}
 .header-filters .state-select{width:105px}
-.header-filters .label-select{width:120px;flex-shrink:0}
 .workspace-panels.resizable{grid-template-columns:minmax(320px,35%) 6px minmax(0,1fr);gap:0}
 .workspace-panels.resizable>.tree-panel,.workspace-panels.resizable>.detail-panel{min-width:0}
 .workspace-divider{position:relative;cursor:col-resize;touch-action:none;outline:none;border-radius:3px}
@@ -53,7 +52,6 @@ body.is-resizing-workspace,body.is-resizing-workspace *{cursor:col-resize!import
   .header-filters .search-input{min-width:120px}
   .header-filters .state-select{width:105px}
   .header-filters .milestone-select{width:112px}
-  .header-filters .label-select{width:110px}
   .header-filters .assignee-select{width:125px}
   .header-filters .issue-date-range{width:220px;flex-basis:220px}
   .with-workspace .connected-user{max-width:100px}

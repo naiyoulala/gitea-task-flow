@@ -44,13 +44,17 @@ function matchesProject(issue: Issue, projectId: number, filter: IssueFilter): b
     (filter.state === 'all' || issue.state === filter.state ||
       (filter.state === 'open' && !!filter.closedMilestones?.[projectId]?.includes(issue.milestone?.id || 0)))
 }
+function hasAnyLabel(issue: Issue, ids: number[]): boolean {
+  return issue.labels?.length ? issue.labels.some(label => ids.includes(label.id)) : ids.includes(0)
+}
 export function filterIssues(issues: Issue[], filter: IssueFilter, today = localDay(new Date()), searchFields?: SearchFields): Issue[] {
   const q = filter.search.trim().toLowerCase()
   const numberQuery = /^#\d+$/.test(q) ? q.slice(1) : q
   const matches = (text: string) => matchesIssueText(text, q, filter.searchMode)
   return issues.filter(i => !i.pull_request && projectGroupIds(i).some(id => matchesProject(i, id, filter))
     && (!filter.milestoneIds?.length || filter.milestoneIds.includes(i.milestone?.id || 0))
-    && (!filter.labelIds?.length || (filter.labelIds.includes(0) && !i.labels?.length) || i.labels?.some(label => filter.labelIds!.includes(label.id)))
+    && (!filter.labelIds?.length || hasAnyLabel(i, filter.labelIds))
+    && (!filter.excludedLabelIds?.length || !hasAnyLabel(i, filter.excludedLabelIds))
     && (!filter.assignees.length || i.assignees?.some(a => filter.assignees.includes(a.login)))
     && (!filter.deadline || matchesDeadline(i.due_date, i.state, filter.deadline, today))
     && (filter.issueNumber !== undefined ? i.number === filter.issueNumber

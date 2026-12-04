@@ -9,6 +9,7 @@ const availableWidth = ref(0), popoverVisible = ref(false)
 const openMenus = new Set<string>()
 const visibleCount = computed(() => visibleToolbarItems(availableWidth.value, props.items.map(item => item.width)))
 const hasOverflow = computed(() => visibleCount.value < props.items.length)
+const overflowPopover = computed(() => overflowContent.value?.closest<HTMLElement>('.toolbar-overflow-popover'))
 let observer: ResizeObserver | undefined
 function setPopoverVisible(value: boolean): void {
   if (value || openMenus.size === 0) popoverVisible.value = value
@@ -35,7 +36,7 @@ onBeforeUnmount(() => observer?.disconnect())
     <Teleport v-for="(item, index) in items" :key="item.key" :to="overflowContent || 'body'" :disabled="index < visibleCount || !overflowContent">
       <div v-show="index < visibleCount || overflowContent" class="toolbar-item" :class="{ 'is-overflow': index >= visibleCount, 'is-growing': item.grow, 'filter-active': item.active }" :data-filter="item.key" :style="{ '--item-width': `${item.width}px`, order: index }">
         <span v-if="index >= visibleCount && item.label" class="overflow-label">{{ item.label }}</span>
-        <slot :name="item.key" :set-popup-open="(value: boolean) => setPopupOpen(item.key, index >= visibleCount && value)"/>
+        <slot :name="item.key" :popup-parent="index >= visibleCount ? overflowPopover : undefined" :set-popup-open="(value: boolean) => setPopupOpen(item.key, index >= visibleCount && value)"/>
       </div>
     </Teleport>
     <el-popover :disabled="!hasOverflow" placement="bottom-end" trigger="hover" :width="290" :show-after="80" :hide-after="200" :persistent="true" :visible="popoverVisible" popper-class="toolbar-overflow-popover" @update:visible="setPopoverVisible">

@@ -4,7 +4,7 @@ import { inIssueRange } from '../../shared/issueRange'
 import type { IssueDateRange, IssueState, Milestone, Workspace } from '../../shared/types'
 import { textSearchKeys } from './textSearch'
 
-interface MetadataOption {
+export interface MetadataOption {
   key: string
   repo?: string
   id: number

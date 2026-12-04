@@ -156,7 +156,10 @@ describe('三级工作树', () => {
     ]
     expect(filterIssues(issues, { ...all, labelIds: [1] }).map(i => i.number)).toEqual([1, 2, 3])
     expect(filterIssues(issues, { ...all, labelIds: [0] }).map(i => i.number)).toEqual([4])
-    expect(filterIssues(issues, { ...all, labelIds: [] })).toHaveLength(5)
+    expect(filterIssues(issues, { ...all, excludedLabelIds: [1, 99] }).map(i => i.number)).toEqual([4])
+    expect(filterIssues(issues, { ...all, excludedLabelIds: [0] }).map(i => i.number)).toEqual([1, 2, 3, 5])
+    expect(filterIssues(issues, { ...all, labelIds: [1, 99], excludedLabelIds: [2] }).map(i => i.number)).toEqual([2, 3, 5])
+    expect(filterIssues(issues, { ...all, labelIds: [], excludedLabelIds: [] })).toHaveLength(5)
     const tree = buildTree('team/repo', issues, [project], [milestone], { ...all, labelIds: [1], state: 'open', projectIds: [1], assignees: ['tester'], search: '验收' })
     expect(tree).toHaveLength(1)
     expect(tree[0].count).toBe(1)

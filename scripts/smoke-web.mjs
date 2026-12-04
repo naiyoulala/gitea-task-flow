@@ -160,7 +160,7 @@ const mock = createHttpServer(async (req, res) => {
       target.labels = labels.filter(label => data.labels.includes(label.id)); return send(target.labels)
     }
     if (req.method === 'POST' && path.endsWith('/issues')) {
-      const created = { ...issue, ...data, id: issues.length + 1, number: issues.length + 1, project_id: data.project, milestone: data.milestone ? milestone : null, assignees: [], labels: labels.filter(label => data.labels.includes(label.id)), comments: 0, content_version: 1, due_date: data.due_date || null }
+      const created = { ...issue, title: data.title, body: data.body, id: issues.length + 1, number: issues.length + 1, project_id: data.project, milestone: data.milestone ? milestone : null, assignees: [], labels: labels.filter(label => data.labels.includes(label.id)), comments: 0, content_version: 1, due_date: data.due_date || null }
       issues.push(created); return send(created, 201)
     }
     const target = issues.find(item => path.endsWith(`/issues/${item.number}`))
@@ -808,25 +808,33 @@ async function runWorkflows() {
   await page.getByRole('option', { name: '未分配项目', exact: true }).waitFor()
   assert.deepEqual(await page.locator('.el-select-dropdown:visible .el-select-dropdown__item').allTextContents(), projectTitles)
   await page.keyboard.press('Escape')
+  const labelTrigger = page.locator('.label-filter-trigger')
+  const includeSelect = '.el-select:has(#label-filter-included)'
+  const excludeSelect = '.el-select:has(#label-filter-excluded)'
   for (const [selector, query, name] of [
     ['.milestone-select', '1120', '2026-11-20'],
-    ['.label-select', 'dys', '待验收'],
+    [includeSelect, 'dys', '待验收'],
+    [excludeSelect, 'dys', '待验收'],
     ['.tree-project-filter .el-select', 'webtsxm', 'Web 调试项目']
   ]) {
+    const isLabel = selector === includeSelect || selector === excludeSelect
+    if (selector === includeSelect) await labelTrigger.click()
     const picker = page.locator(selector)
+    const options = isLabel ? picker : page
     await picker.click()
     await picker.locator('input').fill(query)
-    await page.getByRole('option', { name, exact: true }).waitFor()
+    await options.getByRole('option', { name, exact: true }).waitFor()
     await picker.locator('input').fill('nomatchzzzz')
-    await page.getByRole('option', { name, exact: true }).waitFor({ state: 'hidden' })
+    await options.getByRole('option', { name, exact: true }).waitFor({ state: 'hidden' })
     await picker.locator('input').fill(query.toUpperCase())
-    await page.getByRole('option', { name, exact: true }).click()
-    if (selector === '.milestone-select' || selector === '.label-select') {
+    await options.getByRole('option', { name, exact: true }).click()
+    if (selector === '.milestone-select' || isLabel) {
       assert.equal(await picker.locator('input').inputValue(), '')
-      await page.getByRole('option', { name, exact: true, selected: true }).waitFor()
+      await options.getByRole('option', { name, exact: true, selected: true }).waitFor()
     }
     await page.keyboard.press('Escape')
     await picker.hover(); await picker.locator('.el-select__clear').click()
+    if (selector === excludeSelect) await labelTrigger.click()
   }
   await page.waitForFunction(() => document.querySelectorAll('.tree-node.issue').length === 3)
   const assigneeFilter = page.locator('.header-filters .assignee-select')
@@ -1163,17 +1171,18 @@ async function runWorkflows() {
   await page.getByText('标签保存结果待确认，请核对最新值。').waitFor()
   assert.equal(writes, beforeFailure + 2)
   assert.deepEqual(issue.labels.map(label => label.id), [4])
-  const labelFilter = page.locator('.header-filters .label-select')
+  const labelFilter = page.locator(includeSelect)
+  await labelTrigger.click()
   await labelFilter.click()
-  assert.equal(await page.getByRole('option', { name: '已验证', exact: true }).locator('.gitea-label').evaluate(el => getComputedStyle(el).backgroundColor), 'rgb(0, 170, 0)')
-  await page.getByRole('option', { name: '已验证', exact: true }).click()
-  assert.equal(await labelFilter.locator('.gitea-label').evaluate(el => getComputedStyle(el).backgroundColor), 'rgb(0, 170, 0)')
+  assert.equal(await labelFilter.getByRole('option', { name: '已验证', exact: true }).locator('.gitea-label').evaluate(el => getComputedStyle(el).backgroundColor), 'rgb(0, 170, 0)')
+  await labelFilter.getByRole('option', { name: '已验证', exact: true }).click()
+  assert.equal(await labelFilter.locator('.el-select__selected-item .gitea-label').evaluate(el => getComputedStyle(el).backgroundColor), 'rgb(0, 170, 0)')
   await page.locator('.tree-node.issue[data-issue-number="3"]').waitFor({ state: 'hidden' })
   assert.equal(await page.locator('.tree-node.issue').count(), 2)
   assert.match(await page.locator('.tree-panel .panel-heading').innerText(), /2 项工作内容/)
   await labelFilter.hover(); await labelFilter.locator('.el-select__clear').click()
   await labelFilter.click()
-  await page.getByRole('option', { name: '无标签', exact: true }).click()
+  await labelFilter.getByRole('option', { name: '无标签', exact: true }).click()
   await page.keyboard.press('Escape')
   await firstIssue.waitFor({ state: 'hidden' })
   assert.equal(await page.locator('.tree-node.issue').count(), 1)
@@ -1182,6 +1191,7 @@ async function runWorkflows() {
   await page.waitForFunction(() => document.querySelectorAll('.el-message').length === 0)
   await labelFilter.hover()
   await labelFilter.locator('.el-select__clear').click()
+  await labelTrigger.click()
   await firstIssue.waitFor()
   assert.equal(await page.locator('.tree-node.issue').count(), 3)
   const tabStorageKey = 'gitea-task-flow.detail-tabs.' + JSON.stringify([`http://127.0.0.1:${mock.address().port}`, user.id])
@@ -1362,12 +1372,14 @@ async function runWorkflows() {
   await manager.waitFor({ state: 'hidden' })
   await firstIssue.locator('.tree-label').getByText('已验收', { exact: true }).waitFor()
   await page.locator('.detail-panel').getByText('已验收', { exact: true }).waitFor()
+  await labelTrigger.click()
   await labelFilter.click()
-  await page.getByRole('option', { name: '已验收', exact: true }).click()
+  await labelFilter.getByRole('option', { name: '已验收', exact: true }).click()
   assert.equal(await page.locator('.tree-node.issue').count(), 2)
   await page.mouse.move(10, 300)
   await page.waitForFunction(() => document.querySelectorAll('.el-message').length === 0)
   await labelFilter.hover(); await labelFilter.locator('.el-select__clear').click()
+  await labelTrigger.click()
   // New issue image drafts must survive a failed upload without creating twice.
   await page.getByRole('button', { name: '新建工作内容', exact: true }).click()
   const imageEditor = page.getByRole('dialog', { name: '新建工作内容', exact: true })
