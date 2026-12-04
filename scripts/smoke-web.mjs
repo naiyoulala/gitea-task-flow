@@ -1286,7 +1286,7 @@ async function runWorkflows() {
     commentFiles.set(uuid, { bytes: commentBytes, type: 'image/png' })
     return attachment
   })
-  comments.push({ id: 9001, user: pinyinUser, body: 'Gitea 评论附件验证\n' + commentAssets.map(asset => `![${asset.name}](${asset.browser_download_url})`).join('\n'), assets: commentAssets, created_at: new Date().toISOString(), updated_at: new Date().toISOString() })
+  comments.push({ id: 9001, user: pinyinUser, body: `Gitea 评论附件验证\n![image.png](${commentAssets[0].browser_download_url})\n![image.png](attachments/${commentAssets[1].uuid})`, assets: commentAssets, created_at: new Date().toISOString(), updated_at: new Date().toISOString() })
   const uuid = 'abcdef12-1234-1234-1234-000000000003'
   const bytes = Buffer.from('mock service log')
   const logFile = { id: 9003, uuid, name: 'service.log', size: bytes.length, browser_download_url: `http://127.0.0.1:${mock.address().port}/attachments/${uuid}` }

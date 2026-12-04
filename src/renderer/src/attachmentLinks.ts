@@ -2,6 +2,19 @@ import { fromMarkdown } from 'mdast-util-from-markdown'
 import type { Nodes } from 'mdast'
 import type { Attachment } from '../../shared/types'
 
+/** Gitea's editor also writes attachment paths relative to the installation root. */
+export function resolveMarkdownAttachment(src: string, serverUrl?: string, documentUrl?: string) {
+  if (!src || !serverUrl) return
+  try {
+    const root = new URL(serverUrl.replace(/\/$/, '') + '/')
+    const directory = new URL('attachments/', root)
+    const url = new URL(src, src.startsWith('attachments/') ? root : documentUrl || root)
+    if (url.origin !== directory.origin || url.username || url.password || !url.pathname.startsWith(directory.pathname)) return
+    const uuid = url.pathname.slice(directory.pathname.length)
+    if (/^[a-f\d]{8}-[a-f\d]{4}-[a-f\d]{4}-[a-f\d]{4}-[a-f\d]{12}$/i.test(uuid)) return { uuid, href: url.href }
+  } catch { /* Other Markdown URLs use normal document-relative resolution. */ }
+}
+
 function urlKey(url: string, base?: string): string | undefined {
   try {
     const target = new URL(url, base)
