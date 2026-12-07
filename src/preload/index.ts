@@ -28,6 +28,7 @@ const api: TaskFlowApi = {
   },
   issueWindowMetadata: context => ipcRenderer.invoke('taskflow:issueWindowMetadata', context),
   saveDashboardImage: dataUrl => ipcRenderer.invoke('taskflow:saveDashboardImage', dataUrl),
+  saveDashboardMarkdown: markdown => ipcRenderer.invoke('taskflow:saveDashboardMarkdown', markdown),
   setZoom: percent => ipcRenderer.invoke('taskflow:setZoom', percent),
   config: () => ipcRenderer.invoke('taskflow:config'),
   testConnection: input => ipcRenderer.invoke('taskflow:testConnection', input),

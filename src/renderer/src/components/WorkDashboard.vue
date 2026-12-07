@@ -11,6 +11,8 @@ import IssueDeadline from './IssueDeadline.vue'
 import { labelStyle } from '../labelColors'
 import { useWorkspace, unwrap } from '../store'
 import { dashboardJpeg } from '../dashboardImage'
+import { dashboardMarkdown } from '../dashboardMarkdown'
+import { vDashboardMasonry } from '../dashboardMasonry'
 
 const props = defineProps<{ tree: TreeNode[]; today: Date; projects: ProjectOption[]; projectKeys: string[]; pending: boolean }>()
 const emit = defineEmits<{
@@ -21,16 +23,19 @@ const emit = defineEmits<{
 const store = useWorkspace()
 const todayDate = computed(() => localDay(props.today))
 const dashboardElement = ref<HTMLElement>()
-const exporting = ref(false)
-async function exportImage(): Promise<void> {
+const exporting = ref<'md' | 'jpg'>()
+async function exportDashboard(format: 'md' | 'jpg'): Promise<void> {
   if (exporting.value || props.pending || !dashboardElement.value) return
-  exporting.value = true
+  exporting.value = format
   try {
-    const dataUrl = await dashboardJpeg(dashboardElement.value)
-    const saved = unwrap(await window.taskflow.saveDashboardImage(dataUrl))
-    if (saved) ElMessage.success(__WEB_APP__ ? '看板图片已生成，请在浏览器下载中查看。' : '看板图片已保存')
+    const markdown = format === 'md'
+    const saved = markdown
+      ? unwrap(await window.taskflow.saveDashboardMarkdown(dashboardMarkdown(layout.value, change)))
+      : unwrap(await window.taskflow.saveDashboardImage(await dashboardJpeg(dashboardElement.value)))
+    const name = markdown ? '看板 Markdown' : '看板图片'
+    if (saved) ElMessage.success(__WEB_APP__ ? `${name}已生成，请在浏览器下载中查看。` : `${name}已保存`)
   } catch (error) { ElMessage.error((error as Error).message || '导出失败，请重试。') }
-  finally { exporting.value = false }
+  finally { exporting.value = undefined }
 }
 // Reuse the directory's filtered nodes and ordering, including repository-qualified keys.
 const layout = computed(() => dashboardGroups(props.tree))
@@ -54,7 +59,8 @@ function projectChanged(value: unknown): void {
         <el-select :model-value="projectKeys" multiple collapse-tags collapse-tags-tooltip filterable clearable placeholder="全部项目" aria-label="看板筛选项目" @update:model-value="projectChanged">
           <el-option v-for="project in props.projects" :key="project.key" :label="project.title" :value="project.key"/>
         </el-select>
-        <el-button :icon="Download" :loading="exporting" :disabled="pending || !issues.length" @click="exportImage">导出 JPEG</el-button>
+        <el-button :icon="Download" :loading="exporting === 'md'" :disabled="pending || !issues.length || !!exporting" @click="exportDashboard('md')">导出Markdown</el-button>
+        <el-button :icon="Download" :loading="exporting === 'jpg'" :disabled="pending || !issues.length || !!exporting" @click="exportDashboard('jpg')">导出 JPEG</el-button>
         <el-button :icon="ArrowLeft" @click="emit('back')">返回工作目录</el-button>
       </div>
     </div>
@@ -65,7 +71,7 @@ function projectChanged(value: unknown): void {
       <span>{{ projects.length }} 个项目 · {{ groups.length }} 个里程碑分组</span>
       <span class="dashboard-sync">{{ store.syncedAt ? `更新于 ${store.syncedAt}` : '等待同步' }}</span>
     </div>
-    <div v-if="groups.length" class="dashboard-grid">
+    <div v-if="groups.length" v-dashboard-masonry class="dashboard-grid">
       <section v-for="project in projects" :key="project.key" class="dashboard-group" :data-project-key="project.key">
         <header class="dashboard-group-heading">
           <div v-if="project.repo" class="dashboard-repo">{{ project.repo }}</div>
@@ -105,8 +111,8 @@ function projectChanged(value: unknown): void {
 .dashboard-summary > span { display: inline-flex; align-items: center; gap: 6px; }
 .dashboard-summary strong { font-size: 20px; color: var(--tf-text); font-weight: 600; }
 .dashboard-sync { margin-left: auto; flex-shrink: 0; white-space: nowrap; color: var(--tf-muted); }
-.dashboard-grid { columns: 320px; column-gap: 14px; }
-.dashboard-group { break-inside: avoid; margin-bottom: 14px; border: 1px solid var(--tf-border); border-radius: 8px; background: var(--tf-surface); overflow: hidden; }
+.dashboard-grid { display: grid; align-items: start; column-gap: 14px; }
+.dashboard-group { grid-row: 1; border: 1px solid var(--tf-border); border-radius: 8px; background: var(--tf-surface); overflow: hidden; }
 .dashboard-group-heading { padding: 12px; border-bottom: 1px solid var(--tf-divider); background: var(--tf-surface-soft); }
 .dashboard-repo { margin-bottom: 5px; color: var(--tf-muted); font-size: 11px; overflow-wrap: anywhere; }
 .dashboard-group h2, .dashboard-group h3 { display: flex; align-items: center; gap: 7px; margin: 0; font-size: 14px; font-weight: 600; overflow-wrap: anywhere; }

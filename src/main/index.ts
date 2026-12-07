@@ -14,7 +14,7 @@ import { watchIssueClipboard } from './issueClipboard'
 import type { ConnectionInput, Context, Result } from '../shared/types'
 import { issueWindowHash, type IssueWindowTarget } from '../shared/issueWindow'
 import { isZoomPercent } from '../shared/zoom'
-import { saveDashboardImage } from './dashboardExport'
+import { saveDashboardImage, saveDashboardMarkdown } from './dashboardExport'
 import { attachmentFilename, saveAttachmentFile } from './attachmentDownload'
 import icon from '../renderer/public/icon.png?asset'
 
@@ -197,6 +197,7 @@ void app.whenReady().then(async () => {
       sender.webContents.setZoomFactor(percent / 100)
     },
     saveDashboardImage,
+    saveDashboardMarkdown,
     saveIssueAttachment: async (sender: BrowserWindow, context: Context, number: number, uuid: string) => {
       const attachment = await backend.prepareIssueAttachment(context, number, uuid)
       const { canceled, filePath } = await dialog.showSaveDialog(sender, {

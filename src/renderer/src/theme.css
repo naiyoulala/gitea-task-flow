@@ -101,11 +101,16 @@ html.dark {
 
 * { scrollbar-color: var(--tf-scrollbar) transparent; }
 .header-right .clear-filters {
-  --el-button-bg-color: var(--tf-new-bg);
-  --el-button-hover-bg-color: var(--tf-new-hover);
-  --el-button-active-bg-color: var(--tf-new-hover);
+  --el-button-bg-color: transparent;
+  --el-button-hover-bg-color: transparent;
+  --el-button-active-bg-color: transparent;
+  --el-button-disabled-bg-color: transparent;
+  --el-button-border-color: var(--tf-new-accent);
+  --el-button-hover-border-color: var(--tf-new-accent);
+  --el-button-active-border-color: var(--tf-new-accent);
+  --el-button-disabled-border-color: var(--tf-new-badge);
+  --el-button-outline-color: var(--tf-new-accent);
   --el-button-hover-text-color: var(--tf-new-text);
-  --el-button-hover-border-color: var(--tf-new-badge);
 }
 .filter-active :is(.el-input__wrapper, .el-select__wrapper):not(.assignee-select *),
 .filter-active .label-filter-trigger,

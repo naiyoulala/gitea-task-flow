@@ -163,6 +163,18 @@ try {
   await waitCount(openIssues.length)
   const projectBlocks = page.locator('.dashboard-group')
   assert.equal(await projectBlocks.count(), 4)
+  for (const [width, columns] of [[1602, 4], [1050, 3], [600, 1]]) {
+    await page.setViewportSize({ width, height: 960 })
+    await page.waitForFunction(count => new Set([...document.querySelectorAll('.dashboard-group')].map(block => block.offsetLeft)).size === count, columns)
+    const positions = await projectBlocks.evaluateAll(blocks => blocks.map(block => ({ left: block.offsetLeft, top: block.offsetTop, height: block.offsetHeight })))
+    const bottoms = new Map(positions.slice(0, columns).map(card => [card.left, card.top + card.height]))
+    for (const card of positions.slice(columns)) {
+      assert.equal(card.top, Math.min(...bottoms.values()) + 14)
+      assert.equal(card.top, bottoms.get(card.left) + 14)
+      bottoms.set(card.left, card.top + card.height)
+    }
+  }
+  await page.setViewportSize({ width: 1440, height: 960 })
   for (const repository of repositories) for (const project of projects) {
     const block = page.locator(`.dashboard-group[data-project-key="${repository.full_name}:p:${project.id}"]`)
     const expected = snapshots[repository.full_name].issues.filter(issue => issue.state === 'open' && issue.project_id === project.id)
@@ -338,6 +350,13 @@ try {
   await toggle.click()
   await waitCount(snapshots['test/beta'].issues.filter(issue => issue.state === 'open' && issue.project_id === 1).length)
   assert.ok((await cards.evaluateAll(nodes => nodes.map(node => node.dataset.repo))).every(repo => repo === 'test/beta'))
+  const markdownButton = page.getByRole('button', { name: '导出Markdown', exact: true })
+  const [markdownDownload] = await Promise.all([page.waitForEvent('download'), markdownButton.click()])
+  assert.match(markdownDownload.suggestedFilename(), /^数据看板-\d{8}-\d{6}\.md$/)
+  const markdown = await readFile(await markdownDownload.path(), 'utf8')
+  assert.ok(markdown.includes('仓库：test/beta'))
+  assert.ok(!markdown.includes('test/alpha'))
+  assert.deepEqual([...markdown.matchAll(/^- #(\d+) /gm)].map(match => match[1]), await cards.evaluateAll(nodes => nodes.map(node => node.dataset.issueNumber)))
   await clearSelect('.dashboard-actions .el-select')
   await page.locator('.dashboard-actions .el-select').click()
   await page.getByRole('listbox', { name: '看板筛选项目', exact: true }).getByRole('option', { name: 'alpha-交付协作', exact: true }).click()
@@ -348,6 +367,7 @@ try {
   await page.getByText('没有符合筛选的工作内容，可调整顶部筛选或项目范围', { exact: true }).waitFor()
   await waitCount(0)
   assert.equal(await page.getByRole('button', { name: '导出 JPEG', exact: true }).isDisabled(), true)
+  assert.equal(await markdownButton.isDisabled(), true)
   await search.fill('接口联调')
   await waitCount(snapshots['test/alpha'].issues.filter(issue => issue.state === 'open' && issue.project_id === 2 && issue.title.includes('接口联调')).length)
   await search.fill('')

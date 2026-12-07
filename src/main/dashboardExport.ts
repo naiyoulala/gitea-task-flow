@@ -1,7 +1,18 @@
 import { dialog, nativeImage, type BrowserWindow } from 'electron'
 import { writeFile } from 'node:fs/promises'
-import { dashboardImageName, dashboardJpegBytes } from '../shared/dashboardExport'
+import { dashboardExportName, dashboardImageName, dashboardJpegBytes } from '../shared/dashboardExport'
 import { ApiError } from './api'
+
+export async function saveDashboardMarkdown(window: BrowserWindow, markdown: unknown): Promise<boolean> {
+  if (typeof markdown !== 'string' || !markdown.trim()) throw new ApiError('VALIDATION', '看板内容为空或格式无效。')
+  const result = await dialog.showSaveDialog(window, {
+    title: '导出数据看板', defaultPath: dashboardExportName('md'), filters: [{ name: 'Markdown 文档', extensions: ['md'] }]
+  })
+  if (result.canceled || !result.filePath) return false
+  try { await writeFile(result.filePath, markdown, 'utf8') }
+  catch { throw new ApiError('EXPORT', 'Markdown 保存失败，请检查保存位置的权限或磁盘空间后重试。') }
+  return true
+}
 
 export async function saveDashboardImage(window: BrowserWindow, dataUrl: unknown): Promise<boolean> {
   let bytes: Uint8Array

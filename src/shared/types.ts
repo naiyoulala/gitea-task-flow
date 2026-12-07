@@ -62,6 +62,7 @@ export interface TaskFlowApi {
   issuePreview(context: Context, number: number): Promise<Result<Pick<Issue, 'title' | 'body' | 'html_url'>>>
   issueWindowMetadata(context: Context): Promise<Result<Omit<Snapshot, 'issues'>>>
   saveDashboardImage(dataUrl: string): Promise<Result<boolean>>
+  saveDashboardMarkdown(markdown: string): Promise<Result<boolean>>
   setZoom(percent: number): Promise<Result<void>>
   config(): Promise<Result<PublicConfig>>
   testConnection(input: ConnectionInput): Promise<Result<{ user: User; repositories: Repository[] }>>

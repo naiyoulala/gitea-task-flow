@@ -11,7 +11,7 @@ const styleProperties = [
   'font-family', 'font-size', 'font-weight', 'font-style', 'line-height', 'letter-spacing',
   'text-align', 'text-decoration', 'white-space', 'word-break', 'overflow-wrap', 'vertical-align',
   'flex-direction', 'flex-wrap', 'flex-grow', 'flex-shrink', 'flex-basis', 'align-items', 'align-self', 'justify-content', 'gap',
-  'column-width', 'column-count', 'column-gap', 'column-fill', 'break-inside',
+  'grid-template-columns', 'grid-column-start', 'grid-row-start', 'column-gap',
   'list-style', 'fill', 'stroke', 'stroke-width', 'stroke-linecap', 'stroke-linejoin'
 ]
 

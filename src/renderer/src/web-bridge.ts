@@ -4,10 +4,24 @@ import { readBaseline, readProfile, saveBaselines, savedPassword, saveProfile } 
 import { isZoomPercent } from '../../shared/zoom'
 import { applyWebZoom } from './zoom'
 import { issueWindowHash } from '../../shared/issueWindow'
-import { dashboardImageName, dashboardJpegBytes } from '../../shared/dashboardExport'
+import { dashboardExportName, dashboardImageName, dashboardJpegBytes } from '../../shared/dashboardExport'
 import { formatMcpReference } from '../../shared/mcpReference'
 import { attachmentFilename } from '../../shared/attachments'
 import { ElMessage, ElMessageBox } from 'element-plus'
+
+function downloadDashboard(blob: Blob, filename: string) {
+  const url = URL.createObjectURL(blob)
+  const link = document.createElement('a')
+  try {
+    link.href = url
+    link.download = filename
+    document.body.appendChild(link)
+    link.click()
+  } finally {
+    link.remove()
+    setTimeout(() => URL.revokeObjectURL(url), 60_000)
+  }
+}
 
 let scopes: Record<string, string> = {}
 let revisions: Record<string, number> = {}
@@ -159,16 +173,17 @@ const api: TaskFlowApi = {
   },
   issueWindowMetadata: context => call('issueWindowMetadata', context),
   saveDashboardImage: async dataUrl => {
-    let url: string | undefined
     try {
       const bytes = dashboardJpegBytes(dataUrl)
-      url = URL.createObjectURL(new Blob([new Uint8Array(bytes)], { type: 'image/jpeg' }))
-      const link = document.createElement('a')
-      link.href = url; link.download = dashboardImageName()
-      document.body.appendChild(link); link.click(); link.remove()
+      downloadDashboard(new Blob([new Uint8Array(bytes)], { type: 'image/jpeg' }), dashboardImageName())
       return { ok: true, data: true }
     } catch { return { ok: false, error: { code: 'EXPORT', message: '图片下载失败，请缩小筛选范围或检查浏览器下载设置后重试。' } } }
-    finally { if (url) { const downloadUrl = url; setTimeout(() => URL.revokeObjectURL(downloadUrl), 60_000) } }
+  },
+  saveDashboardMarkdown: async markdown => {
+    try {
+      downloadDashboard(new Blob([markdown], { type: 'text/markdown;charset=utf-8' }), dashboardExportName('md'))
+      return { ok: true, data: true }
+    } catch { return { ok: false, error: { code: 'EXPORT', message: 'Markdown 下载失败，请检查浏览器下载设置后重试。' } } }
   },
   setZoom: async percent => {
     if (!isZoomPercent(percent)) return { ok: false, error: { code: 'VALIDATION', message: '不支持的界面缩放比例。' } }
