@@ -25,7 +25,7 @@ it('重启按账号及仓库组合恢复全部筛选，加载失败和退出都�
   const initial = await start()
   const defaults = JSON.parse(JSON.stringify(initial.filters))
   const filters = { search: '#123', searchMode: 'exact', projectKeys: ['team/repo:p:1'], milestoneKeys: ['team/repo:10'],
-    labelKeys: ['team/repo:1'], excludedLabelKeys: ['team/other:1'], assignees: ['test'], onlyMine: true, deadline: 'today' }
+    labelKeys: ['team/repo:1'], excludedLabelKeys: ['team/other:1'], assignees: ['test'], onlyMine: true, showEmptyGroups: true, deadline: 'today' }
   const range = { since: '2026-11-01T00:00:00.000Z', before: '2026-11-30T23:59:59.999Z' }
   Object.assign(initial.filters, filters)
   await initial.refresh('closed', range)

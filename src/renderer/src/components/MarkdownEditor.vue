@@ -8,26 +8,62 @@ import { history } from '@milkdown/kit/plugin/history'
 import { TextSelection } from '@milkdown/kit/prose/state'
 import type { EditorView } from '@milkdown/kit/prose/view'
 import { insert, replaceAll } from '@milkdown/kit/utils'
+import { getCursorPosition } from 'element-plus/es/components/mention/src/helper'
 import '@milkdown/kit/prose/view/style/prosemirror.css'
 import MarkdownBody from './MarkdownBody.vue'
+import MentionPicker from './MentionPicker.vue'
+import { webZoomFactor } from '../zoom'
 
 const props = defineProps<{ modelValue: string; label: string; placeholder: string; disabled?: boolean; baseUrl?: string; issueNumber?: number }>()
 const emit = defineEmits<{ 'update:modelValue': [string]; files: [File[]] }>()
 const host = ref<HTMLDivElement>(), ready = ref(false)
 const source = ref<HTMLTextAreaElement>()
+const mentions = ref<InstanceType<typeof MentionPicker>>()
 const modes = ['可视化编辑', '源码', '预览'] as const
 const mode = ref<typeof modes[number]>('可视化编辑')
 let editor: Editor | undefined
 let markdown = ''
 let replacing = false
 
+function visualMentions(view: EditorView) {
+  const { selection } = view.state
+  const { $from, from } = selection
+  if (!view.hasFocus() || !selection.empty || $from.parent.type.spec.code || $from.marks().some(mark => mark.type.spec.code || mark.type.name === 'link')) {
+    return mentions.value?.close()
+  }
+  const before = $from.parent.textBetween(0, $from.parentOffset, '', '\n')
+  mentions.value?.update(view.dom, before, () => view.coordsAtPos(from), (length, text) => {
+    if (props.disabled || view.isDestroyed || !view.state.selection.eq(selection)) return
+    view.dispatch(view.state.tr.insertText(text, from - length, from).scrollIntoView())
+    view.focus()
+  })
+}
+
+function sourceInput() {
+  const input = source.value!
+  emit('update:modelValue', input.value)
+  const end = input.selectionStart
+  if (end !== input.selectionEnd) return mentions.value?.close()
+  mentions.value?.update(input, input.value.slice(0, end), () => {
+    const rect = input.getBoundingClientRect(), cursor = getCursorPosition(input), scale = webZoomFactor()
+    const top = rect.top + cursor.top * scale
+    return { left: rect.left + cursor.left * scale, top, bottom: top + cursor.height * scale }
+  }, (length, text) => {
+    if (props.disabled || input.selectionStart !== end || input.selectionEnd !== end) return
+    input.setRangeText(text, end - length, end, 'end')
+    emit('update:modelValue', input.value)
+  })
+}
+
 function syncModel(value: string): void {
   if (mode.value !== '可视化编辑' || !ready.value || value === markdown) return
+  mentions.value?.close()
   markdown = value
   replacing = true
   try { editor?.action(replaceAll(value, true)) } finally { replacing = false }
 }
 watch([() => props.modelValue, mode], ([value]) => syncModel(value))
+watch([mode, () => props.disabled], () => mentions.value?.close())
 watch(() => props.disabled, () => {
   if (ready.value) editor?.action(ctx => ctx.get(editorViewCtx).setProps({ editable: () => !props.disabled }))
 })
@@ -55,9 +91,14 @@ onMounted(async () => {
         }
       },
       dispatchTransaction(this: EditorView, transaction) {
-        const previous = this.state.doc
+        const previous = this.state
         this.updateState(this.state.apply(transaction))
-        if (!ready.value || mode.value !== '可视化编辑' || replacing || previous.eq(this.state.doc)) return
+        if (!ready.value || mode.value !== '可视化编辑' || replacing) return
+        if (previous.doc.eq(this.state.doc)) {
+          if (!previous.selection.eq(this.state.selection)) mentions.value?.close()
+          return
+        }
+        visualMentions(this)
         // Publish synchronously so an immediate save includes the last keystroke.
         const doc = this.state.doc
         markdown = doc.childCount === 1 && doc.firstChild?.type.name === 'paragraph' && !doc.firstChild.content.size
@@ -125,13 +166,15 @@ function receiveFiles(event: ClipboardEvent | DragEvent): void {
 defineExpose({ attachmentInserter, focus, ready: computed(() => ready.value && mode.value !== '预览') })
 </script>
 <template>
-  <div class="md-editor" :class="{ 'is-disabled': disabled }">
+  <div class="md-editor" :class="{ 'is-disabled': disabled }" @keydown.capture="mentions?.keydown($event)"
+    @focusout="mentions?.close()" @mousedown="mentions?.close()">
+    <MentionPicker ref="mentions" :issue-number="issueNumber"/>
     <div class="md-modes" role="group" :aria-label="label + '显示模式'">
       <button v-for="item in modes" :key="item" type="button" :disabled="disabled || !ready" :aria-pressed="mode === item" @click="mode = item">{{ item }}</button>
     </div>
     <div v-show="mode === '可视化编辑'" ref="host" class="md-content" @paste.capture="receiveFiles" @drop.capture="receiveFiles" @dragover.prevent @click.capture="($event.target as Element).closest('a') && $event.preventDefault()"></div>
     <textarea v-if="mode === '源码'" ref="source" class="md-source" :value="modelValue" :aria-label="label + ' Markdown 源码'" :placeholder="placeholder" :disabled="disabled"
-      @input="emit('update:modelValue', ($event.target as HTMLTextAreaElement).value)" @paste.capture="receiveFiles" @drop.capture="receiveFiles" @dragover.prevent></textarea>
+      @input="sourceInput" @paste.capture="receiveFiles" @drop.capture="receiveFiles" @dragover.prevent></textarea>
     <div v-if="mode === '预览'" class="md-preview" role="region" :aria-label="label + '预览'">
       <MarkdownBody v-if="modelValue.trim()" :text="modelValue" :base-url="baseUrl" :issue-number="issueNumber"/>
       <span v-else class="muted">暂无内容</span>

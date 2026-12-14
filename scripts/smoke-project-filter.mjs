@@ -25,7 +25,8 @@ try {
     const page = await browser.newPage({ viewport: { width: 1210, height: 871 } })
     let titleLookups = 0
     page.on('pageerror', error => errors.push(error.message))
-    const snapshots = Object.fromEntries(repositories.map(repository => [repository.full_name, { repository, projects, milestones: [], assignees: [user], labels: [],
+    const snapshots = Object.fromEntries(repositories.map(repository => [repository.full_name, { repository, projects, assignees: [user], labels: [],
+      milestones: Array.from({ length: 32 }, (_, index) => ({ id: index + 1, title: `${repository.name} 阶段 ${index + 1}`, state: 'open' })),
       issues: Array.from({ length: size }, (_, index) => ({ id: index + 1, number: index + 1, title: `${repository.name} 工作 ${index + 1}`, body: '正文', project_id: [0, 2, 1, 99][index % 4], milestone: null, state: 'open', assignees: [user], labels: [], user, comments: 0, created_at: '2026-11-13T00:00:00Z', updated_at: '2026-11-13T00:00:00Z', due_date: null, html_url: `https://example.test/${repository.full_name}/issues/${index + 1}` })) }]))
     // Alpha returns the 28.4 issue shape, including a project shared with another group.
     for (const issue of snapshots['test/alpha'].issues) {
@@ -51,6 +52,11 @@ try {
     await page.goto(previewUrl)
     await page.locator('.tree-node.issue').first().waitFor()
     assert.equal(await page.locator('.detail-tabs').count(), 0)
+    const locate = page.getByRole('button', { name: '定位当前工作', exact: true })
+    const expand = page.getByRole('button', { name: '一键展开', exact: true })
+    const collapse = page.getByRole('button', { name: '一键折叠', exact: true })
+    assert.ok(await locate.isDisabled())
+    assert.equal(await expand.evaluate(el => el.nextElementSibling?.getAttribute('aria-label')), '定位当前工作')
     const picker = page.getByRole('combobox', { name: '筛选项目', exact: true })
     const wrapper = page.locator('.tree-project-filter .el-select')
     const options = page.locator('.el-select-dropdown:visible .el-select-dropdown__item:visible')
@@ -79,11 +85,44 @@ try {
       if (await wrapper.locator('.el-select__clear').isVisible()) await wrapper.locator('.el-select__clear').click()
       await wrapper.click(); await page.getByRole('option', { name, exact: true }).click(); await page.keyboard.press('Escape')
     }
+    if (size === 4) {
+      // Few issues, but the repository milestones under each project require a virtual tree.
+      await wrapper.hover()
+      await wrapper.locator('.el-select__clear').click()
+      await page.getByRole('button', { name: '显示空项目和空里程碑' }).click()
+      await page.locator('.tree-scroll.virtualized .tree-node.milestone').first().waitFor()
+      for (const repo of repositories) {
+        await select(repo.name + '-空项目')
+        const groups = page.locator('.tree-scroll:not(.virtualized) .tree-node.milestone')
+        await groups.first().waitFor()
+        assert.equal(await groups.count(), 32)
+        assert.ok(await groups.evaluateAll((nodes, name) => nodes.every(node => node.title.startsWith(name + ' 阶段 ')), repo.name))
+      }
+      await page.getByRole('button', { name: '清除所有筛选' }).click()
+      await page.locator('.tree-node.issue').first().waitFor()
+    }
     await select('alpha-同名项目')
     await page.locator('.tree-node.issue').first().click()
-    await page.getByRole('button', { name: '编辑所属项目' }).getByText('同名项目、另一个项目', { exact: true }).waitFor()
+    const editProjects = page.getByRole('button', { name: '编辑所属项目' })
+    await editProjects.getByText('同名项目、另一个项目', { exact: true }).waitFor()
+    // The mock rejects any save. Re-selecting the same projects in reverse order must be a no-op.
+    await editProjects.click()
+    const actions = page.locator('.metadata-actions')
+    await actions.getByRole('button', { name: '清空' }).click()
+    for (const name of ['另一个项目', '同名项目']) await page.getByRole('option', { name, exact: true }).click()
+    await actions.getByRole('button', { name: '完成' }).click()
+    await editProjects.getByText('同名项目、另一个项目', { exact: true }).waitFor()
     await page.locator('.comment-editor .ProseMirror').fill('保留这份评论草稿')
+    await collapse.click()
+    await page.locator('.tree-node.issue').first().waitFor({ state: 'hidden' })
+    await locate.click()
+    await page.locator('.is-current:focus .tree-node.issue[data-repo="test/alpha"]').waitFor({ timeout: 5000 })
+    assert.equal(await page.locator('.tree-node.milestone:visible').count(), 1)
+    await expand.click()
     await select('beta-同名项目')
+    await locate.click()
+    await page.getByText('当前工作不在目录中，请检查筛选条件。', { exact: true }).waitFor()
+    assert.equal(await page.locator('.is-current .tree-node.issue[data-repo="test/beta"]').count(), 0)
     assert.equal(await page.locator('.comment-editor .ProseMirror').textContent(), '保留这份评论草稿')
     await page.getByText('此工作内容不符合当前筛选条件，已从左侧目录隐藏。', { exact: true }).waitFor()
     await page.evaluate(() => document.documentElement.classList.add('dark'))
@@ -122,6 +161,27 @@ try {
     const openTarget = page.getByRole('menuitem', { name: '新标签页打开', exact: true })
     await openTarget.click()
     await page.getByRole('heading', { name: `beta 工作 ${targetNumber}`, exact: true }).waitFor()
+    // A separate tab can belong to another repository with the same issue number.
+    await collapse.click()
+    await target.waitFor({ state: 'hidden' })
+    await locate.click()
+    const located = page.locator(`.is-current:focus .tree-node.issue[data-repo="test/beta"][data-issue-number="${targetNumber}"]`)
+    const checkHighlight = async () => {
+      await located.waitFor({ timeout: 5000 })
+      assert.ok(await located.evaluate(el => el.closest('.el-tree-node__content').getAnimations()
+        .some(animation => animation.id === 'locate-current-issue' && animation.playState === 'running')))
+    }
+    await checkHighlight()
+    if (size === 160) {
+      await page.keyboard.press('End')
+      await located.waitFor({ state: 'hidden' })
+    }
+    await locate.click()
+    await checkHighlight()
+    await located.evaluate(el => el.closest('.el-tree-node__content').getAnimations().find(a => a.id === 'locate-current-issue').finished)
+    assert.ok(await located.isVisible())
+    assert.equal(await page.getByRole('tab', { selected: true }).innerText(), `#${targetNumber} beta 工作 ${targetNumber}`)
+    await expand.click()
     await detailCopy.click()
     assert.equal(await page.evaluate(() => window.copiedIssueUrl), treeMcpText)
     await target.click({ button: 'right' })
@@ -250,6 +310,7 @@ try {
       const pinnedTitle = await buttons.nth(2).innerText()
       await buttons.nth(2).click({ button: 'right' })
       await page.getByRole('menuitem', { name: '固定', exact: true }).click()
+      await page.getByRole('menuitem', { name: '关闭所有标签页', exact: true }).waitFor({ state: 'hidden' })
       assert.equal(await buttons.nth(1).innerText(), pinnedTitle)
       await page.locator('.comment-editor .ProseMirror').fill('批量关闭前保护草稿')
       await buttons.last().click({ button: 'right' })

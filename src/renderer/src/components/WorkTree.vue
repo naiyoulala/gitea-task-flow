@@ -11,10 +11,10 @@ import { localDay } from '../../../shared/dates'
 import IssueDeadline from './IssueDeadline.vue'
 import BatchIssueActions from './BatchIssueActions.vue'
 import { useWorkspace } from '../store'
-import { labelStyle } from '../labelColors'
+import TreeIssueLabels from './TreeIssueLabels.vue'
 import { textSearchKeys, matchesText } from '../textSearch'
 
-const props = defineProps<{ tree: TreeNode[]; today: Date; projects: ProjectOption[]; projectKeys: string[]; pending: boolean; active?: boolean; prepareBatch: () => Promise<boolean> }>()
+const props = defineProps<{ tree: TreeNode[]; currentIssue?: { repo: string; number: number }; today: Date; projects: ProjectOption[]; projectKeys: string[]; pending: boolean; active?: boolean; prepareBatch: () => Promise<boolean> }>()
 const emit = defineEmits<{
   'update:projectKeys': [value: string[]]
   select: [node: TreeNode]
@@ -78,19 +78,38 @@ function changeTitle(node: TreeNode): string {
 }
 const todayDate = computed(() => localDay(props.today))
 const treeRef = ref<TreeInstance | TreeV2Instance>()
-const virtualized = computed(() => Object.values(store.workspaces).reduce((sum, workspace) => sum + workspace.snapshot.issues.length, 0) > 300)
 const virtualTree = () => treeRef.value as TreeV2Instance | undefined
 const regularTree = () => treeRef.value as TreeInstance | undefined
 const treeHeight = ref(600)
 const currentKey = ref<string>()
 let resizeObserver: ResizeObserver | undefined
 const treeScroll = ref<HTMLElement>()
-async function revealIssue(number: number): Promise<TreeNode | undefined> {
+let locateHighlight: Animation | undefined
+async function waitForExpansion(): Promise<void> {
+  // ElTree defers the expanded state, then changes max-height in the next frame.
   await nextTick()
-  for (const project of props.tree.flatMap(node => node.kind === 'repository' ? node.repo === store.context?.repo ? node.children || [] : [] : [node])) for (const milestone of project.children || []) {
+  do {
+    await new Promise<void>(resolve => requestAnimationFrame(() => resolve()))
+  } while (treeScroll.value?.querySelector('.el-collapse-transition-enter-active'))
+}
+function highlightRow(row: HTMLElement): void {
+  const content = row.querySelector('.el-tree-node__content')
+  if (!content) return
+  locateHighlight?.cancel()
+  const highlight = { boxShadow: 'inset 0 0 0 2px var(--el-color-primary), inset 0 0 0 50px rgb(64 158 255 / 24%)' }
+  const reducedMotion = window.matchMedia('(prefers-reduced-motion: reduce)').matches
+  locateHighlight = content.animate(reducedMotion ? [highlight, highlight] : [
+    highlight, { ...highlight, offset: 0.3 }, { boxShadow: getComputedStyle(content).boxShadow }
+  ], { id: 'locate-current-issue', duration: 1400, easing: 'ease-out' })
+}
+async function revealIssue(number: number, repo = store.context?.repo, highlight = false): Promise<TreeNode | undefined> {
+  const previousFocus = document.activeElement
+  await nextTick()
+  const repository = props.tree.find(node => node.kind === 'repository' && node.repo === repo)
+  const projects = repository?.children ?? (repo === store.context?.repo ? props.tree : [])
+  for (const project of projects) for (const milestone of project.children || []) {
     const issue = milestone.children?.find(node => node.issueNumber === number)
     if (!issue) continue
-    const repository = props.tree.find(node => node.kind === 'repository' && node.repo === store.context?.repo)
     for (const branch of [...(repository ? [repository] : []), project, milestone]) {
       expanded.set(branch.key, true)
       if (!virtualized.value) regularTree()?.getNode(branch.key)?.expand(undefined, false)
@@ -99,11 +118,22 @@ async function revealIssue(number: number): Promise<TreeNode | undefined> {
     currentKey.value = issue.key
     treeRef.value?.setCurrentKey(issue.key)
     await nextTick()
-    if (virtualized.value) { virtualTree()?.scrollToNode(issue.key); await nextTick() }
-    const row = treeScroll.value?.querySelector<HTMLElement>(`[data-issue-number="${number}"][data-repo="${store.context?.repo || ''}"]`)
-    row?.scrollIntoView({ block: 'nearest', inline: 'nearest' })
-    row?.closest<HTMLElement>('[role="treeitem"]')?.focus({ preventScroll: true })
+    if (virtualized.value) {
+      virtualTree()?.scrollToNode(issue.key, highlight ? 'center' : 'auto')
+      await nextTick()
+    } else await waitForExpansion()
+    const row = treeScroll.value?.querySelector<HTMLElement>(`[data-key="${CSS.escape(issue.key)}"]`)
+    if (!row || currentKey.value !== issue.key || (highlight && (props.currentIssue?.repo !== repo || props.currentIssue?.number !== number))) return issue
+    if (!virtualized.value) row.scrollIntoView({ block: highlight ? 'center' : 'nearest', inline: 'nearest' })
+    if (document.activeElement === previousFocus) row.focus({ preventScroll: true })
+    if (highlight) highlightRow(row)
     return issue
+  }
+}
+async function locateCurrentIssue(): Promise<void> {
+  const target = props.currentIssue
+  if (target && !await revealIssue(target.number, target.repo, true)) {
+    ElMessage.info('当前工作不在目录中，请检查筛选条件。')
   }
 }
 defineExpose({ revealIssue })
@@ -137,6 +167,8 @@ function projectChanged(value: unknown): void {
 const expanded = new Map<string, boolean>()
 let expandNewNodes = true
 const branches = computed(() => props.tree.flatMap(node => node.kind === 'repository' ? [node, ...(node.children || []).flatMap(project => [project, ...(project.children || [])])] : [node, ...(node.children || [])]))
+const virtualized = computed(() => Object.values(store.workspaces).reduce((sum, { snapshot }) =>
+  sum + snapshot.issues.length, store.filters.showEmptyGroups ? branches.value.length : 0) > 300)
 const expandedKeys = computed(() => branches.value.filter(branch => expanded.get(branch.key) ?? expandNewNodes).map(branch => branch.key))
 function restoreExpansion(): void {
   if (virtualized.value) {
@@ -292,6 +324,7 @@ onMounted(() => {
   window.addEventListener('scroll', scroll, true)
 })
 onBeforeUnmount(() => {
+  locateHighlight?.cancel()
   projectResizeObserver?.disconnect()
   cancelAnimationFrame(projectResizeFrame)
   resizeObserver?.disconnect()
@@ -305,18 +338,39 @@ onBeforeUnmount(() => {
 <template>
   <aside class="tree-panel" v-loading="store.busy">
     <div class="panel-heading">
-      <div class="tree-heading-summary">
+      <div class="tree-heading-summary" :class="{ multi }">
         <strong>工作目录</strong>
         <BatchIssueActions v-if="multi" :nodes="selected" :pending="pending" :prepare="prepareBatch"
           @busy="emit('busy', $event)" @failed="nodes => checked = new Set(nodes.map(issueKey))"/>
-        <span v-else>{{ count }} 项工作内容</span>
+        <span v-else>{{ count }} 项<small>工作内容</small></span>
       </div>
       <div class="tree-actions">
+        <el-tooltip placement="top" :enterable="false" :hide-after="0" :content="store.filters.showEmptyGroups ? '隐藏空项目和空里程碑' : '显示空项目和空里程碑'" :disabled="active === false">
+          <el-button circle size="small" :type="store.filters.showEmptyGroups ? 'primary' : undefined"
+            :aria-pressed="store.filters.showEmptyGroups" aria-label="显示空项目和空里程碑" :disabled="pending || !store.snapshot"
+            @click="store.filters.showEmptyGroups = !store.filters.showEmptyGroups">
+            <template #icon>
+              <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <path d="M1.5 5V4a1.5 1.5 0 0 1 1.5-1.5h3l2 2h1.5 M12.5 4.5H13A1.5 1.5 0 0 1 14.5 6v1 M14.5 10v2a1.5 1.5 0 0 1-1.5 1.5h-1 M9 13.5H7 M4 13.5H3A1.5 1.5 0 0 1 1.5 12 M1.5 9.5V8"/>
+              </svg>
+            </template>
+          </el-button>
+        </el-tooltip>
         <el-tooltip :content="multi ? '关闭多选模式' : '开启多选模式'" :disabled="active === false">
           <el-button circle size="small" :icon="Finished" :type="multi ? 'primary' : undefined" :aria-pressed="multi" aria-label="多选模式" :disabled="pending || !store.snapshot" @click="setMulti(!multi)"/>
         </el-tooltip>
         <el-tooltip content="一键折叠" :disabled="active === false"><el-button circle size="small" aria-label="一键折叠" :disabled="!tree.length" @click="expandAll(false)"><template #icon><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true"><rect x="2" y="2" width="12" height="12" rx="2"/><path d="M5 8h6"/></svg></template></el-button></el-tooltip>
         <el-tooltip content="一键展开" :disabled="active === false"><el-button circle size="small" aria-label="一键展开" :disabled="!tree.length" @click="expandAll(true)"><template #icon><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true"><rect x="2" y="2" width="12" height="12" rx="2"/><path d="M5 8h6M8 5v6"/></svg></template></el-button></el-tooltip>
+        <el-tooltip content="定位当前工作" :disabled="active === false" :enterable="false" :hide-after="0">
+          <el-button circle size="small" aria-label="定位当前工作" :disabled="pending || !currentIssue" @click="locateCurrentIssue">
+            <template #icon>
+              <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" aria-hidden="true">
+                <path d="M1.5 5V3a1.5 1.5 0 0 1 1.5-1.5h2 M11 1.5h2A1.5 1.5 0 0 1 14.5 3v2 M14.5 11v2a1.5 1.5 0 0 1-1.5 1.5h-2 M5 14.5H3A1.5 1.5 0 0 1 1.5 13v-2"/>
+                <circle cx="8" cy="8" r="2.5"/>
+              </svg>
+            </template>
+          </el-button>
+        </el-tooltip>
         <el-tooltip content="项目配置" :disabled="active === false"><el-button :icon="SetUp" circle size="small" aria-label="项目配置" :disabled="pending || !store.snapshot" @click="emit('manage')"/></el-tooltip>
         <el-tooltip content="新建工作内容" :disabled="active === false"><el-button type="primary" :icon="Plus" circle size="small" aria-label="新建工作内容" :disabled="pending || !store.canWrite" @click="emit('create')"/></el-tooltip>
       </div>
@@ -341,9 +395,8 @@ onBeforeUnmount(() => {
               <div class="tree-issue-meta">
                 <IssueDeadline v-if="data.dueDate" class="tree-deadline" :day="data.dueDate" :state="data.state" :today="todayDate"/>
                 <span class="tree-assignees" :title="`负责人：${assignees(data)}`"><el-icon><UserIcon/></el-icon>{{ assignees(data) }}</span>
-                <span v-for="label in data.labels?.slice(0, 2)" :key="label.id" class="tree-label gitea-label" :style="labelStyle(label.color)" :title="label.name">{{ label.name }}</span>
-                <span v-if="data.labels?.length > 2" class="tree-label-more" :title="data.labels.slice(2).map((label: { name: string }) => label.name).join('、')">+{{ data.labels.length - 2 }}</span>
-                <span v-if="!data.labels?.length" class="tree-no-label">无标签</span>
+                <TreeIssueLabels v-if="data.labels?.length" :labels="data.labels"/>
+                <span v-else class="tree-no-label">无标签</span>
               </div>
             </div>
             <span v-else class="tree-node-text">{{ data.label }}</span>
@@ -370,7 +423,13 @@ onBeforeUnmount(() => {
 
 <style scoped>
 .tree-scroll.virtualized { overflow: hidden; }
+.panel-heading { container-type: inline-size; }
 .tree-heading-summary { display: flex; align-items: center; white-space: nowrap; }
+.tree-heading-summary small { font-size: inherit; }
+@container (max-width: 350px) {
+  .tree-heading-summary small, .tree-heading-summary.multi strong { display: none; }
+  .tree-actions { gap: 3px; }
+}
 .batch-check { flex: none; margin: 0; accent-color: var(--el-color-primary); cursor: pointer; }
 .tree-project-filter { padding: 0 10px 5px; }
 .tree-node.milestone.this-week, .tree-node.milestone.this-week .milestone-icon { color: var(--tf-milestone-week); }
@@ -397,8 +456,6 @@ onBeforeUnmount(() => {
 .tree-issue-meta { display: flex; align-items: center; gap: 4px; height: 18px; color: var(--tf-secondary); font-size: 11px; font-weight: normal; }
 .tree-assignees { display: inline-flex; align-items: center; gap: 3px; max-width: 42%; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .tree-assignees .el-icon { flex-shrink: 0; }
-.tree-label { min-width: 0; max-width: 28%; padding: 0 4px; border-radius: 3px; background: var(--tf-accent-soft); color: var(--tf-accent-text); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; line-height: 15px; }
-.tree-label-more { flex-shrink: 0; }
 .tree-no-label { color: var(--tf-faint); }
 .tree-context-menu { position: fixed; z-index: 3000; width: 180px; padding: 4px; border: 1px solid var(--tf-border); border-radius: 6px; background: var(--tf-surface); box-shadow: 0 4px 16px #0002; }
 .tree-context-menu button { display: block; width: 100%; border: 0; border-radius: 3px; padding: 7px 10px; background: transparent; color: var(--tf-text); text-align: left; font: inherit; font-size: 13px; cursor: pointer; }

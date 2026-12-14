@@ -12,7 +12,7 @@ export interface MetadataOption {
   color?: string
 }
 
-export function metadataOptions(workspaces: Workspace[], scope: { state: IssueState; range: IssueDateRange }) {
+export function metadataOptions(workspaces: Workspace[], scope: { state: IssueState; range: IssueDateRange }, showEmptyGroups = false, selected: string[] = []) {
   const labels: MetadataOption[] = [{ key: 'none', id: 0, title: '无标签' }]
   const milestones: MetadataOption[] = []
   let hasUnassigned = false
@@ -24,6 +24,11 @@ export function metadataOptions(workspaces: Workspace[], scope: { state: IssueSt
     const repoLabels = new Map(snapshot.labels.map(label => [label.id, label]))
     const catalog = new Map(snapshot.milestones.map(m => [m.id, m]))
     const repoMilestones = new Map<number, Milestone>()
+    for (const milestone of catalog.values()) {
+      if ((showEmptyGroups && (scope.state === 'all' || scope.state === milestone.state)) || selected.includes(`${repo}:${milestone.id}`)) {
+        repoMilestones.set(milestone.id, milestone)
+      }
+    }
     for (const issue of snapshot.issues) {
       for (const label of issue.labels || []) if (!repoLabels.has(label.id)) repoLabels.set(label.id, label)
       if (issue.pull_request || (scope.state !== 'all' && issue.state !== scope.state)) continue

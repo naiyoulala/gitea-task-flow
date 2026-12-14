@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, ref } from 'vue'
-import { ElMessage } from 'element-plus'
-import { EditPen } from '@element-plus/icons-vue'
+import { ClickOutside as vClickOutside, ElMessage } from 'element-plus'
+import { Check, Close, EditPen } from '@element-plus/icons-vue'
 import type { Issue } from '../../../shared/types'
 import { calendarDate } from '../../../shared/dates'
 import { plain, UiError, unwrap, useWorkspace } from '../store'
@@ -14,6 +14,10 @@ const emit = defineEmits<{ busy: [boolean] }>()
 const store = useWorkspace()
 const editing = ref<MetadataField>(), saving = ref<MetadataField>()
 const original = ref<Issue>(), draft = ref(issueForm())
+const selection = computed(() => {
+  const value = editing.value && draft.value[editing.value]
+  return Array.isArray(value) ? value : undefined
+})
 onBeforeUnmount(() => {
   if (saving.value) {
     saving.value = undefined
@@ -34,11 +38,20 @@ function edit(field: MetadataField): void {
   draft.value = issueForm(original.value)
   editing.value = field
 }
+function outside(event: MouseEvent) {
+  // A single selection or date pick closes its panel before the user is done.
+  if (!editing.value || selection.value || (event.target as Element).closest('.metadata-picker')) return
+  void save(editing.value)
+}
 async function save(field: MetadataField): Promise<void> {
   if (!store.detailContext || !original.value || props.disabled || saving.value || editing.value !== field) return
   const context = plain(store.detailContext), baseline = plain(original.value), input = plain(draft.value)
   editing.value = undefined
-  if (JSON.stringify(input[field]) === JSON.stringify(issueForm(baseline)[field])) return
+  const previous = issueForm(baseline)[field], value = input[field]
+  if (Array.isArray(value) && Array.isArray(previous)) {
+    const selected = new Set<string | number>(value)
+    if (selected.size === previous.length && previous.every(id => selected.has(id))) return
+  } else if (value === previous) return
   saving.value = field
   emit('busy', true)
   const current = () => saving.value === field && store.detailContext?.generation === context.generation && store.detailContext.repo === context.repo && store.issue?.number === baseline.number
@@ -82,9 +95,24 @@ async function save(field: MetadataField): Promise<void> {
           <span v-else>{{ field.text }}</span>
           <el-icon v-if="!disabled" aria-hidden="true"><EditPen/></el-icon>
         </button>
-        <div v-if="editing === field.key || saving === field.key" class="metadata-overlay">
-          <IssueMetadataInput v-if="editing === field.key" :field="field.key" :form="draft" :original="original" size="small" inline
-            @change="save(field.key)" @close="editing === field.key && (editing = undefined)"/>
+        <div v-if="editing === field.key || saving === field.key" v-click-outside="outside" class="metadata-overlay"
+          @keydown.esc.capture="!$event.isComposing && (editing = undefined)">
+          <template v-if="editing === field.key">
+            <IssueMetadataInput :field="field.key" :form="draft" :original="original" size="small" inline popper-class="metadata-picker"
+              @close="selection && save(field.key)">
+              <template #footer>
+                <div v-if="selection" class="metadata-actions" @mousedown.prevent @keydown.esc.stop="editing = undefined">
+                  <el-button size="small" text :disabled="!selection.length" @click="selection.splice(0)">清空</el-button>
+                  <el-button size="small" @click="editing = undefined">取消</el-button>
+                  <el-button size="small" type="primary" @click="save(field.key)">完成</el-button>
+                </div>
+              </template>
+            </IssueMetadataInput>
+            <div v-if="!selection" class="metadata-confirm">
+              <el-button circle size="small" :icon="Close" title="取消" aria-label="取消" @click="editing = undefined"/>
+              <el-button circle size="small" type="primary" :icon="Check" title="完成" aria-label="完成" @click="save(field.key)"/>
+            </div>
+          </template>
           <span v-else role="status">正在保存…</span>
         </div>
       </div>
@@ -97,6 +125,10 @@ async function save(field: MetadataField): Promise<void> {
 .metadata-control { position: relative; display: flex; flex: 1; min-width: 0; min-height: 24px; align-items: center }
 .metadata-value.concealed { visibility: hidden }
 .metadata-overlay { position: absolute; inset-inline-start: 0; width: min(100%, 14rem); display: flex; align-items: center }
+.metadata-actions { display: flex; align-items: center }
+.metadata-actions .el-button:first-child { margin-right: auto }
+.metadata-confirm { display: flex; gap: 4px; margin-left: 4px }
+.metadata-confirm .el-button { margin-left: 0 }
 .metadata-value { display: inline-flex; align-items: center; gap: 5px; min-width: 0; padding: 2px 4px; border: 0; border-radius: 4px; text-align: start; font: inherit; color: inherit; background: transparent; cursor: pointer }
 .metadata-value:disabled { cursor: default }
 .metadata-value:not(:disabled):is(:hover, :focus-visible) { background: var(--tf-subtle); color: var(--tf-link) }

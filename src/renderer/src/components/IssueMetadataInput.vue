@@ -8,7 +8,7 @@ import { assigneeSearchKeys, matchesAssignee } from '../../../shared/assigneeSea
 import type { MetadataField } from '../../../shared/issueForm'
 
 const props = defineProps<{ field: MetadataField; form: IssueInput; original?: Issue; inline?: boolean; snapshot?: Snapshot }>()
-const emit = defineEmits<{ change: []; close: [] }>()
+const emit = defineEmits<{ close: [] }>()
 const store = useWorkspace()
 const catalog = computed(() => props.snapshot ?? store.detailSnapshot)
 const control = ref<{ focus(): void; handleOpen?(): void }>()
@@ -19,10 +19,6 @@ onMounted(async () => {
     if (props.field === 'dueDate') control.value?.handleOpen?.()
   }
 })
-function changed(): void {
-  query.value = ''
-  emit('change')
-}
 function visibility(open: boolean): void {
   query.value = ''
   if (!open) emit('close')
@@ -57,23 +53,28 @@ const noProjectKeys = textSearchKeys('未分配项目'), noMilestoneKeys = textS
 </script>
 <template>
   <el-select v-if="field === 'project'" ref="control" v-model="form.project" aria-label="项目"
-    :multiple="Array.isArray(form.project)" placeholder="未分配项目" filterable :automatic-dropdown="inline" :filter-method="filterOptions" @visible-change="visibility" @change="changed">
+    :multiple="Array.isArray(form.project)" :collapse-tags="inline" :reserve-keyword="!inline" placeholder="未分配项目" filterable
+    :automatic-dropdown="inline" :filter-method="filterOptions" @visible-change="visibility" @change="query = ''">
+    <template v-if="inline && Array.isArray(form.project)" #footer><slot name="footer"/></template>
     <el-option v-if="!Array.isArray(form.project)" v-show="matchesText(noProjectKeys, query)" label="未分配项目" :value="0"/>
     <el-option v-for="{ project, keys } in projectIndex" v-show="matchesText(keys, query)" :key="project.id"
       :label="project.is_closed ? project.title + '（已关闭，保留原关联）' : project.title" :value="project.id"/>
   </el-select>
   <el-select v-else-if="field === 'milestone'" ref="control" v-model="form.milestone" aria-label="里程碑"
-    filterable :automatic-dropdown="inline" :filter-method="filterOptions" @visible-change="visibility" @change="emit('change')">
+    filterable :automatic-dropdown="inline" :filter-method="filterOptions" @visible-change="visibility">
     <template #label="{ label }">{{ selectedMilestone?.state === 'closed' ? `${selectedMilestone.title}（已关闭，保留原关联）` : label }}</template>
     <el-option v-show="matchesText(noMilestoneKeys, query)" label="未分配里程碑" :value="0"/>
     <el-option v-for="{ milestone, keys } in milestoneIndex" v-show="matchesText(keys, query)" :key="milestone.id" :label="milestone.title" :value="milestone.id"/>
   </el-select>
   <el-select v-else-if="field === 'assignees'" ref="control" v-model="form.assignees" class="assignee-picker" aria-label="负责人" placeholder="选择负责人"
-    multiple filterable :collapse-tags="inline" :automatic-dropdown="inline" :reserve-keyword="false" :filter-method="filterOptions" @visible-change="visibility" @change="changed">
+    multiple filterable :collapse-tags="inline" :automatic-dropdown="inline" :reserve-keyword="false" :filter-method="filterOptions" @visible-change="visibility" @change="query = ''">
+    <template v-if="inline" #footer><slot name="footer"/></template>
     <el-option v-for="u in filteredAssignees" :key="u.login" :label="u.full_name ? `${u.full_name} (${u.login})` : u.login" :value="u.login"/>
   </el-select>
   <el-select v-else-if="field === 'labels'" ref="control" v-model="form.labels" aria-label="标签管理" placeholder="选择标签" no-data-text="当前仓库暂无标签"
-    multiple clearable filterable :collapse-tags="inline" :automatic-dropdown="inline" :reserve-keyword="false" :filter-method="filterOptions" @visible-change="visibility" @change="changed">
+    multiple :clearable="!inline" filterable :collapse-tags="inline" :automatic-dropdown="inline" :reserve-keyword="false" :filter-method="filterOptions"
+    @visible-change="visibility" @change="query = ''">
+    <template v-if="inline" #footer><slot name="footer"/></template>
     <template v-if="!inline" #tag="{ data, deleteTag, selectDisabled }">
       <div v-for="item in data" :key="item.value" class="el-select__selected-item">
         <el-tag class="gitea-label" :style="labelStyle(labels.find(label => label.id === item.value)?.color)"
@@ -88,5 +89,5 @@ const noProjectKeys = textSearchKeys('未分配项目'), noMilestoneKeys = textS
     </el-option>
   </el-select>
   <el-date-picker v-else ref="control" v-model="form.dueDate" type="date" format="YYYY-MM-DD" value-format="YYYY-MM-DD" value-on-clear=""
-    aria-label="截止时间" placeholder="选择截止日期" @visible-change="visibility" @update:model-value="emit('change')"/>
+    aria-label="截止时间" placeholder="选择截止日期"/>
 </template>

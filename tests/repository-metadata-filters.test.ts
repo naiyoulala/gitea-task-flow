@@ -41,6 +41,8 @@ it('只列出所选工作状态和更新时间范围内有工作内容的里程�
   expect(ids('closed')).toEqual([10])
   repo.snapshot.issues = []
   expect(ids('all')).toEqual([])
+  expect(metadataOptions([repo], openScope, true).milestones.map(m => m.id)).toEqual([20, 30])
+  expect(metadataOptions([repo], { state: 'closed', range }, true).milestones).toEqual([])
 })
 
 it('无标签适用于各仓库，刷新移除失效选择并保留仍然可用的选项', async () => {

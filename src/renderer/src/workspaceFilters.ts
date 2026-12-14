@@ -3,7 +3,7 @@ import { recentIssueRange } from '../../shared/issueRange'
 
 export function defaultFilters() {
   return {
-    search: '', searchMode: 'smart' as IssueSearchMode, onlyMine: false, deadline: undefined as DeadlineFilter | undefined,
+    search: '', searchMode: 'smart' as IssueSearchMode, onlyMine: false, showEmptyGroups: false, deadline: undefined as DeadlineFilter | undefined,
     assignees: [] as string[], projectKeys: [] as string[], milestoneKeys: [] as string[],
     labelKeys: [] as string[], excludedLabelKeys: [] as string[]
   }
@@ -23,6 +23,7 @@ export function readWorkspaceFilters(key?: string) {
         if (typeof saved.search === 'string') filters.search = saved.search
         if (saved.searchMode === 'contains' || saved.searchMode === 'exact') filters.searchMode = saved.searchMode
         filters.onlyMine = saved.onlyMine === true
+        filters.showEmptyGroups = saved.showEmptyGroups === true
         if (['dated', 'week', 'today', 'overdue'].includes(saved.deadline)) filters.deadline = saved.deadline
         for (const field of ['assignees', 'projectKeys', 'milestoneKeys', 'labelKeys', 'excludedLabelKeys'] as const) {
           if (Array.isArray(saved[field])) filters[field] = [...new Set<string>(saved[field].filter((value: unknown) => typeof value === 'string'))]

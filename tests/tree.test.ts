@@ -2,6 +2,57 @@ import { describe, expect, it } from 'vitest'
 import { buildTree, dashboardGroups, filterIssues, projectOptions } from '../src/shared/tree'
 import { issue, milestone, project, snapshot } from './fixtures'
 const all = { state: 'all' as const, search: '', assignees: [] }
+describe('显示空项目和空里程碑', () => {
+  const empty = { ...project, id: 2, title: '空项目' }
+  const unused = { ...milestone, id: 11, title: '待安排' }
+  const projects = [project, empty, { ...project, id: 3, is_closed: true, title: '已关闭项目' }]
+  const milestones = [milestone, unused, { ...milestone, id: 12, state: 'closed' as const, title: '历史' }]
+  const filter = { ...all, showEmptyGroups: true, state: 'open' as const }
+  it('每个项目显示同仓库全部未关闭里程碑，工作内容只计入所属项目', () => {
+    const tree = buildTree('team/repo', [issue], projects, milestones, filter)
+    expect(tree.map(p => [p.label, p.count])).toEqual([[project.title, 1], ['空项目', 0]])
+    for (const p of tree) {
+      expect(p.children?.map(m => m.milestoneId).sort()).toEqual([10, 11])
+      expect(p.children?.find(m => m.milestoneId === 10)?.count).toBe(p.count)
+      expect(p.children?.find(m => m.milestoneId === 11)).toMatchObject({ key: p.key + ':m:11', count: 0, children: [] })
+    }
+    expect(dashboardGroups(tree)).toEqual(dashboardGroups(buildTree('team/repo', [issue], projects, milestones, all)))
+    expect(buildTree('team/repo', [], projects, milestones, { ...filter, state: 'closed' }))
+      .toMatchObject([{ projectId: 3, children: [{ milestoneId: 12 }] }])
+    const everything = buildTree('team/repo', [], projects, milestones, { ...filter, state: 'all' })
+    expect(everything.map(p => p.children?.length)).toEqual([3, 3, 3])
+  })
+  it('保留实际关联但没有匹配工作的分组，项目和里程碑筛选不串组', () => {
+    const linked = { ...issue, projects: [project, empty] }
+    const selection = { ...filter, assignees: ['another'], milestoneIds: [10], projectIds: [2] }
+    const tree = buildTree('team/repo', [linked], projects, milestones, selection)
+    expect(tree).toMatchObject([{ projectId: 2, count: 0, children: [{ milestoneId: 10, count: 0, children: [] }] }])
+    expect(buildTree('team/repo', [linked], projects, milestones, { ...selection, milestoneIds: [11] }))
+      .toMatchObject([{ projectId: 2, count: 0, children: [{ milestoneId: 11, count: 0 }] }])
+    expect(buildTree('team/repo', [linked], projects, milestones, { ...selection, showEmptyGroups: false })).toEqual([])
+  })
+  it('按名称搜索空分组，工作内容地址不带出无关分组，排除合并请求', () => {
+    const items = [issue, { ...issue, project_id: 99, milestone: unused, pull_request: {} }]
+    const tree = (search: string) => buildTree('team/repo', items, projects, milestones, { ...filter, search })
+    expect(tree('空项目').map(p => p.projectId)).toEqual([2])
+    expect(tree('待安排').map(p => p.projectId)).toEqual([1, 2])
+    expect(tree('不匹配')).toEqual([])
+    expect(buildTree('team/repo', items, projects, milestones, { ...filter, issueNumber: 1 }).map(p => p.projectId)).toEqual([1])
+  })
+  it('仓库无项目时保留未分配入口，已有项目时空里程碑不额外生成未分配项目', () => {
+    const workspace = { context: { generation: 1, repo: 'team/repo' }, snapshot: { ...snapshot, projects, milestones } }
+    expect(projectOptions([workspace], 'open').map(p => p.projectId)).toEqual([1, 2])
+    expect(projectOptions([workspace]).map(p => p.projectId)).toEqual([1])
+    expect(projectOptions([{ ...workspace, snapshot: { ...snapshot, issues: [], projects: [] } }], 'open')).toMatchObject([{ projectId: 0 }])
+    expect(buildTree('team/repo', [], [], [unused], filter)).toMatchObject([{ projectId: 0, children: [{ milestoneId: 11 }] }])
+  })
+  it('未分配里程碑只出现在确有未分配工作的项目，已关闭里程碑不扩展到其他项目', () => {
+    const items = [{ ...issue, milestone: null }, { ...issue, number: 2, milestone: milestones[2] }]
+    const tree = buildTree('team/repo', items, projects, milestones, filter)
+    expect(tree[0].children?.map(m => m.milestoneId).sort()).toEqual([0, 10, 11, 12])
+    expect(tree[1].children?.map(m => m.milestoneId).sort()).toEqual([10, 11])
+  })
+})
 describe('三级工作树', () => {
   it('28.4 的多项目工作可从每个项目找到，总数按工作内容去重', () => {
     const other = { ...project, id: 42, title: '组织项目' }

@@ -2,7 +2,7 @@
 import { computed, nextTick, onMounted, onBeforeUnmount, provide, ref, toRef, toRefs, watch } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { Plus, Refresh, Search, Setting, Folder, Flag, Document, ArrowRight, Check, Connection, Link, CopyDocument, Edit, CircleCheck, CircleClose, ChatDotRound, DataBoard } from '@element-plus/icons-vue'
-import { buildTree, dashboardGroups, filterIssues, projectOptions } from '../../shared/tree'
+import { buildTree, dashboardGroups, filterIssues, projectOptions, type TreeFilter } from '../../shared/tree'
 import { projectGroupIds, projectTitle, projectTitles } from '../../shared/issueProjects'
 import { absoluteIssueTarget, readIssueWindow, type IssueWindowTarget } from '../../shared/issueWindow'
 import type { Issue, IssueFilter, McpChangeNotice, TreeNode } from '../../shared/types'
@@ -72,6 +72,10 @@ const scrollArea = ref<HTMLElement>()
 const { tabs, active, fixed, show, open, openAttachment, remove, moveTab, togglePin, removeUnpinned, restore, reset, persist } = useDetailTabs(scrollArea)
 const commentDraft = computed({ get: () => active.value.draft, set: value => { active.value.draft = value } })
 const attachmentTabs = computed(() => tabs.value.flatMap(item => item.attachment ? [{ key: item.key, file: item.attachment }] : []))
+const currentIssue = computed(() => {
+  const { target, attachment } = active.value
+  return attachment ? { repo: attachment.context.repo, number: attachment.number } : target
+})
 if (!detached) provide(openLinkedIssue, async target => { if (!pending.value && await leaveInlineEdit()) open(target) })
 provide(openAttachmentTab, async file => { if (!pending.value && await leaveInlineEdit()) openAttachment(file) })
 function tabTitle(item: DetailTab): string {
@@ -166,14 +170,22 @@ const modeHelp = {
 const searchTarget = computed(() => store.config && store.context &&
   absoluteIssueTarget(filters.search, store.config.baseUrl, Object.keys(store.workspaces), store.context.generation))
 const { searchFields, loading: searchLoading, incomplete: searchIncomplete } = useIssueSearch(computed(() => !!filters.search.trim() && !searchTarget.value))
-const projects = computed(() => projectOptions(Object.values(store.workspaces)))
+// Hiding empty rows must not clear the user's selection and reveal unrelated work.
+// A new snapshot still prunes unavailable options as before.
+const retainedGroups = ref<string[]>([])
+watch([() => filters.showEmptyGroups, () => store.workspaces], ([show, current], [wasShown, previous]) => {
+  retainedGroups.value = wasShown && !show && current === previous ? [...projectKeys.value, ...milestoneKeys.value] : []
+})
+const projects = computed(() => projectOptions(Object.values(store.workspaces), filters.showEmptyGroups ? store.loadedScope.state : undefined,
+  retainedGroups.value.filter(key => projectKeys.value.includes(key))))
 const selectedProjects = computed(() => projects.value.filter(project => projectKeys.value.includes(project.key)))
 watch(projects, options => {
   const available = new Set(options.map(project => project.key))
   const remaining = projectKeys.value.filter(key => available.has(key))
   if (remaining.length !== projectKeys.value.length) projectKeys.value = remaining
 })
-const metadata = computed(() => metadataOptions(Object.values(store.workspaces), store.loadedScope))
+const metadata = computed(() => metadataOptions(Object.values(store.workspaces), store.loadedScope, filters.showEmptyGroups,
+  retainedGroups.value.filter(key => milestoneKeys.value.includes(key))))
 const { index: milestoneIndex, idsFor: milestoneIdsFor } = useMetadataFilter(computed(() => metadata.value.milestones), milestoneKeys)
 const labelOptions = computed(() => metadata.value.labels)
 const { index: labelIndex, idsFor: labelIdsFor } = useMetadataFilter(labelOptions, labelKeys)
@@ -185,14 +197,14 @@ const assigneeIndex = computed(() => (store.snapshot?.assignees || []).map(user 
 function filterAssignees(query: string): void { assigneeQuery.value = query }
 const effectiveFilters = computed<IssueFilter>(() => ({ state: store.issueState, search: filters.search, searchMode: searchMode.value,
   deadline: filters.deadline, assignees: onlyMine.value && store.user ? [store.user.login] : filters.assignees }))
-function repositoryFilters(repo: string): IssueFilter | undefined {
+function repositoryFilters(repo: string): TreeFilter | undefined {
   const target = searchTarget.value
   if (target && target.context.repo !== repo) return
   const selected = selectedProjects.value.filter(project => project.repo === repo)
   if (selectedProjects.value.length && !selected.length) return
   const labelIds = labelIdsFor(repo), milestoneIds = milestoneIdsFor(repo)
   if ((labelKeys.value.length && !labelIds.length) || (milestoneKeys.value.length && !milestoneIds.length)) return
-  return { ...effectiveFilters.value, issueNumber: target?.number, projectIds: selected.map(project => project.projectId),
+  return { ...effectiveFilters.value, showEmptyGroups: filters.showEmptyGroups, issueNumber: target?.number, projectIds: selected.map(project => project.projectId),
     labelIds, excludedLabelIds: excludedLabelIdsFor(repo), milestoneIds, closedMilestones: store.closedMilestones[repo] }
 }
 async function clearFilters(): Promise<void> {
@@ -651,7 +663,7 @@ onBeforeUnmount(() => {
       <el-alert v-if="store.detailSnapshot?.repository.archived" title="仓库已归档，当前为只读模式。" type="info" :closable="false"/>
       <WorkDashboard v-if="dashboard" :tree="tree" :today="today" :projects="projects" v-model:project-keys="projectKeys" :pending="pending" @select="selectDashboardNode" @back="dashboard = false"/>
       <section v-show="!dashboard" ref="panels" class="workspace-panels" :style="detached ? undefined : panelResize.panelStyle.value" :class="{ resizable: !detached, 'detached-panel': detached, 'is-resizing': panelResize.dragging.value }">
-        <WorkTree v-if="!detached" ref="workTree" :active="!dashboard" :tree="tree" :today="today" :projects="projects" v-model:project-keys="projectKeys" :pending="pending" :prepare-batch="leaveInlineEdit" @busy="mutating = $event"
+        <WorkTree v-if="!detached" ref="workTree" :active="!dashboard" :tree="tree" :current-issue="currentIssue" :today="today" :projects="projects" v-model:project-keys="projectKeys" :pending="pending" :prepare-batch="leaveInlineEdit" @busy="mutating = $event"
           @select="selectNode" @create="treeCreate" @change-state="treeChangeState" @copy-link="treeCopyLink" @open-tab="treeOpenTab" @manage="manager = true"/>
         <div v-if="!detached" class="workspace-divider" role="separator" tabindex="0" aria-label="调整工作目录宽度" aria-orientation="vertical"
           :aria-valuemin="Math.round(panelResize.minimum.value)" :aria-valuemax="Math.round(panelResize.maximum.value)" :aria-valuenow="panelResize.width.value" :aria-valuetext="`${panelResize.width.value} 像素`"

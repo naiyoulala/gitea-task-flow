@@ -1,4 +1,4 @@
-import type { Issue, IssueFilter, Milestone, Project, TreeNode, Workspace } from './types'
+import type { Issue, IssueFilter, IssueState, Milestone, Project, TreeNode, Workspace } from './types'
 import { calendarDate, localDay, matchesDeadline } from './dates'
 import { matchesIssueText } from './issueSearch'
 import { projectGroupIds, projectTitle, projectTitles } from './issueProjects'
@@ -17,11 +17,26 @@ export function projectOrder(projects: Project[], issues: Issue[]): (a: number, 
 }
 
 export interface ProjectOption { key: string; repo: string; projectId: number; title: string }
-export function projectOptions(workspaces: Workspace[]): ProjectOption[] {
+export interface TreeFilter extends IssueFilter { showEmptyGroups?: boolean }
+
+function matchesProjectState(project: Project, state: IssueState) {
+  return state === 'all' || state === (project.is_closed ? 'closed' : 'open')
+}
+
+function matchesMilestoneState(milestone: Milestone, state: IssueState) {
+  return state === 'all' || state === milestone.state
+}
+
+export function projectOptions(workspaces: Workspace[], emptyState?: IssueState, selected: string[] = []): ProjectOption[] {
   return workspaces.flatMap(({ context, snapshot }) => {
     const titles = projectTitles(snapshot.projects, snapshot.issues)
-    const ids = [...new Set(snapshot.issues.filter(issue => !issue.pull_request).flatMap(projectGroupIds))]
-    return ids.sort(projectOrder(snapshot.projects, snapshot.issues)).map(projectId => {
+    const ids = new Set(snapshot.issues.filter(issue => !issue.pull_request).flatMap(projectGroupIds))
+    for (const project of snapshot.projects) {
+      if ((emptyState && matchesProjectState(project, emptyState)) || selected.includes(`${context.repo}:p:${project.id}`)) ids.add(project.id)
+    }
+    if (selected.includes(`${context.repo}:p:0`) || (emptyState && !snapshot.projects.length && !ids.size &&
+      snapshot.milestones.some(m => matchesMilestoneState(m, emptyState)))) ids.add(0)
+    return [...ids].sort(projectOrder(snapshot.projects, snapshot.issues)).map(projectId => {
       const title = projectTitle(projectId, titles)
       return { key: `${context.repo}:p:${projectId}`, repo: context.repo, projectId,
         title: workspaces.length > 1 ? `${snapshot.repository.name}-${title}` : title }
@@ -35,6 +50,9 @@ export function uniqueIssueNodes(nodes: TreeNode[]): TreeNode[] {
 }
 export function dashboardGroups(tree: TreeNode[]) {
   const projects = tree.flatMap(node => node.kind === 'repository' ? node.children || [] : [node])
+    .filter(project => project.count > 0)
+    .map(project => project.children?.some(group => !group.count)
+      ? { ...project, children: project.children.filter(group => group.count > 0) } : project)
   const groups = projects.flatMap(project => (project.children || []).map(milestone => ({ project, milestone })))
   const issues = uniqueIssueNodes(groups.flatMap(({ milestone }) => milestone.children || []))
   return { projects, groups, issues, openCount: issues.filter(node => node.state === 'open').length }
@@ -61,25 +79,63 @@ export function filterIssues(issues: Issue[], filter: IssueFilter, today = local
       : !q || matchesIssueText(String(i.number), numberQuery, filter.searchMode) || matches(i.title) || matches(i.body || '')
       || i.assets?.some(asset => matches(asset.name)) || searchFields?.(i).some(matches)))
 }
-export function buildTree(repo: string, issues: Issue[], projects: Project[], milestones: Milestone[], filter: IssueFilter, today?: string, searchFields?: SearchFields): TreeNode[] {
+export function buildTree(repo: string, issues: Issue[], projects: Project[], milestones: Milestone[], filter: TreeFilter, today?: string, searchFields?: SearchFields): TreeNode[] {
   const roots = new Map<number, TreeNode>()
   const groups = new Map<string, TreeNode>()
   const titles = projectTitles(projects, issues)
   const milestoneMap = new Map(milestones.map(m => [m.id, m]))
+  function projectNode(p: number) {
+    if (!roots.has(p)) roots.set(p, { key: `${repo}:p:${p}`, kind: 'project', projectId: p, label: projectTitle(p, titles), count: 0, children: [] })
+    return roots.get(p)!
+  }
+  function milestoneNode(p: number, m: number) {
+    const root = projectNode(p), key = `${root.key}:m:${m}`
+    if (!groups.has(key)) {
+      const milestone = milestoneMap.get(m)
+      const group: TreeNode = { key, kind: 'milestone', projectId: p, milestoneId: m,
+        label: m ? milestone?.title || `未知里程碑 #${m}` : '未分配里程碑',
+        dueDate: calendarDate(milestone?.due_on) || calendarDate(milestone?.title), count: 0, children: [] }
+      groups.set(key, group); root.children!.push(group)
+    }
+    return groups.get(key)!
+  }
+  if (filter.showEmptyGroups && filter.issueNumber === undefined) {
+    const q = filter.search.trim().toLowerCase()
+    const matches = (title: string) => !q || matchesIssueText(title, q, filter.searchMode)
+    const selectedProject = (id: number) => !filter.projectIds?.length || filter.projectIds.includes(id)
+    const selectedMilestone = (id: number) => !filter.milestoneIds?.length || filter.milestoneIds.includes(id)
+    const projectIds = new Set(projects.filter(p => matchesProjectState(p, filter.state)).map(p => p.id))
+    const unassigned = new Set<number>()
+    for (const issue of issues) {
+      if (issue.pull_request) continue
+      const milestone = issue.milestone
+      if (milestone && !milestoneMap.has(milestone.id)) milestoneMap.set(milestone.id, milestone)
+      for (const p of projectGroupIds(issue)) {
+        if (!matchesProject(issue, p, filter)) continue
+        projectIds.add(p)
+        if (!milestone) unassigned.add(p)
+      }
+    }
+    // Milestones are repository-wide. Only the issue counts depend on project membership.
+    const available = [...milestoneMap.values()].filter(m => matchesMilestoneState(m, filter.state) && selectedMilestone(m.id))
+    if (!projects.length && !projectIds.size && available.length) projectIds.add(0)
+    const matching = q ? available.filter(m => matches(m.title)) : available
+    for (const p of projectIds) {
+      if (!selectedProject(p)) continue
+      const projectMatches = matches(projectTitle(p, titles))
+      if (projectMatches && !filter.milestoneIds?.length) projectNode(p)
+      for (const m of projectMatches ? available : matching) milestoneNode(p, m.id)
+      if (unassigned.has(p) && selectedMilestone(0) && (projectMatches || matches('未分配里程碑'))) milestoneNode(p, 0)
+    }
+  }
   for (const issue of filterIssues(issues, filter, today, searchFields).sort((a, b) => b.updated_at.localeCompare(a.updated_at) || b.number - a.number)) {
     const m = issue.milestone?.id || 0
     if (issue.milestone && !milestoneMap.has(m)) milestoneMap.set(m, issue.milestone)
     for (const p of projectGroupIds(issue)) {
       if (!matchesProject(issue, p, filter)) continue
-      if (!roots.has(p)) roots.set(p, { key: `${repo}:p:${p}`, kind: 'project', projectId: p, label: projectTitle(p, titles), count: 0, children: [] })
-      const root = roots.get(p)!, key = `${root.key}:m:${m}`
-      if (!groups.has(key)) {
-        const group: TreeNode = { key, kind: 'milestone', projectId: p, milestoneId: m, label: m ? milestoneMap.get(m)?.title || `未知里程碑 #${m}` : '未分配里程碑', dueDate: calendarDate(milestoneMap.get(m)?.due_on) || calendarDate(milestoneMap.get(m)?.title), count: 0, children: [] }
-        groups.set(key, group); root.children!.push(group)
-      }
-      const group = groups.get(key)!
-      group.children!.push({ key: `${key}:i:${issue.number}`, kind: 'issue', projectId: p, milestoneId: m, issueNumber: issue.number, issueId: issue.id, label: issue.title, count: 1, state: issue.state, dueDate: calendarDate(issue.due_date), assignees: issue.assignees || [], labels: issue.labels || [] })
-      root.count++; group.count++
+      const group = milestoneNode(p, m)
+      group.children!.push({ key: `${group.key}:i:${issue.number}`, kind: 'issue', projectId: p, milestoneId: m, issueNumber: issue.number, issueId: issue.id, label: issue.title, count: 1, state: issue.state, dueDate: calendarDate(issue.due_date), assignees: issue.assignees || [], labels: issue.labels || [] })
+      roots.get(p)!.count++; group.count++
     }
   }
   const compareProjects = projectOrder(projects, issues)
