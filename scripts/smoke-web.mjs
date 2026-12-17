@@ -164,7 +164,8 @@ const mock = createHttpServer(async (req, res) => {
       target.labels = labels.filter(label => data.labels.includes(label.id)); return send(target.labels)
     }
     if (req.method === 'POST' && path.endsWith('/issues')) {
-      const created = { ...issue, title: data.title, body: data.body, id: issues.length + 1, number: issues.length + 1, project_id: data.project, milestone: data.milestone ? milestone : null, assignees: [], labels: labels.filter(label => data.labels.includes(label.id)), comments: 0, content_version: 1, due_date: data.due_date || null }
+      const assignees = data.assignees.map(login => [user, pinyinUser].find(person => person.login === login))
+      const created = { ...issue, title: data.title, body: data.body, id: issues.length + 1, number: issues.length + 1, project_id: data.project, milestone: data.milestone ? milestone : null, assignees, labels: labels.filter(label => data.labels.includes(label.id)), comments: 0, content_version: 1, due_date: data.due_date || null }
       issues.push(created); return send(created, 201)
     }
     const target = issues.find(item => path.endsWith(`/issues/${item.number}`))
@@ -1229,6 +1230,19 @@ async function runWorkflows() {
     await create.getByPlaceholder('描述需要完成的工作').click()
   }
   await checkEditorPinyin(create)
+  const picker = create.locator('.assignee-picker')
+  const assignToMe = picker.locator('.el-select__wrapper').getByRole('button', { name: '指派给我', exact: true })
+  await create.locator('.issue-metadata-form').screenshot({ path: resolve(output, 'create-assignees.png'), animations: 'disabled' })
+  await assignToMe.click()
+  assert.equal(await picker.getByRole('combobox').getAttribute('aria-expanded'), 'false')
+  assert.equal(await assignToMe.isDisabled(), true)
+  await picker.locator('.el-tag').filter({ hasText: user.login }).locator('.el-tag__close').click()
+  assert.equal(await assignToMe.isEnabled(), true)
+  await picker.click()
+  await page.getByRole('option', { name: '倪加奇 (fixture-person)', exact: true }).click()
+  await picker.locator('input').press('Escape')
+  await assignToMe.click()
+  assert.equal(await picker.locator('.el-tag').count(), 2)
   await create.locator('.el-select').nth(3).click()
   await page.getByRole('option', { name: '已验证', exact: true }).click()
   await create.getByRole('combobox', { name: '标签管理', exact: true }).press('Escape')
@@ -1237,6 +1251,7 @@ async function runWorkflows() {
   await page.getByRole('heading', { name: '从里程碑新建', exact: true }).waitFor()
   assert.equal(issues.at(-1).project_id, 2)
   assert.equal(issues.at(-1).milestone.id, 1)
+  assert.deepEqual(issues.at(-1).assignees.map(person => person.login), [pinyinUser.login, user.login])
   assert.deepEqual(issues.at(-1).labels.map(label => label.id), [4])
   assert.equal(issues.at(-1).due_date, '2026-11-13T00:00:00Z')
   await detailDeadline.getByText('2026-11-13', { exact: true }).waitFor()

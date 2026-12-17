@@ -16,6 +16,11 @@ const props = defineProps<{ modelValue: boolean; original?: Issue; field?: 'titl
 const emit = defineEmits<{ 'update:modelValue': [boolean]; saved: [Issue]; dirty: [boolean]; busy: [boolean] }>()
 const store = useWorkspace(), saving = ref(false), conflict = ref(false), partialSave = ref(false), preservedDraft = ref(''), baseline = ref<Issue>()
 const form = reactive<IssueInput>(issueForm())
+const selfLogin = computed(() => store.detailSnapshot?.assignees.find(user => user.id === store.user?.id)?.login)
+function assignToMe(): void {
+  const login = selfLogin.value
+  if (login && !form.assignees.includes(login)) form.assignees.push(login)
+}
 const images = new DraftImages(), createdPending = ref(false)
 const bodyInput = ref<InstanceType<typeof MarkdownEditor>>()
 const titleInput = ref<InputInstance>()
@@ -146,7 +151,12 @@ defineExpose({ finishEditing })
       <el-form-item v-if="field !== 'body'" :label="field ? undefined : '标题'" :required="!field"><el-input ref="titleInput" v-model="form.title" aria-label="标题" maxlength="255" show-word-limit placeholder="描述需要完成的工作" /></el-form-item>
       <div v-if="!field" class="form-grid issue-metadata-form">
         <el-form-item v-for="field in metadataFields" :key="field.key" :label="field.formLabel">
-          <IssueMetadataInput :field="field.key" :form="form" :original="baseline"/>
+          <IssueMetadataInput :field="field.key" :form="form" :original="baseline">
+            <template v-if="field.key === 'assignees' && selfLogin" #assigneeAction>
+              <el-button class="assign-to-me" type="primary" link size="small" :disabled="form.assignees.includes(selfLogin)"
+                @mousedown.prevent @click.stop="assignToMe">指派给我</el-button>
+            </template>
+          </IssueMetadataInput>
         </el-form-item>
       </div>
       <el-form-item v-if="field !== 'title'" label="工作说明 · Markdown"><MarkdownEditor v-if="modelValue" ref="bodyInput" v-model="form.body" :base-url="baseline?.html_url" :issue-number="baseline?.number" class="issue-body-editor" label="工作说明" placeholder="目标、实施说明、验收标准…" :disabled="saving || !store.canEditDetail" @files="addFiles"/><div class="attachment-toolbar"><AttachmentButton :disabled="saving || !store.canEditDetail || !bodyInput?.ready" @files="addFiles"/><span class="image-draft-hint">{{ pendingImages ? `${pendingImages} 个附件待上传，保存时上传到 Gitea` : '支持选择、拖入或粘贴文件，保存时上传' }}</span></div></el-form-item>
@@ -184,5 +194,7 @@ defineExpose({ finishEditing })
 .inline-title-editor :deep(.el-input__inner) { font-size: 21px; font-weight: 600; line-height: 1.4; }
 .issue-metadata-form { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 6px 12px; margin-bottom: 12px }
 .issue-metadata-form > .el-form-item { min-width: 0; margin-bottom: 0 }
+.issue-metadata-form :deep(.assignee-picker .el-select__selection) { order: -1 }
+.assign-to-me { margin-right: 8px }
 .issue-metadata-form :deep(.el-form-item__label) { margin-bottom: 2px; line-height: 18px }
 </style>
