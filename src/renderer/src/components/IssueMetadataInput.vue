@@ -62,13 +62,14 @@ const noProjectKeys = textSearchKeys('未分配项目'), noMilestoneKeys = textS
   </el-select>
   <el-select v-else-if="field === 'milestone'" ref="control" v-model="form.milestone" aria-label="里程碑"
     filterable :automatic-dropdown="inline" :filter-method="filterOptions" @visible-change="visibility">
+    <template v-if="$slots.quickActions" #prefix><slot name="quickActions"/></template>
     <template #label="{ label }">{{ selectedMilestone?.state === 'closed' ? `${selectedMilestone.title}（已关闭，保留原关联）` : label }}</template>
     <el-option v-show="matchesText(noMilestoneKeys, query)" label="未分配里程碑" :value="0"/>
     <el-option v-for="{ milestone, keys } in milestoneIndex" v-show="matchesText(keys, query)" :key="milestone.id" :label="milestone.title" :value="milestone.id"/>
   </el-select>
   <el-select v-else-if="field === 'assignees'" ref="control" v-model="form.assignees" class="assignee-picker" aria-label="负责人" placeholder="选择负责人"
     multiple filterable :collapse-tags="inline" :automatic-dropdown="inline" :reserve-keyword="false" :filter-method="filterOptions" @visible-change="visibility" @change="query = ''">
-    <template v-if="$slots.assigneeAction" #prefix><slot name="assigneeAction"/></template>
+    <template v-if="$slots.quickActions" #prefix><slot name="quickActions"/></template>
     <template v-if="inline" #footer><slot name="footer"/></template>
     <el-option v-for="u in filteredAssignees" :key="u.login" :label="u.full_name ? `${u.full_name} (${u.login})` : u.login" :value="u.login"/>
   </el-select>

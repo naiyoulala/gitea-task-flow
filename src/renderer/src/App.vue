@@ -729,7 +729,7 @@ onBeforeUnmount(() => {
       </section>
     </main>
     <ConnectionDialog v-model="settings" :logout-disabled="pending || loggingOut" @logout="logout" @connected="afterConnect" @dirty="settingsDirty = $event"/>
-    <IssueEditor ref="issueEditor" v-model="editor" :original="editOriginal" :field="editField" :project-id="creationTarget.projectId" :milestone-id="creationTarget.milestoneId" @saved="afterSave" @dirty="editorDirty = $event" @busy="mutating = $event"/>
+    <IssueEditor ref="issueEditor" v-model="editor" :today="today" :original="editOriginal" :field="editField" :project-id="creationTarget.projectId" :milestone-id="creationTarget.milestoneId" @saved="afterSave" @dirty="editorDirty = $event" @busy="mutating = $event"/>
     <GroupManager v-model="manager" @dirty="managerDirty = $event" @busy="mutating = $event"/>
   </div>
 </template>

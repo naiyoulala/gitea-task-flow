@@ -12,6 +12,16 @@ export function localDay(date: Date): string {
   return `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}-${String(date.getDate()).padStart(2, '0')}`
 }
 
+export function weekMonday(now: Date): Date {
+  return new Date(now.getFullYear(), now.getMonth(), now.getDate() - (now.getDay() + 6) % 7)
+}
+
+export function weekFriday(weekOffset: 0 | 1, now = new Date()): string {
+  const friday = weekMonday(now)
+  friday.setDate(friday.getDate() + 4 + weekOffset * 7)
+  return localDay(friday)
+}
+
 function daysUntil(day: string, today: string): number {
   // ISO date-only strings parse at UTC midnight, so DST cannot shorten a day.
   return (Date.parse(day) - Date.parse(today)) / 86_400_000

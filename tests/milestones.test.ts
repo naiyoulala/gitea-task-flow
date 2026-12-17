@@ -1,6 +1,22 @@
 import { expect, it } from 'vitest'
-import { fridayMilestone, milestoneTiming } from '../src/shared/milestones'
+import { fridayMilestone, milestoneTiming, weeklyMilestone } from '../src/shared/milestones'
 import { calendarDate } from '../src/shared/dates'
+import type { Milestone } from '../src/shared/types'
+
+it('本周和下周按本地周五的名称匹配，周日仍属于本周，跨年后周一切换', () => {
+  const current: Milestone = { id: 1, title: '2027-12-31', state: 'open', description: '', due_on: '2028-01-02' }
+  const next = { ...current, id: 2, title: '2028-01-07', due_on: null }
+  const milestones = [next, current]
+  const sunday = new Date(2028, 0, 2, 23, 59)
+  expect(weeklyMilestone(milestones, 0, sunday)).toBe(current)
+  expect(weeklyMilestone(milestones, 1, sunday)).toBe(next)
+  expect(weeklyMilestone(milestones, 0, new Date(2028, 0, 3))).toBe(next)
+})
+it('没有对应的开放周里程碑时不选已关闭或仅截止日期相符的里程碑', () => {
+  const closed: Milestone = { id: 1, title: '2026-11-13', state: 'closed', description: '', due_on: '2026-11-15' }
+  const other: Milestone = { ...closed, id: 2, title: '其他任务', state: 'open' }
+  expect(weeklyMilestone([closed, other], 0, new Date(2026, 10, 13))).toBeUndefined()
+})
 
 it('按本地周一至周日判断当周，过期优先红色，今天仍为绿色', () => {
   const now = new Date(2026, 10, 11, 12)

@@ -1,4 +1,10 @@
-import { calendarDate, localDay } from './dates'
+import { calendarDate, localDay, weekFriday, weekMonday } from './dates'
+import type { Milestone } from './types'
+
+export function weeklyMilestone(milestones: Milestone[], weekOffset: 0 | 1, now = new Date()): Milestone | undefined {
+  const title = weekFriday(weekOffset, now)
+  return milestones.find(m => m.state === 'open' && m.title === title)
+}
 
 export function fridayMilestone(value: string): { title: string; description: string; dueDate: string } | undefined {
   if (calendarDate(value) !== value || !value) return
@@ -11,7 +17,7 @@ export function milestoneTiming(value: string | null | undefined, now = new Date
   const day = calendarDate(value)
   if (!day) return ''
   if (day < localDay(now)) return 'overdue'
-  const monday = new Date(now.getFullYear(), now.getMonth(), now.getDate() - (now.getDay() + 6) % 7)
+  const monday = weekMonday(now)
   const sunday = new Date(monday.getFullYear(), monday.getMonth(), monday.getDate() + 6)
   return day >= localDay(monday) && day <= localDay(sunday) ? 'this-week' : ''
 }

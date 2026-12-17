@@ -4,6 +4,8 @@ import { ElCard, ElDialog, ElMessage, ElMessageBox, type InputInstance } from 'e
 import { useWorkspace, plain, unwrap, UiError } from '../store'
 import type { Issue, IssueInput } from '../../../shared/types'
 import { issueForm, metadataFields } from '../../../shared/issueForm'
+import { weeklyMilestone } from '../../../shared/milestones'
+import { weekFriday } from '../../../shared/dates'
 import IssueMetadataInput from './IssueMetadataInput.vue'
 import { readAttachment } from '../attachmentFiles'
 import MarkdownEditor from './MarkdownEditor.vue'
@@ -12,7 +14,7 @@ import AttachmentEditList from './AttachmentEditList.vue'
 import { useAttachmentRemoval } from '../useAttachmentRemoval'
 import { withoutAttachmentLinks } from '../attachmentLinks'
 import { DraftImages } from '../draftImages'
-const props = defineProps<{ modelValue: boolean; original?: Issue; field?: 'title' | 'body'; projectId?: number; milestoneId?: number }>()
+const props = defineProps<{ modelValue: boolean; today: Date; original?: Issue; field?: 'title' | 'body'; projectId?: number; milestoneId?: number }>()
 const emit = defineEmits<{ 'update:modelValue': [boolean]; saved: [Issue]; dirty: [boolean]; busy: [boolean] }>()
 const store = useWorkspace(), saving = ref(false), conflict = ref(false), partialSave = ref(false), preservedDraft = ref(''), baseline = ref<Issue>()
 const form = reactive<IssueInput>(issueForm())
@@ -20,6 +22,15 @@ const selfLogin = computed(() => store.detailSnapshot?.assignees.find(user => us
 function assignToMe(): void {
   const login = selfLogin.value
   if (login && !form.assignees.includes(login)) form.assignees.push(login)
+}
+const weeks = computed(() => ([0, 1] as const).map(offset => ({
+  label: offset === 0 ? '本周' : '下周',
+  friday: weekFriday(offset, props.today),
+  milestoneId: weeklyMilestone(store.detailSnapshot?.milestones || [], offset, props.today)?.id
+})))
+function selectWeek(milestoneId?: number): void {
+  if (milestoneId !== undefined) form.milestone = milestoneId
+  else ElMessage.warning('找不到对应的里程碑')
 }
 const images = new DraftImages(), createdPending = ref(false)
 const bodyInput = ref<InstanceType<typeof MarkdownEditor>>()
@@ -152,11 +163,19 @@ defineExpose({ finishEditing })
       <div v-if="!field" class="form-grid issue-metadata-form">
         <el-form-item v-for="field in metadataFields" :key="field.key" :label="field.formLabel">
           <IssueMetadataInput :field="field.key" :form="form" :original="baseline">
-            <template v-if="field.key === 'assignees' && selfLogin" #assigneeAction>
-              <el-button class="assign-to-me" type="primary" link size="small" :disabled="form.assignees.includes(selfLogin)"
+            <template v-if="field.key === 'milestone'" #quickActions>
+              <el-button v-for="week in weeks" :key="week.label" type="primary" link size="small"
+                :disabled="form.milestone === week.milestoneId" @mousedown.prevent @click.stop="selectWeek(week.milestoneId)">{{ week.label }}</el-button>
+            </template>
+            <template v-else-if="field.key === 'assignees' && selfLogin" #quickActions>
+              <el-button type="primary" link size="small" :disabled="form.assignees.includes(selfLogin)"
                 @mousedown.prevent @click.stop="assignToMe">指派给我</el-button>
             </template>
           </IssueMetadataInput>
+          <div v-if="field.key === 'dueDate'" class="deadline-actions">
+            <el-button v-for="week in weeks" :key="week.label" type="primary" link size="small"
+              :disabled="form.dueDate === week.friday" @click="form.dueDate = week.friday">{{ week.label }}五</el-button>
+          </div>
         </el-form-item>
       </div>
       <el-form-item v-if="field !== 'title'" label="工作说明 · Markdown"><MarkdownEditor v-if="modelValue" ref="bodyInput" v-model="form.body" :base-url="baseline?.html_url" :issue-number="baseline?.number" class="issue-body-editor" label="工作说明" placeholder="目标、实施说明、验收标准…" :disabled="saving || !store.canEditDetail" @files="addFiles"/><div class="attachment-toolbar"><AttachmentButton :disabled="saving || !store.canEditDetail || !bodyInput?.ready" @files="addFiles"/><span class="image-draft-hint">{{ pendingImages ? `${pendingImages} 个附件待上传，保存时上传到 Gitea` : '支持选择、拖入或粘贴文件，保存时上传' }}</span></div></el-form-item>
@@ -194,7 +213,10 @@ defineExpose({ finishEditing })
 .inline-title-editor :deep(.el-input__inner) { font-size: 21px; font-weight: 600; line-height: 1.4; }
 .issue-metadata-form { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 6px 12px; margin-bottom: 12px }
 .issue-metadata-form > .el-form-item { min-width: 0; margin-bottom: 0 }
-.issue-metadata-form :deep(.assignee-picker .el-select__selection) { order: -1 }
-.assign-to-me { margin-right: 8px }
+.issue-metadata-form :deep(.el-select__prefix + .el-select__selection) { order: -1 }
+.issue-metadata-form :deep(.el-select__prefix) { margin-right: 8px }
+.issue-metadata-form :deep(.el-date-editor .el-input__inner) { margin-right: 124px }
+.deadline-actions { position: absolute; right: 40px; display: flex; gap: 6px }
+.issue-metadata-form .el-button.is-link:disabled { color: var(--el-disabled-text-color); cursor: not-allowed }
 .issue-metadata-form :deep(.el-form-item__label) { margin-bottom: 2px; line-height: 18px }
 </style>
