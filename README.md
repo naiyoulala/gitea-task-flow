@@ -1,5 +1,7 @@
 # Gitea工作管理
 
+本项目采用 [MIT 许可证](LICENSE)。随应用分发的组件及其源码获取方式见[第三方软件声明](THIRD_PARTY_NOTICES.md)。
+
 桌面版和可独立部署的 Web 版共用 Vue 3 界面与 Gitea API 业务逻辑，支持管理项目、里程碑和工作内容。
 
 ## 快速使用

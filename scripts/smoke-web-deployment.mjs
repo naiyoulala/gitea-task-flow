@@ -9,7 +9,9 @@ import { once } from 'node:events'
 import { chromium } from 'playwright'
 
 const password = randomBytes(20).toString('hex')
-const repos = ['alice', 'bob'].map((login, index) => ({ id: index + 1, full_name: login + '/work', name: 'work', has_issues: true }))
+const repos = ['alice', 'bob'].map((login, index) => ({
+  id: index + 1, owner: { id: index + 1, login }, full_name: login + '/work', name: 'work', has_issues: true
+}))
 const mock = createServer(async (request, response) => {
   const [login, secret] = Buffer.from((request.headers.authorization || '').slice(6), 'base64').toString().split(':')
   const repo = repos.find(item => item.full_name === login + '/work')

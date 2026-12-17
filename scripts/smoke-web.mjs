@@ -231,10 +231,10 @@ async function verifyImagePreview(image) {
   await page.keyboard.press('Escape')
   await viewer.waitFor({ state: 'hidden' })
 }
-async function screenshot(name) {
+async function screenshot(name, target = page) {
   const path = resolve(output, name)
   if (application) await captureElectronWindow(application, path)
-  else await page.screenshot({ path, animations: 'disabled' })
+  else await target.screenshot({ path, animations: 'disabled' })
 }
 async function downloadFromMenu(link) {
   await link.hover()
@@ -323,8 +323,14 @@ async function runWorkflows() {
     const env = { ...process.env, TASKFLOW_USER_DATA: await mkdtemp(resolve('test-results/electron-workflows-')), TASKFLOW_TEST_HIDE: '1' }
     delete env.ELECTRON_RUN_AS_NODE
     delete env.ELECTRON_RENDERER_URL
-    application = await electron.launch({ executablePath: electronPath, args: ['.'], env })
+    application = await electron.launch({
+      executablePath: electronPath,
+      args: ['--disable-background-timer-throttling', '--disable-renderer-backgrounding', '--disable-backgrounding-occluded-windows', '.'],
+      env
+    })
     page = await application.firstWindow()
+    // Hidden test windows still need animation frames for Playwright actionability checks.
+    await application.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].webContents.setBackgroundThrottling(false))
     await page.setViewportSize({ width: 1460, height: 950 })
   } else {
     let port
@@ -412,7 +418,7 @@ async function runWorkflows() {
     assert.equal(issueQueries.length, queries)
     await draft.fill('')
     await page.mouse.move(5, 5)
-    await panel.screenshot({ path: resolve(output, 'empty-groups.png'), animations: 'disabled' })
+    await screenshot('empty-groups.png', panel)
     const bottomIssue = panel.locator('.tree-node.issue[data-issue-number="3"]')
     await bottomIssue.click()
     const scroll = panel.locator('.tree-scroll')
@@ -816,6 +822,8 @@ async function runWorkflows() {
   await searchTarget.waitFor()
   if (process.argv.includes('--issue-search')) {
     await page.reload()
+    // The workspace restores its saved filters after the connection is ready.
+    await searchTarget.waitFor()
     assert.equal(await matchButton.innerText(), '精')
     await searchBox.fill('gateway_exception_log.png')
     await searchTarget.waitFor()
@@ -876,7 +884,7 @@ async function runWorkflows() {
       await button.hover()
       await checkColor('rgb(245, 247, 250)')
       if (theme === '暗色' && name === '复制链接地址') {
-        await page.locator('.detail-breadcrumb').screenshot({ path: resolve(output, 'detail-actions-dark.png') })
+        await screenshot('detail-actions-dark.png', page.locator('.detail-breadcrumb'))
       }
       await page.mouse.down()
       await checkColor('rgb(240, 242, 245)')
@@ -1067,7 +1075,7 @@ async function runWorkflows() {
   await editTitle.click()
   await inlineTitle.waitFor()
   assert.deepEqual(await headingLayout(), singleLine)
-  await headingRow.screenshot({ path: resolve(output, 'inline-title-edit.png') })
+  await screenshot('inline-title-edit.png', headingRow)
   await inlineTitle.fill('页面内尚未保存的标题')
   assert.equal(await page.getByRole('dialog', { name: /编辑工作内容/ }).count(), 0)
   await page.locator('.tree-node.issue[data-issue-number="2"]').click()
@@ -1142,7 +1150,7 @@ async function runWorkflows() {
     await page.keyboard.insertText(line)
   }
   assert.equal(await commentField.evaluate(el => el.scrollHeight <= el.clientHeight + 1), true)
-  await composer.screenshot({ path: resolve(output, 'four-line-comment.png'), animations: 'disabled' })
+  await screenshot('four-line-comment.png', composer)
   await composer.getByRole('button', { name: '源码', exact: true }).click()
   await composer.getByRole('textbox').fill('Web 模式评论已验证')
   await composer.getByRole('button', { name: '预览', exact: true }).click()
@@ -1183,11 +1191,11 @@ async function runWorkflows() {
   assert.equal(await moreLabels.innerText(), '+' + (labelNames.length - shown))
   assert.equal(await moreLabels.getAttribute('title'), labelNames.slice(shown).join('、'))
   assert.ok(await moreLabels.evaluate(el => el.getBoundingClientRect().right <= el.closest('.tree-issue-meta').getBoundingClientRect().right))
-  await firstIssue.screenshot({ path: resolve(output, 'tree-labels-narrow.png'), animations: 'disabled' })
+  await screenshot('tree-labels-narrow.png', firstIssue)
   await divider.press('Enter')
   await moreLabels.waitFor({ state: 'detached' })
   assert.deepEqual(await treeLabels.allTextContents(), labelNames)
-  await firstIssue.screenshot({ path: resolve(output, 'tree-labels-wide.png'), animations: 'disabled' })
+  await screenshot('tree-labels-wide.png', firstIssue)
   const projectFilter = page.locator('.tree-project-filter .el-select')
   await projectFilter.click()
   await page.getByRole('option', { name: '未分配项目', exact: true }).click()
@@ -1232,7 +1240,7 @@ async function runWorkflows() {
   await checkEditorPinyin(create)
   const picker = create.locator('.assignee-picker')
   const assignToMe = picker.locator('.el-select__wrapper').getByRole('button', { name: '指派给我', exact: true })
-  await create.locator('.issue-metadata-form').screenshot({ path: resolve(output, 'create-assignees.png'), animations: 'disabled' })
+  await screenshot('create-assignees.png', create.locator('.issue-metadata-form'))
   await assignToMe.click()
   assert.equal(await picker.getByRole('combobox').getAttribute('aria-expanded'), 'false')
   assert.equal(await assignToMe.isDisabled(), true)
@@ -1309,7 +1317,7 @@ async function runWorkflows() {
   await toggleLabel('待验收')
   await toggleLabel('接口')
   await toggleLabel('已验证')
-  await page.locator('.el-select-dropdown.metadata-picker:visible').screenshot({ path: resolve(output, 'inline-labels.png'), animations: 'disabled' })
+  await screenshot('inline-labels.png', page.locator('.el-select-dropdown.metadata-picker:visible'))
   assert.deepEqual({ writes, issueReads }, beforeLabels)
   assert.deepEqual(issue.labels.map(label => label.id), [1, 2, 3])
   await finishMetadata.click()
@@ -1331,7 +1339,7 @@ async function runWorkflows() {
   await page.locator('.metadata-picker:visible .el-date-table td.available').filter({ hasText: /^16$/ }).click()
   await page.locator('.el-popper.metadata-picker:visible').waitFor({ state: 'hidden' })
   assert.equal(await editDeadline.inputValue(), '2026-12-16')
-  await metadataControls.screenshot({ path: resolve(output, 'inline-deadline.png'), animations: 'disabled' })
+  await screenshot('inline-deadline.png', metadataControls)
   await cancelMetadata.click()
   await editDate.click()
   await editDeadline.fill('2026-11-15')
@@ -1857,7 +1865,7 @@ async function runWorkflows() {
   await updated.getByRole('button', { name: '编辑评论' }).click()
   await inlineComment.getByRole('button', { name: '源码', exact: true }).click()
   await inlineComment.getByRole('textbox', { name: '评论内容 Markdown 源码' }).fill('**已修订的讨论**')
-  await updated.screenshot({ path: resolve(output, 'inline-comment-edit.png') })
+  await screenshot('inline-comment-edit.png', updated)
   await inlineComment.getByRole('button', { name: '预览', exact: true }).click()
   await inlineComment.locator('strong').filter({ hasText: '已修订的讨论' }).waitFor()
   await page.getByRole('button', { name: '编辑标题', exact: true }).click()
@@ -1869,7 +1877,6 @@ async function runWorkflows() {
   await updated.getByText('已修订的讨论', { exact: true }).waitFor()
   assert.equal(comments.find(comment => comment.id === postedId).body, '**已修订的讨论**')
   assert.equal(await commentEditor.getByRole('textbox').innerText(), '另一个待发表的评论')
-  await commentEditor.getByRole('textbox').fill('')
   const count = await page.locator('.timeline-entry.comment').count()
   await updated.getByRole('button', { name: '删除评论' }).click()
   await page.getByRole('button', { name: '取消', exact: true }).click()
@@ -1880,6 +1887,7 @@ async function runWorkflows() {
   assert.equal(await page.locator('.timeline-entry.comment').count(), count - 1)
   assert.equal(comments.some(comment => comment.id === postedId), false)
   await page.getByRole('button', { name: '连接设置' }).click()
+  await page.getByRole('button', { name: '放弃评论', exact: true }).click()
   await dialog.getByRole('button', { name: '退出登录', exact: true }).click()
   await page.getByRole('button', { name: '连接 Gitea 仓库' }).waitFor()
   // Multiple repositories may contain identical project, milestone and issue IDs.
@@ -1887,7 +1895,7 @@ async function runWorkflows() {
   await dialog.locator('input[type=password]').fill('web-fixture-secret')
   await dialog.getByRole('button', { name: '测试连接' }).click()
   await dialog.getByText(/连接成功/).waitFor()
-  await dialog.locator('.el-select').click()
+  await dialog.locator('.el-form-item').filter({ hasText: 'Git 仓库' }).locator('.el-select').click()
   await page.getByRole('option', { name: 'team/other', exact: true }).click()
   await dialog.getByRole('button', { name: '保存并连接' }).click()
   await page.waitForFunction(() => document.querySelectorAll('.tree-node.repository').length === 2)
@@ -1994,7 +2002,7 @@ async function runWorkflows() {
   await clearSelection.click()
   await page.getByRole('option', { name: '倪加奇 (fixture-person)', exact: true }).click()
   await page.getByRole('option', { name: user.login, exact: true }).click()
-  await page.locator('.el-select-dropdown.metadata-picker:visible').screenshot({ path: resolve(output, 'inline-assignees.png'), animations: 'disabled' })
+  await screenshot('inline-assignees.png', page.locator('.el-select-dropdown.metadata-picker:visible'))
   await cancelMetadata.click()
   assert.deepEqual({ writes, issueReads }, beforeAssignees)
   await selectMetadata('负责人', `${pinyinUser.full_name} (${pinyinUser.login})`)

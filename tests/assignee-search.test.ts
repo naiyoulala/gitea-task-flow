@@ -2,8 +2,8 @@ import { expect, it } from 'vitest'
 import { assigneeSearchKeys, matchesAssignee } from '../src/shared/assigneeSearch'
 
 it('按中文、账号、全拼、部分拼音和首字母查找负责人', () => {
-  const keys = assigneeSearchKeys({ id: 1, login: 'account01', full_name: '周学杰' })
-  for (const query of ['周学', 'account', 'zhouxuejie', 'xuej', 'ZXJ', 'zhou xue jie', 'zhōu xué jié', '']) expect(matchesAssignee(keys, query)).toBe(true)
+  const keys = assigneeSearchKeys({ id: 1, login: 'account01', full_name: '林小鹿' })
+  for (const query of ['林小', 'account', 'linxiaolu', 'xiaol', 'LXL', 'lin xiao lu', 'lín xiǎo lù', '']) expect(matchesAssignee(keys, query)).toBe(true)
   expect(matchesAssignee(keys, 'zhang')).toBe(false)
 })
 it('支持常见多音姓氏和 ü/v 输入', () => {

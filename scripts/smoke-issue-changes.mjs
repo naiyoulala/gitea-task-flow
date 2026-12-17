@@ -131,8 +131,8 @@ try {
   await page.locator('.search-input input').fill('自动详情')
   await row(1).waitFor(); await badge(1).waitFor()
   await page.locator('.search-input input').fill('')
-  // Put the two representative marked rows first in the existing update-time ordering.
-  issues[0].updated_at = '2026-11-12T12:00:00Z'; issues[3].updated_at = '2026-11-12T12:00:00Z'
+  // Dated rows sort before undated rows in the virtual tree.
+  issues[0].due_date = '2099-01-01'; issues[3].due_date = '2099-01-02'
   await refresh(); await row(1).waitFor(); await row(4).waitFor()
   await chooseTheme('亮色'); await verifyColors(); await screenshot('virtual-light')
   await chooseTheme('暗色'); await verifyColors(); await screenshot('virtual-dark')
@@ -195,6 +195,11 @@ try {
   await page.locator('.el-tree-virtual-list').evaluate(element => { element.scrollTop = 0 })
   await row(999).waitFor()
   assert.equal(await page.locator('.issue-change-badge').count(), 0)
+  // The restored all-state view reads existing marks. Only the open list observes changes.
+  assert.ok((await page.locator('.state-select').textContent()).includes('全部状态'))
+  await page.locator('.state-select').click()
+  await page.getByRole('option', { name: '未关闭', exact: true }).click()
+  await idle()
   issues[0].body = '清理后的新变化'
   await refresh(); await badge(1).waitFor()
   await row(1).click(); await badge(1).waitFor({ state: 'detached' })
