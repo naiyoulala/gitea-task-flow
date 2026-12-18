@@ -5,6 +5,7 @@ import zhCn from 'element-plus/es/locale/lang/zh-cn'
 import 'element-plus/dist/index.css'
 import 'element-plus/theme-chalk/dark/css-vars.css'
 import { initializeTheme } from './theme'
+import { initializeMotion } from './motion'
 import { initializeZoom } from './zoom'
 import App from './App.vue'
 import WorkDashboard from './components/WorkDashboard.vue'
@@ -14,6 +15,7 @@ import './style.css'
 import './theme.css'
 async function bootstrap(): Promise<void> {
   initializeTheme()
+  initializeMotion()
   if (!__WEB_APP__ && window.dashboardExport) {
     const bridge = window.dashboardExport
     try {

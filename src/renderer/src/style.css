@@ -63,3 +63,10 @@ body.is-resizing-workspace,body.is-resizing-workspace *{cursor:col-resize!import
   .with-workspace .connected-user{width:18px;height:32px;padding:0;justify-content:center;background:transparent}
   .with-workspace .connected-user>span{display:none}
 }
+html.reduced-motion *,
+html.reduced-motion *::before,
+html.reduced-motion *::after {
+  animation: none !important;
+  transition: none !important;
+  scroll-behavior: auto !important;
+}

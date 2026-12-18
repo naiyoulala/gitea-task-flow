@@ -51,6 +51,32 @@ try {
     })
     await page.goto(previewUrl)
     await page.locator('.tree-node.issue').first().waitFor()
+    if (size === 4) {
+      const settings = page.getByRole('button', { name: '连接设置', exact: true })
+      const selectMotion = async name => {
+        await page.locator('.display-settings .el-select').filter({ has: page.locator('#app-motion') }).click()
+        await page.getByRole('option', { name, exact: true }).click()
+      }
+      const checkMotion = enabled => page.waitForFunction(expected => {
+        const button = document.querySelector('.display-settings .el-button')
+        return button && (getComputedStyle(button).transitionDuration !== '0s') === expected
+      }, enabled, { timeout: 3000 })
+      await settings.click()
+      await page.locator('.display-settings').getByText('跟随系统', { exact: true }).waitFor()
+      await page.emulateMedia({ reducedMotion: 'reduce' })
+      await checkMotion(false)
+      await selectMotion('打开')
+      await checkMotion(true)
+      await page.emulateMedia({ reducedMotion: 'no-preference' })
+      await selectMotion('关闭')
+      await checkMotion(false)
+      await page.reload()
+      await settings.click()
+      await checkMotion(false)
+      await selectMotion('跟随系统')
+      await checkMotion(true)
+      await page.getByRole('button', { name: '完成', exact: true }).click()
+    }
     assert.equal(await page.locator('.detail-tabs').count(), 0)
     const locate = page.getByRole('button', { name: '定位当前工作', exact: true })
     const expand = page.getByRole('button', { name: '一键展开', exact: true })

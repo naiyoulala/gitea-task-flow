@@ -97,7 +97,7 @@ function highlightRow(row: HTMLElement): void {
   if (!content) return
   locateHighlight?.cancel()
   const highlight = { boxShadow: 'inset 0 0 0 2px var(--el-color-primary), inset 0 0 0 50px rgb(64 158 255 / 24%)' }
-  const reducedMotion = window.matchMedia('(prefers-reduced-motion: reduce)').matches
+  const reducedMotion = document.documentElement.classList.contains('reduced-motion')
   locateHighlight = content.animate(reducedMotion ? [highlight, highlight] : [
     highlight, { ...highlight, offset: 0.3 }, { boxShadow: getComputedStyle(content).boxShadow }
   ], { id: 'locate-current-issue', duration: 1400, easing: 'ease-out' })

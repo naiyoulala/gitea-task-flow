@@ -5,6 +5,7 @@ import { Connection, Folder, Lock, SwitchButton, User as UserIcon } from '@eleme
 import type { Repository } from '../../../shared/types'
 import { appInfo } from '../../../shared/appInfo'
 import { useZoom } from '../zoom'
+import { motionPreference, setMotion } from '../motion'
 import { useWorkspace, unwrap, plain } from '../store'
 import McpSettings from './McpSettings.vue'
 const about = ref(appInfo)
@@ -120,6 +121,12 @@ async function run(save: boolean): Promise<boolean> {
           <label for="app-zoom">界面缩放</label>
           <el-select id="app-zoom" :model-value="zoomPercent" :disabled="zoomChanging" aria-label="界面缩放" @update:model-value="changeZoom">
             <el-option v-for="value in zoomOptions" :key="value" :value="value" :label="`${value}%${value === 100 ? '（默认）' : ''}`"/>
+          </el-select>
+          <label for="app-motion">动画效果</label>
+          <el-select id="app-motion" :model-value="motionPreference" aria-label="动画效果" @update:model-value="setMotion">
+            <el-option label="打开" value="on"/>
+            <el-option label="关闭" value="off"/>
+            <el-option label="跟随系统" value="system"/>
           </el-select>
           <p>立即生效，自动保存，下次启动时恢复。</p>
           <template v-if="!isWeb">
