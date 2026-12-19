@@ -1,10 +1,11 @@
 import { defineStore } from 'pinia'
 import { computed, nextTick, reactive, ref, shallowReactive, watch } from 'vue'
 import { defaultFilters, readWorkspaceFilters } from './workspaceFilters'
+import { readIssueOrders, type IssueOrders, type IssueRanks } from './issueOrder'
 import { commentSearchFields } from '../../shared/issueSearch'
 import { inClosedMilestone } from '../../shared/issueProjects'
 import { inIssueRange, recentIssueRange } from '../../shared/issueRange'
-import type { AttachmentUpload, ClosedMilestones, Comment, Context, Issue, IssueChanges, IssueDateRange, IssueState, Label, PublicConfig, Repository, Result, Snapshot, TimelineEvent, User, Workspace } from '../../shared/types'
+import type { AttachmentUpload, ClosedMilestones, Comment, Context, Issue, IssueChanges, IssueDateRange, IssueState, Label, PublicConfig, Repository, Result, Snapshot, TimelineEvent, TreeNode, User, Workspace } from '../../shared/types'
 
 export class UiError extends Error { constructor(public code: string, message: string) { super(message) } }
 export function unwrap<T>(result: Result<T>): T { if (!result.ok) throw new UiError(result.error.code, result.error.message); return result.data }
@@ -34,8 +35,25 @@ export const useWorkspace = defineStore('workspace', () => {
   watch([filters, loadedScope], saveFilters, { deep: true })
   const workspaces = ref<Record<string, { context: Context; snapshot: Snapshot }>>({})
   const closedMilestones = ref<Record<string, ClosedMilestones>>({})
-  function preferenceKey(repository: Repository) {
-    return 'gitea-task-flow.closed-milestones.' + JSON.stringify([config.value?.baseUrl, user.value?.id, repository.id, repository.full_name])
+  const issueOrders = ref<Record<string, IssueOrders>>({})
+  function preferenceKey(repository: Repository, name = 'closed-milestones') {
+    return `gitea-task-flow.${name}.` + JSON.stringify([config.value?.baseUrl, user.value?.id, repository.id, repository.full_name])
+  }
+  function issueRanks(group: TreeNode): IssueRanks | undefined {
+    return issueOrders.value[group.repo || context.value?.repo || '']?.[group.key]
+  }
+  function setIssueOrder(group: TreeNode, ranks: IssueRanks = {}) {
+    const repo = group.repo || context.value?.repo
+    if (!repo || group.kind !== 'milestone' || !workspaces.value[repo]) return
+    const orders = { ...issueOrders.value[repo] }
+    if (Object.keys(ranks).length) orders[group.key] = ranks
+    else delete orders[group.key]
+    issueOrders.value[repo] = orders
+    const key = preferenceKey(workspaces.value[repo].snapshot.repository, 'issue-order')
+    try {
+      if (Object.keys(orders).length) localStorage.setItem(key, JSON.stringify(orders))
+      else localStorage.removeItem(key)
+    } catch { throw new Error('顺序已调整，但无法保存到本机，重启后将恢复上次保存的顺序。') }
   }
   function restoreMilestones(repository: Repository): ClosedMilestones {
     try {
@@ -121,6 +139,7 @@ export const useWorkspace = defineStore('workspace', () => {
   function clearDetail(): void { detailRevision++; issue.value = undefined; comments.value = []; changes.value = []; timelineWarning.value = undefined; detailLoading.value = false }
   function clear(): void {
     saveFilters()
+    issueOrders.value = {}
     filterKey = undefined; filterWarning.value = ''; Object.assign(filters, defaultFilters())
     detailRepo.value = ''; clearDetail(); workspaces.value = {}; closedMilestones.value = {}; localChanges.value = {}; changeError.value = ''; revision++; detailRevision++; snapshotRevision++; issueState.value = 'open'; issueRange.value = recentIssueRange(); loadedScope.value = { state: 'open', range: plain(issueRange.value) }; context.value = undefined; snapshot.value = undefined; issue.value = undefined; comments.value = []; stale.value = false; syncedAt.value = ''; detailLoading.value = false; busy.value = false
   }
@@ -138,6 +157,7 @@ export const useWorkspace = defineStore('workspace', () => {
         if (token !== revision) return
         mergeChanges(name, workspace.snapshot.localChanges)
         loaded[name] = workspace
+        issueOrders.value[name] = readIssueOrders(preferenceKey(workspace.snapshot.repository, 'issue-order'))
         const groups = restoreMilestones(workspace.snapshot.repository)
         closedMilestones.value[name] = groups
         try { if (state === 'open') appendClosed(workspace.snapshot.issues, await loadClosedGroups(workspace.context, groups)) }
@@ -285,6 +305,6 @@ export const useWorkspace = defineStore('workspace', () => {
     }
     if (issue.value && detailContext.value?.repo === context.value?.repo) issue.value.labels = (issue.value.labels || []).map(label => label.id === value.id ? value : label)
   }
-  return { filters, clearFilters, filterWarning, detailRepo, detailContext, detailSnapshot, canEditDetail, workspaces, closedMilestones, toggleClosedMilestone, localChanges, changeWarning, syncIssueChanges, activate, user, repositories, config, context, snapshot, issue, comments, changes, timelineWarning, busy, detailLoading, stale, syncedAt, issueState, issueRange, loadedScope, canWrite, clear, clearDetail, select, refresh, resetIssueChanges, selectIssue, acceptIssue, acceptLabel, uploadAttachment, acceptComments, localCommentFields }
+  return { filters, clearFilters, filterWarning, detailRepo, detailContext, detailSnapshot, canEditDetail, workspaces, closedMilestones, toggleClosedMilestone, issueOrders, issueRanks, setIssueOrder, localChanges, changeWarning, syncIssueChanges, activate, user, repositories, config, context, snapshot, issue, comments, changes, timelineWarning, busy, detailLoading, stale, syncedAt, issueState, issueRange, loadedScope, canWrite, clear, clearDetail, select, refresh, resetIssueChanges, selectIssue, acceptIssue, acceptLabel, uploadAttachment, acceptComments, localCommentFields }
 })
 

@@ -11,10 +11,11 @@ import { localDay } from '../../../shared/dates'
 import IssueDeadline from './IssueDeadline.vue'
 import BatchIssueActions from './BatchIssueActions.vue'
 import { useWorkspace } from '../store'
+import { useTreeMove } from '../useTreeMove'
 import TreeIssueLabels from './TreeIssueLabels.vue'
 import { textSearchKeys, matchesText } from '../textSearch'
 
-const props = defineProps<{ tree: TreeNode[]; currentIssue?: { repo: string; number: number }; today: Date; projects: ProjectOption[]; projectKeys: string[]; pending: boolean; active?: boolean; prepareBatch: () => Promise<boolean> }>()
+const props = defineProps<{ tree: TreeNode[]; currentIssue?: { repo: string; number: number }; today: Date; projects: ProjectOption[]; projectKeys: string[]; pending: boolean; active?: boolean; prepareEdit: () => Promise<boolean> }>()
 const emit = defineEmits<{
   'update:projectKeys': [value: string[]]
   select: [node: TreeNode]
@@ -110,11 +111,7 @@ async function revealIssue(number: number, repo = store.context?.repo, highlight
   for (const project of projects) for (const milestone of project.children || []) {
     const issue = milestone.children?.find(node => node.issueNumber === number)
     if (!issue) continue
-    for (const branch of [...(repository ? [repository] : []), project, milestone]) {
-      expanded.set(branch.key, true)
-      if (!virtualized.value) regularTree()?.getNode(branch.key)?.expand(undefined, false)
-    }
-    if (virtualized.value) restoreExpansion()
+    for (const branch of [...(repository ? [repository] : []), project, milestone]) expandBranch(branch.key)
     currentKey.value = issue.key
     treeRef.value?.setCurrentKey(issue.key)
     await nextTick()
@@ -170,6 +167,37 @@ const branches = computed(() => props.tree.flatMap(node => node.kind === 'reposi
 const virtualized = computed(() => Object.values(store.workspaces).reduce((sum, { snapshot }) =>
   sum + snapshot.issues.length, store.filters.showEmptyGroups ? branches.value.length : 0) > 300)
 const expandedKeys = computed(() => branches.value.filter(branch => expanded.get(branch.key) ?? expandNewNodes).map(branch => branch.key))
+function expandBranch(key: string) {
+  expanded.set(key, true)
+  if (virtualized.value) {
+    const node = virtualTree()?.getNode(key)
+    if (node && !node.expanded) virtualTree()?.expandNode(node)
+  } else {
+    const node = regularTree()?.getNode(key)
+    if (node && !node.expanded) node.expand(undefined, false)
+  }
+}
+const { draggable, dropHint, start, over, leave, drop, cancel } = useTreeMove({
+  disabled: () => props.pending || props.active === false || multi.value,
+  prepare: props.prepareEdit,
+  busy: value => emit('busy', value),
+  getNode: key => treeRef.value?.getNode(key)?.data as TreeNode | undefined,
+  getParent: key => treeRef.value?.getNode(key)?.parent?.data as TreeNode | undefined,
+  expand: expandBranch,
+  async moved(source, target, issue) {
+    await nextTick()
+    const repo = target.repo || store.context?.repo
+    const project = branches.value.find(node => node.kind === 'project' && node.projectId === target.projectId && (node.repo || store.context?.repo) === repo)
+    const group = project?.children?.find(node => node.milestoneId === (issue.milestone?.id || 0))
+    const row = group?.children?.find(node => node.issueId === issue.id)
+    if (currentKey.value === source.key) currentKey.value = row?.key
+    if (!project || !group || !row) return
+    expandBranch(project.key)
+    expandBranch(group.key)
+    if (currentKey.value === row.key) treeRef.value?.setCurrentKey(row.key)
+  }
+})
+watch(() => props.tree, cancel)
 function restoreExpansion(): void {
   if (virtualized.value) {
     virtualTree()?.setExpandedKeys(branches.value.filter(branch => expanded.get(branch.key) ?? expandNewNodes).map(branch => branch.key))
@@ -245,6 +273,13 @@ async function toggleClosed(): Promise<void> {
   if (node?.kind !== 'milestone' || props.pending) return
   try { await store.toggleClosedMilestone(repo, node.projectId, node.milestoneId || 0) }
   catch (error) { ElMessage.error((error as Error).message) }
+}
+function resetOrder() {
+  const node = menu.value?.node
+  closeMenu()
+  if (node?.kind !== 'milestone' || props.pending) return
+  try { store.setIssueOrder(node) }
+  catch (error) { ElMessage.warning((error as Error).message) }
 }
 async function openMenu(event: MouseEvent, node: TreeNode): Promise<void> {
   closeMenu()
@@ -340,7 +375,7 @@ onBeforeUnmount(() => {
     <div class="panel-heading">
       <div class="tree-heading-summary" :class="{ multi }">
         <strong>工作目录</strong>
-        <BatchIssueActions v-if="multi" :nodes="selected" :pending="pending" :prepare="prepareBatch"
+        <BatchIssueActions v-if="multi" :nodes="selected" :pending="pending" :prepare="prepareEdit"
           @busy="emit('busy', $event)" @failed="nodes => checked = new Set(nodes.map(issueKey))"/>
         <span v-else>{{ count }} 项<small>工作内容</small></span>
       </div>
@@ -381,11 +416,14 @@ onBeforeUnmount(() => {
         <el-option v-for="{ project, keys } in projectIndex" v-show="matchesText(keys, projectQuery)" :key="project.key" :label="project.title" :value="project.key"/>
       </el-select>
     </div>
-    <div class="tree-scroll" :class="{ virtualized }" ref="treeScroll" :tabindex="virtualized ? 0 : undefined" aria-label="工作目录列表" @focus="focusTree" @keydown="treeKeydown">
+    <div class="tree-scroll" :class="{ virtualized }" ref="treeScroll" :tabindex="virtualized ? 0 : undefined" aria-label="工作目录列表" @focus="focusTree" @keydown="treeKeydown"
+      @dragover.capture="over" @dragleave="leave" @drop.capture="drop">
       <component :is="virtualized ? ElTreeV2 : ElTree" v-if="tree.length" ref="treeRef" :data="tree" node-key="key" :props="{ value: 'key' }" :height="treeHeight" :item-size="42" :default-expanded-keys="expandedKeys" :current-node-key="currentKey" :expand-on-click-node="false" highlight-current :indent="18"
         @node-click="selectNode" @node-contextmenu="openMenu" @node-expand="expanded.set($event.key, true)" @node-collapse="expanded.set($event.key, false)">
         <template #default="{ data }">
-          <div class="tree-node" :class="[data.kind, data.kind === 'milestone' ? milestoneTiming(data.dueDate, today) : '', change(data) ? `issue-unread change-${change(data)?.kind}` : '', { closed: data.state === 'closed' }]" :title="data.label" :data-issue-number="data.issueNumber" :data-repo="data.repo || store.context?.repo">
+          <div class="tree-node" :class="[data.kind, data.kind === 'milestone' ? milestoneTiming(data.dueDate, today) : '', change(data) ? `issue-unread change-${change(data)?.kind}` : '', { closed: data.state === 'closed' },
+            dropHint && dropHint.key === data.key ? 'drop-' + dropHint.position : '']" :title="data.label" :data-issue-number="data.issueNumber" :data-repo="data.repo || store.context?.repo"
+            :draggable="draggable(data)" @dragstart="start($event, data)" @dragend="cancel">
             <input v-if="multi" type="checkbox" class="batch-check" :aria-label="'选择' + data.label" v-bind="checkState(data)" @click.stop @keydown.stop @change="toggleNode(data)"/>
             <el-icon v-if="(data.kind === 'project' || data.kind === 'repository')" class="folder-icon"><Folder/></el-icon>
             <el-icon v-else-if="data.kind === 'milestone'" class="milestone-icon"><Flag/></el-icon>
@@ -400,7 +438,7 @@ onBeforeUnmount(() => {
               </div>
             </div>
             <span v-else class="tree-node-text">{{ data.label }}</span>
-            <span v-if="data.kind !== 'issue'" class="tree-count">{{ data.count }}</span>
+            <span v-if="data.kind !== 'issue'" class="tree-count">{{ dropHint?.key === data.key ? '移到这里' : data.count }}</span>
           </div>
         </template>
       </component>
@@ -414,6 +452,7 @@ onBeforeUnmount(() => {
       <button role="menuitem" @click="copyMcpReference">复制MCP信息</button>
       <button v-if="menu.node.kind === 'issue'" role="menuitem" @click="issueMenuAction('open')">新标签页打开</button>
       <button v-if="menu.node.kind !== 'project'" role="menuitem" :disabled="pending || !store.canWrite" @click="runMenu">{{ menu.node.kind === 'milestone' ? '新建工作内容' : menu.node.state === 'open' ? '关闭工作内容' : '重新打开工作内容' }}</button>
+      <button v-if="menu.node.kind === 'milestone' && store.issueRanks(menu.node)" role="menuitem" :disabled="pending" @click="resetOrder">恢复默认排序</button>
       <button v-if="menu.node.kind === 'milestone'" class="closed-toggle" role="menuitemcheckbox" :aria-checked="menuShowsClosed" :disabled="pending" @click="toggleClosed">
         显示已关闭工作<el-icon v-if="menuShowsClosed" aria-hidden="true"><Check/></el-icon>
       </button>
@@ -438,6 +477,20 @@ onBeforeUnmount(() => {
 .tree-node { font-size: 13px; }
 .tree-node.project, .tree-node.milestone { font-size: 14px; }
 .tree-node.issue { font-size: 13px; }
+.tree-scroll :deep(.el-tree-node__content:has(.issue[draggable=true])) { position: relative; }
+.tree-node.issue[draggable=true] { cursor: grab; user-select: none; }
+/* Include the row indentation in the drag area, keeping labels and their tooltips above it. */
+.tree-node.issue[draggable=true]::before { content: ''; position: absolute; inset: 0; }
+.tree-node.issue[draggable=true] > * { position: relative; }
+.tree-node.issue[draggable=true]:active { cursor: grabbing; }
+.tree-scroll :deep(.el-tree-node__content:has(.drop-inside)) { background: var(--tf-selected); box-shadow: inset 0 0 0 2px var(--el-color-primary); }
+.drop-inside .tree-count { flex: none; color: white; background: var(--el-color-primary); }
+.tree-node.issue:is(.drop-before, .drop-after)::after {
+  content: ''; position: absolute; left: 8px; right: 6px; height: 3px; border-radius: 2px;
+  background: var(--el-color-primary); pointer-events: none;
+}
+.tree-node.issue.drop-before::after { top: 0; }
+.tree-node.issue.drop-after::after { bottom: 0; }
 .tree-node.issue.closed .tree-issue-title { text-decoration-line: line-through; }
 .tree-node-text small, .tree-count { font-size: 11px; }
 .tree-issue-content { flex: 1; min-width: 0; }

@@ -3,6 +3,7 @@ import { computed, nextTick, onMounted, onBeforeUnmount, provide, ref, toRef, to
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { Plus, Refresh, Search, Setting, Folder, Flag, Document, ArrowRight, Check, Connection, Link, CopyDocument, Edit, CircleCheck, CircleClose, ChatDotRound, DataBoard } from '@element-plus/icons-vue'
 import { buildTree, dashboardGroups, filterIssues, projectOptions, type TreeFilter } from '../../shared/tree'
+import { orderDirectory } from './issueOrder'
 import { projectGroupIds, projectTitle, projectTitles } from '../../shared/issueProjects'
 import { absoluteIssueTarget, readIssueWindow, type IssueWindowTarget } from '../../shared/issueWindow'
 import type { Issue, IssueFilter, McpChangeNotice, TreeNode } from '../../shared/types'
@@ -248,6 +249,7 @@ const tree = computed<TreeNode[]>(() => {
     return { key: `repository:${repo}`, kind: 'repository', repo, label: repo, count: dashboardGroups(children).issues.length, projectId: 0, children } as TreeNode
   })
 })
+const directoryTree = computed(() => orderDirectory(tree.value, store.issueRanks))
 function activateNode(node?: TreeNode): void {
   if (node?.repo && node.repo !== store.context?.repo) store.activate(node.repo)
 }
@@ -663,7 +665,7 @@ onBeforeUnmount(() => {
       <el-alert v-if="store.detailSnapshot?.repository.archived" title="仓库已归档，当前为只读模式。" type="info" :closable="false"/>
       <WorkDashboard v-if="dashboard" :tree="tree" :today="today" :projects="projects" v-model:project-keys="projectKeys" :pending="pending" @select="selectDashboardNode" @back="dashboard = false"/>
       <section v-show="!dashboard" ref="panels" class="workspace-panels" :style="detached ? undefined : panelResize.panelStyle.value" :class="{ resizable: !detached, 'detached-panel': detached, 'is-resizing': panelResize.dragging.value }">
-        <WorkTree v-if="!detached" ref="workTree" :active="!dashboard" :tree="tree" :current-issue="currentIssue" :today="today" :projects="projects" v-model:project-keys="projectKeys" :pending="pending" :prepare-batch="leaveInlineEdit" @busy="mutating = $event"
+        <WorkTree v-if="!detached" ref="workTree" :active="!dashboard" :tree="directoryTree" :current-issue="currentIssue" :today="today" :projects="projects" v-model:project-keys="projectKeys" :pending="pending" :prepare-edit="leaveInlineEdit" @busy="mutating = $event"
           @select="selectNode" @create="treeCreate" @change-state="treeChangeState" @copy-link="treeCopyLink" @open-tab="treeOpenTab" @manage="manager = true"/>
         <div v-if="!detached" class="workspace-divider" role="separator" tabindex="0" aria-label="调整工作目录宽度" aria-orientation="vertical"
           :aria-valuemin="Math.round(panelResize.minimum.value)" :aria-valuemax="Math.round(panelResize.maximum.value)" :aria-valuenow="panelResize.width.value" :aria-valuetext="`${panelResize.width.value} 像素`"
