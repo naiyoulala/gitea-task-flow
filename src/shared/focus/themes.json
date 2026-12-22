@@ -1,0 +1,257 @@
+[
+  {
+    "name": "Andromeda",
+    "colors": {
+      "--color-long-round": "#C74DED",
+      "--color-short-round": "#00E8C6",
+      "--color-focus-round": "#EE5D43",
+      "--color-background": "#23262E",
+      "--color-background-light": "#2e323d",
+      "--color-background-lightest": "#746f77",
+      "--color-foreground": "#d5ced9",
+      "--color-foreground-darker": "#746f77",
+      "--color-foreground-darkest": "#CD9731",
+      "--color-accent": "#FFE66D"
+    }
+  },
+  {
+    "name": "Ayu",
+    "colors": {
+      "--color-long-round": "#5CCFE6",
+      "--color-short-round": "#BAE67E",
+      "--color-focus-round": "#F28779",
+      "--color-background": "#1F2430",
+      "--color-background-light": "#2a3546",
+      "--color-background-lightest": "#707a8c",
+      "--color-foreground": "#CBCCC6",
+      "--color-foreground-darker": "#CBCCC6",
+      "--color-foreground-darkest": "#5ccfe6",
+      "--color-accent": "#FFCC66"
+    }
+  },
+  {
+    "name": "City Lights",
+    "colors": {
+      "--color-long-round": "#6796E6",
+      "--color-short-round": "#33CED8",
+      "--color-focus-round": "#E27E8D",
+      "--color-background": "#1d252c",
+      "--color-background-light": "#28313a",
+      "--color-background-lightest": "#718CA1",
+      "--color-foreground": "#b7c5d3",
+      "--color-foreground-darker": "#718CA1",
+      "--color-foreground-darkest": "#718CA1",
+      "--color-accent": "#EBBF83"
+    }
+  },
+  {
+    "name": "Dracula",
+    "colors": {
+      "--color-long-round": "#8be9fd",
+      "--color-short-round": "#50fa7b",
+      "--color-focus-round": "#ff5555",
+      "--color-background": "#282a36",
+      "--color-background-light": "#363846",
+      "--color-background-lightest": "#6272a4",
+      "--color-foreground": "#f8f8f2",
+      "--color-foreground-darker": "#ffb86c",
+      "--color-foreground-darkest": "#ff79c6",
+      "--color-accent": "#bd93f9"
+    }
+  },
+  {
+    "name": "D.Va",
+    "colors": {
+      "--color-long-round": "#26adff",
+      "--color-short-round": "#0de2c9",
+      "--color-focus-round": "#ec57fd",
+      "--color-background": "#2e2733",
+      "--color-background-light": "#35303a",
+      "--color-background-lightest": "#aba3b3",
+      "--color-foreground": "#f2f8f7",
+      "--color-foreground-darker": "#e8d3ea",
+      "--color-foreground-darkest": "#d5bbd8",
+      "--color-accent": "#0de2c9"
+    }
+  },
+  {
+    "name": "GitHub",
+    "colors": {
+      "--color-long-round": "#6F42C1",
+      "--color-short-round": "#005CC5",
+      "--color-focus-round": "#CD3131",
+      "--color-background": "#FFFFFF",
+      "--color-background-light": "#f6f8fa",
+      "--color-background-lightest": "#24292e",
+      "--color-foreground": "#24292e",
+      "--color-foreground-darker": "#586069",
+      "--color-foreground-darkest": "#80878e",
+      "--color-accent": "#005CC5"
+    }
+  },
+  {
+    "name": "Graphite",
+    "colors": {
+      "--color-long-round": "#505154",
+      "--color-short-round": "#505154",
+      "--color-focus-round": "#505154",
+      "--color-background": "#ebebea",
+      "--color-background-light": "#fcfcfc",
+      "--color-background-lightest": "#adafb1",
+      "--color-foreground": "#27292d",
+      "--color-foreground-darker": "#4a4e56",
+      "--color-foreground-darkest": "#656a75",
+      "--color-accent": "#08568c"
+    }
+  },
+  {
+    "name": "Gruvbox",
+    "colors": {
+      "--color-long-round": "#83A598",
+      "--color-short-round": "#B8BB26",
+      "--color-focus-round": "#FB4934",
+      "--color-background": "#282828",
+      "--color-background-light": "#3c3836",
+      "--color-background-lightest": "#bdae93",
+      "--color-foreground": "#ebdbb2",
+      "--color-foreground-darker": "#bdae93",
+      "--color-foreground-darkest": "#928374",
+      "--color-accent": "#FABD2F"
+    }
+  },
+  {
+    "name": "Monokai",
+    "colors": {
+      "--color-long-round": "#66d9ef",
+      "--color-short-round": "#a6e22e",
+      "--color-focus-round": "#f92672",
+      "--color-background": "#272822",
+      "--color-background-light": "#393a34",
+      "--color-background-lightest": "#9c9e92",
+      "--color-foreground": "#FDF9F3",
+      "--color-foreground-darker": "#dad2c6",
+      "--color-foreground-darkest": "#d8cbb6",
+      "--color-accent": "#AE81FF"
+    }
+  },
+  {
+    "name": "Nord",
+    "colors": {
+      "--color-long-round": "#5E81AC",
+      "--color-short-round": "#8FBCBB",
+      "--color-focus-round": "#B48EAD",
+      "--color-background": "#2e3440",
+      "--color-background-light": "#3b4252",
+      "--color-background-lightest": "#616E88",
+      "--color-foreground": "#d8dee9",
+      "--color-foreground-darker": "#8FBCBB",
+      "--color-foreground-darkest": "#88C0D0",
+      "--color-accent": "#A3BE8C"
+    }
+  },
+  {
+    "name": "One Dark Pro",
+    "colors": {
+      "--color-long-round": "#61AFEF",
+      "--color-short-round": "#98C379",
+      "--color-focus-round": "#E06C75",
+      "--color-background": "#282c34",
+      "--color-background-light": "#3b4048",
+      "--color-background-lightest": "#7f848e",
+      "--color-foreground": "#abb2bf",
+      "--color-foreground-darker": "#abb2bf",
+      "--color-foreground-darkest": "#E5C07B",
+      "--color-accent": "#C678DD"
+    }
+  },
+  {
+    "name": "Pomotroid",
+    "colors": {
+      "--color-long-round": "#0bbddb",
+      "--color-short-round": "#05ec8c",
+      "--color-focus-round": "#ff4e4d",
+      "--color-background": "#2f384b",
+      "--color-background-light": "#3d4457",
+      "--color-background-lightest": "#9ca5b5",
+      "--color-foreground": "#f6f2eb",
+      "--color-foreground-darker": "#c0c9da",
+      "--color-foreground-darkest": "#dbe1ef",
+      "--color-accent": "#05ec8c"
+    }
+  },
+  {
+    "name": "Popping and Locking",
+    "colors": {
+      "--color-long-round": "#458588",
+      "--color-short-round": "#7ec16e",
+      "--color-focus-round": "#f42c3e",
+      "--color-background": "#21222d",
+      "--color-background-light": "#313242",
+      "--color-background-lightest": "#7f7d7a",
+      "--color-foreground": "#f2e5bc",
+      "--color-foreground-darker": "#f9f5d7",
+      "--color-foreground-darkest": "#ebdbb2",
+      "--color-accent": "#d79921"
+    }
+  },
+  {
+    "name": "Solarized Light",
+    "colors": {
+      "--color-long-round": "#2AA198",
+      "--color-short-round": "#859900",
+      "--color-focus-round": "#B58900",
+      "--color-background": "#FDF6E3",
+      "--color-background-light": "#EEE8D5",
+      "--color-background-lightest": "#657b83",
+      "--color-foreground": "#586e75",
+      "--color-foreground-darker": "#93A1A1",
+      "--color-foreground-darkest": "#AC9D57",
+      "--color-accent": "#268BD2"
+    }
+  },
+  {
+    "name": "Spandex",
+    "colors": {
+      "--color-long-round": "#00dcff",
+      "--color-short-round": "#09ffbb",
+      "--color-focus-round": "#c92fdc",
+      "--color-background": "#181a1b",
+      "--color-background-light": "#212425",
+      "--color-background-lightest": "#5e696d",
+      "--color-foreground": "#e0e3e6",
+      "--color-foreground-darker": "#b9bdc1",
+      "--color-foreground-darkest": "#9da2a7",
+      "--color-accent": "#f0ff09"
+    }
+  },
+  {
+    "name": "Synthwave",
+    "colors": {
+      "--color-long-round": "#36F9F6",
+      "--color-short-round": "#72F1B8",
+      "--color-focus-round": "#FF7EDB",
+      "--color-background": "#262335",
+      "--color-background-light": "#372d4b",
+      "--color-background-lightest": "#495495",
+      "--color-foreground": "#e0e3e6",
+      "--color-foreground-darker": "#b893ce",
+      "--color-foreground-darkest": "#DD5500",
+      "--color-accent": "#CD9731"
+    }
+  },
+  {
+    "name": "Tokyo Night Storm",
+    "colors": {
+      "--color-long-round": "#7AA2F7",
+      "--color-short-round": "#73DACA",
+      "--color-focus-round": "#F7768E",
+      "--color-background": "#24283b",
+      "--color-background-light": "#1b1e2e",
+      "--color-background-lightest": "#9AA5CE",
+      "--color-foreground": "#c0caf5",
+      "--color-foreground-darker": "#9AA5CE",
+      "--color-foreground-darkest": "#89DDFF",
+      "--color-accent": "#9D7CD8"
+    }
+  }
+]

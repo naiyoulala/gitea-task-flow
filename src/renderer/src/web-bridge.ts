@@ -3,6 +3,7 @@ import type { ChangeState } from '../../main/issueChanges'
 import { readBaseline, readProfile, saveBaselines, savedPassword, saveProfile } from '../../web/browser-storage'
 import { isZoomPercent } from '../../shared/zoom'
 import { applyWebZoom } from './zoom'
+import { webFocus } from './focus/webFocus'
 import { issueWindowHash } from '../../shared/issueWindow'
 import { dashboardExportName, dashboardImageName, dashboardJpegBytes } from '../../shared/dashboardExport'
 import { formatMcpReference } from '../../shared/mcpReference'
@@ -259,3 +260,4 @@ async function copyText(value: string): Promise<Result<void>> {
   } catch { return { ok: false, error: { code: 'CLIPBOARD', message: '复制失败，请检查剪贴板权限后重试。' } } }
 }
 window.taskflow = api
+window.focusTimer = webFocus()

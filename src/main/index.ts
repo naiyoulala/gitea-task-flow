@@ -16,6 +16,7 @@ import { issueWindowHash, type IssueWindowTarget } from '../shared/issueWindow'
 import { isZoomPercent } from '../shared/zoom'
 import { saveDashboardImage, saveDashboardMarkdown } from './dashboardExport'
 import { attachmentFilename, saveAttachmentFile } from './attachmentDownload'
+import { DesktopFocus } from './focus/desktop'
 import icon from '../renderer/public/icon.png?asset'
 
 // Resolve the existing profile before changing Electron's display name.
@@ -23,6 +24,8 @@ const profilePath = process.env.TASKFLOW_USER_DATA || app.getPath('userData')
 app.setName('Gitea工作管理')
 app.setPath('userData', profilePath)
 let window: BrowserWindow | null = null
+let focus: DesktopFocus | undefined
+let quitting = false
 const windows = new Map<BrowserWindow, { dirty: boolean; target?: IssueWindowTarget }>()
 const config = new ConfigStore()
 const backend = createOperations(config, url => shell.openExternal(url), new FileChangeStorage(join(profilePath, 'issue-changes')))
@@ -107,29 +110,50 @@ const operations = {
     catch { throw new ApiError('CLIPBOARD', '复制 MCP 信息失败，请稍后重试。') }
   }
 }
+function trustedFrame(event: Electron.IpcMainInvokeEvent | Electron.IpcMainEvent): boolean {
+  if (!event.senderFrame || event.senderFrame !== event.sender.mainFrame) return false
+  const url = event.senderFrame.url.split('#')[0]
+  return devUrl ? url.startsWith(`${new URL(devUrl).origin}/`) : url === pathToFileURL(rendererFile).href
+}
 function senderWindow(event: Electron.IpcMainInvokeEvent | Electron.IpcMainEvent): BrowserWindow | undefined {
   const sender = BrowserWindow.fromWebContents(event.sender)
-  if (!sender || !windows.has(sender) || event.senderFrame !== sender.webContents.mainFrame) return
-  const url = event.senderFrame.url.split('#')[0]
-  if (devUrl ? url.startsWith(`${new URL(devUrl).origin}/`) : url === pathToFileURL(rendererFile).href) return sender
+  if (sender && windows.has(sender) && trustedFrame(event)) return sender
+}
+function discardChanges(view: BrowserWindow): boolean {
+  if (view.isMinimized()) view.restore()
+  if (!view.isVisible()) view.show()
+  return dialog.showMessageBoxSync(view, { type: 'question', title: '存在未保存内容', message: '还有未保存的修改或评论，确定放弃并退出？', buttons: ['继续编辑', '放弃并退出'], defaultId: 0, cancelId: 0 }) === 1
+}
+function showMain(): void {
+  if (!window) { void createWindow(); return }
+  if (window.isMinimized()) window.restore()
+  window.show()
+  window.focus()
 }
 async function createWindow(target?: IssueWindowTarget): Promise<BrowserWindow> {
   const hash = target ? issueWindowHash(target.context, target.number) : ''
   const view = new BrowserWindow({ width: target ? 960 : 1460, height: target ? 800 : 950, minWidth: 500, minHeight: 300, show: false,
     title: 'Gitea工作管理', backgroundColor: '#f4f7fb', icon,
-    webPreferences: { preload: join(__dirname, '../preload/index.js'), contextIsolation: true, nodeIntegration: false, sandbox: true }
+    webPreferences: { preload: join(__dirname, '../preload/index.js'), contextIsolation: true, nodeIntegration: false, sandbox: true,
+      additionalArguments: target ? [] : ['--taskflow-focus=workspace'] }
   })
   if (!target) window = view
   const state = { dirty: false, target }
   windows.set(view, state)
-  view.on('closed', () => { windows.delete(view); if (window === view) window = null })
+  view.on('closed', () => {
+    windows.delete(view)
+    if (window === view) {
+      window = null
+      focus?.closeWindows()
+    }
+  })
   view.setMenuBarVisibility(false)
   installCopyMenu(view)
   view.webContents.setWindowOpenHandler(() => ({ action: 'deny' }))
   view.webContents.on('will-navigate', event => event.preventDefault())
   view.webContents.session.setPermissionRequestHandler((_contents, _permission, callback) => callback(false))
   view.on('close', event => {
-    if (state.dirty && dialog.showMessageBoxSync(view, { type: 'question', title: '存在未保存内容', message: '还有未保存的修改或评论，确定放弃并退出？', buttons: ['继续编辑', '放弃并退出'], defaultId: 0, cancelId: 0 }) !== 1) event.preventDefault()
+    if (!quitting && state.dirty && !discardChanges(view)) event.preventDefault()
   })
   view.once('ready-to-show', () => { if (!process.env.TASKFLOW_TEST_HIDE) view.show() })
   try {
@@ -184,7 +208,9 @@ function allowedInIssueWindow(target: IssueWindowTarget, name: string, args: unk
       return false
   }
 }
-void app.whenReady().then(async () => {
+if (!app.requestSingleInstanceLock()) app.quit()
+else void app.whenReady().then(async () => {
+  if (process.platform === 'win32') app.setAppUserModelId('local.gitea.taskflow')
   await config.load()
   await mcp.start()
   ipcMain.handle('taskflow:takeClipboardIssues', event => {
@@ -228,8 +254,24 @@ void app.whenReady().then(async () => {
     const sender = senderWindow(event)
     if (sender) windows.get(sender)!.dirty = value === true
   })
+  focus = new DesktopFocus({
+    icon, profile: profilePath, preload: join(__dirname, '../preload/index.js'),
+    main: () => window, trusted: trustedFrame,
+    load: view => devUrl ? view.loadURL(devUrl) : view.loadFile(rendererFile)
+  })
+  focus.start()
   await createWindow()
-  app.on('activate', () => { if (!window) void createWindow() })
+  app.on('activate', showMain)
+  app.on('second-instance', showMain)
+})
+app.on('before-quit', event => {
+  for (const [view, state] of windows) {
+    if (state.dirty && !discardChanges(view)) {
+      event.preventDefault()
+      return
+    }
+  }
+  quitting = true
 })
 app.on('window-all-closed', () => { if (process.platform !== 'darwin') app.quit() })
-app.on('will-quit', () => { clipboardWatch?.stop(); mcp.close(); backend.dispose() })
+app.on('will-quit', () => { focus?.dispose(); clipboardWatch?.stop(); mcp.close(); backend.dispose() })

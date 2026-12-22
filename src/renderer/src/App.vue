@@ -22,6 +22,7 @@ import MarkdownEditor from './components/MarkdownEditor.vue'
 import MarkdownBody from './components/MarkdownBody.vue'
 import IssueTimeline from './components/IssueTimeline.vue'
 import ThemeSwitch from './components/ThemeSwitch.vue'
+import FocusWidget from './focus/FocusWidget.vue'
 import WorkTree from './components/WorkTree.vue'
 import WorkDashboard from './components/WorkDashboard.vue'
 import { useDetailTabs, openLinkedIssue, openAttachmentTab, type DetailTab } from './useDetailTabs'
@@ -643,6 +644,7 @@ onBeforeUnmount(() => {
         <el-tooltip v-if="store.user" :content="`已连接 Gitea · ${displayName}`"><span class="user-chip connected-user" :aria-label="`已连接 Gitea · ${displayName}`"><i class="sync-dot"></i><span>{{ displayName }}</span></span></el-tooltip>
         <el-tooltip v-if="store.user" content="数据看板"><el-button class="dashboard-toggle" :icon="DataBoard" :type="dashboard ? 'primary' : 'default'" circle :aria-pressed="dashboard" aria-label="数据看板" @click="dashboard = !dashboard"/></el-tooltip>
         <el-tooltip v-if="store.user" content="刷新（F5）"><el-button :icon="Refresh" :loading="store.busy" :disabled="mutating || !activeRepository" circle aria-label="刷新" aria-keyshortcuts="F5" @click="refresh"/></el-tooltip>
+        <FocusWidget/>
         <ThemeSwitch/>
         <!-- The last button anchors the tooltip inward. Viewport-based shifting misplaces it under CSS zoom. -->
         <el-tooltip content="设置" placement="bottom-end" :teleported="false" :popper-options="{ modifiers: [{ name: 'preventOverflow', enabled: false }] }">

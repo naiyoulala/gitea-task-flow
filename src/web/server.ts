@@ -13,6 +13,7 @@ const allowedUrls = (process.env.TASKFLOW_GITEA_URLS || 'http://10.52.41.10:3000
 const api = createWebApi({ publicOrigin, allowedUrls })
 const mime: Record<string, string> = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8', '.svg': 'image/svg+xml', '.png': 'image/png', '.txt': 'text/plain; charset=utf-8' }
 mime['.mjs'] = mime['.js']
+mime['.mp3'] = 'audio/mpeg'
 const server = createServer(async (request, response) => {
   response.setHeader('X-Content-Type-Options', 'nosniff')
   response.setHeader('Referrer-Policy', 'same-origin')

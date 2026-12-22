@@ -8,6 +8,7 @@ import { initializeTheme } from './theme'
 import { initializeMotion } from './motion'
 import { initializeZoom } from './zoom'
 import App from './App.vue'
+import FocusWidget from './focus/FocusWidget.vue'
 import WorkDashboard from './components/WorkDashboard.vue'
 import { useWorkspace } from './store'
 import { dashboardJpeg } from './dashboardImage'
@@ -32,6 +33,13 @@ async function bootstrap(): Promise<void> {
     return
   }
   if (__WEB_APP__) await import('./web-bridge')
+  if (window.focusTimer?.role === 'strip' || window.focusTimer?.role === 'settings') {
+    const strip = window.focusTimer.role === 'strip'
+    document.title = strip ? '专注计时条' : '倒计时设置'
+    document.documentElement.classList.add(strip ? 'focus-strip-window' : 'focus-settings-window')
+    createApp(FocusWidget).use(ElementPlus, { locale: zhCn }).mount('#app')
+    return
+  }
   await initializeZoom()
   createApp(App).use(createPinia()).use(ElementPlus, { locale: zhCn }).mount('#app')
 }

@@ -10,6 +10,8 @@ Gitea 工作管理的原创代码采用 [MIT 许可证](LICENSE)。第三方软�
 
 ## 组件说明
 
+- 专注倒计时的主题和提示音来自 NaiyouRest（基于 Pomotroid），原作者为 Christopher Murphy。MIT 许可全文随应用资源保存在 `focus/LICENSE.txt`。
+
 - 图表布局组件 [elkjs 0.12.2](https://www.npmjs.com/package/elkjs/v/0.12.2) 按 [Eclipse Public License 2.0](https://opensource.org/license/epl-2-0) 分发。该组件的源码按同一协议提供，可[查看对应发布提交](https://github.com/kieler/elkjs/tree/4ef2a1def157aab8a5ba6ae0807f888c982f8f7d)或[下载源码压缩包](https://github.com/kieler/elkjs/archive/4ef2a1def157aab8a5ba6ae0807f888c982f8f7d.zip)。底层布局算法由 [Eclipse Layout Kernel](https://github.com/eclipse-elk/elk) 提供。
 - DOMPurify 选用 Apache-2.0，JSZip 选用 MIT。
 - Element Plus 2.14.8 采用 MIT。本项目通过 `scripts/patch-element-plus.mjs` 在安装时增加文本框卸载后的空值检查。

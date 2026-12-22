@@ -25,7 +25,7 @@ function select(group: Group, keys: string[]): void {
 </script>
 
 <template>
-  <el-popover trigger="click" placement="bottom-start" :width="280" :persistent="false" :append-to="popupParent || undefined"
+  <el-popover trigger="click" placement="bottom-start" popper-class="label-filter-popup" :width="280" :persistent="false" :append-to="popupParent || undefined"
     @before-enter="emit('visibleChange', true)" @before-leave="emit('visibleChange', false)">
     <template #reference>
       <el-button class="label-filter-trigger" :aria-label="`筛选标签，${summary}`">
@@ -49,6 +49,8 @@ function select(group: Group, keys: string[]): void {
 </template>
 
 <style scoped>
+/* The closing filter can overlap the splitter after a toolbar resize. */
+:global(.label-filter-popup[class*="-leave-"]) { pointer-events: none; }
 .label-filter-trigger { width: 100%; justify-content: stretch; font-weight: normal; }
 .label-filter-trigger :deep(> span) { width: 100%; justify-content: space-between; }
 .label-filter-trigger .el-icon { color: var(--el-text-color-placeholder); }

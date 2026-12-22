@@ -36,5 +36,5 @@ export function setTheme(value: ThemePreference): void {
   try { localStorage.setItem(storageKey, value) } catch { /* The selection still works when storage is unavailable. */ }
   apply()
 }
-export function useTheme() { return { preference: readonly(preference), resolvedTheme, setTheme } }
+export function useTheme() { return { preference: readonly(preference), systemDark: readonly(systemDark), resolvedTheme, setTheme } }
 if (import.meta.hot) import.meta.hot.dispose(() => cleanup?.())

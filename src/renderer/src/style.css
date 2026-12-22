@@ -55,13 +55,22 @@ body.is-resizing-workspace,body.is-resizing-workspace *{cursor:col-resize!import
   .header-filters .assignee-select{width:125px}
   .header-filters .issue-date-range{width:220px;flex-basis:220px}
   .with-workspace .connected-user{max-width:100px}
-  .with-workspace.has-date-range .brand>div{display:none}
-  .with-workspace.has-date-range .header-separator{display:none}
+}
+@media(max-width:1700px){
+  .with-workspace.has-date-range .brand>div,.with-workspace.has-date-range .header-separator{display:none}
+}
+@media(max-width:1400px){
+  .with-workspace .brand>div,.with-workspace .header-separator{display:none}
 }
 @media(max-width:1250px){
-  .with-workspace .brand>div,.with-workspace .header-separator{display:none}
   .with-workspace .connected-user{width:18px;height:32px;padding:0;justify-content:center;background:transparent}
   .with-workspace .connected-user>span{display:none}
+}
+@media(max-width:720px){
+  .app-header.with-workspace{padding:0 4px;gap:4px}
+  .app-header.with-workspace .header-right{gap:3px}
+  .with-workspace .brand{display:none}
+  .with-workspace .connected-user{width:8px}
 }
 html.reduced-motion *,
 html.reduced-motion *::before,

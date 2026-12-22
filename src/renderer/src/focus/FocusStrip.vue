@@ -1,0 +1,193 @@
+<script setup lang="ts">
+import { computed, nextTick, onBeforeUnmount, onMounted, ref } from 'vue'
+import { MoreFilled, RefreshLeft, DArrowRight, MuteNotification, Bell, Top, Setting, Hide, Check } from '@element-plus/icons-vue'
+import { stripWidth, stripHeight, stripMenuGap, type FocusSnapshot } from '../../../shared/focus/api'
+import { displayKey, selectedTheme, type FocusPreferences } from '../../../shared/focus/preferences'
+import { formatTime, phaseLabel, timerLabel, toggleLabel } from '../../../shared/focus/timer'
+import { webZoomFactor } from '../zoom'
+import { useTheme } from '../theme'
+
+const props = defineProps<{ state: FocusSnapshot }>()
+const api = window.focusTimer
+const web = api.role === 'web'
+const timer = computed(() => props.state.timer)
+const prefs = computed(() => props.state.prefs)
+const { systemDark } = useTheme()
+const palette = computed(() => selectedTheme(prefs.value, systemDark.value).colors)
+const dimensions = { width: stripWidth + 'px', '--strip-height': stripHeight + 'px', '--menu-gap': stripMenuGap + 'px' }
+const opened = ref(false), above = ref(false)
+const root = ref<HTMLElement>(), trigger = ref<HTMLButtonElement>()
+const warning = ref('')
+const position = ref({ x: 0, y: 0 })
+let dragging: { x: number; y: number } | undefined
+function place(x: number, y: number): void {
+  const zoom = webZoomFactor()
+  position.value = {
+    x: Math.max(0, Math.min(x, window.innerWidth / zoom - stripWidth)),
+    y: Math.max(0, Math.min(y, window.innerHeight / zoom - stripHeight))
+  }
+}
+function restore(): void {
+  const zoom = webZoomFactor()
+  let x = window.innerWidth / zoom - stripWidth - 16, y = 72
+  try {
+    const saved = JSON.parse(localStorage.getItem('gitea-task-flow.focus-position') || '{}')
+    if (Number.isFinite(saved.x) && Number.isFinite(saved.y)) { x = saved.x; y = saved.y }
+  } catch { /* Use the default location. */ }
+  place(x, y)
+}
+function startDrag(event: PointerEvent): void {
+  if (!web || event.button !== 0) return
+  dragging = { x: event.clientX / webZoomFactor() - position.value.x, y: event.clientY / webZoomFactor() - position.value.y }
+  ;(event.currentTarget as HTMLElement).setPointerCapture(event.pointerId)
+  void menu(false)
+}
+function drag(event: PointerEvent): void {
+  if (dragging) place(event.clientX / webZoomFactor() - dragging.x, event.clientY / webZoomFactor() - dragging.y)
+}
+function stopDrag(): void {
+  if (!dragging) return
+  dragging = undefined
+  try { localStorage.setItem('gitea-task-flow.focus-position', JSON.stringify(position.value)) } catch { /* Session only. */ }
+}
+let sequence = 0
+async function menu(open: boolean): Promise<void> {
+  const id = ++sequence
+  if (!open) { opened.value = false; warning.value = '' }
+  const flip = web ? position.value.y + stripHeight / 2 > window.innerHeight / webZoomFactor() / 2 : await api.menu(open)
+  if (sequence !== id) return
+  above.value = flip
+  opened.value = open
+}
+async function leave(command: 'settings' | 'hide'): Promise<void> {
+  await menu(false)
+  await api.command(command)
+}
+async function change(patch: Partial<FocusPreferences>): Promise<void> {
+  warning.value = await api.save(patch) || ''
+}
+function outside(event: Event): void {
+  if (opened.value && !root.value?.contains(event.target as Node)) void menu(false)
+}
+function blur(): void { if (opened.value) void menu(false) }
+function keys(event: KeyboardEvent): void {
+  if (event.key === 'Escape' && opened.value) {
+    event.preventDefault()
+    void menu(false).then(() => trigger.value?.focus())
+  }
+  if (event.code !== 'Space' || event.isComposing || event.ctrlKey || event.altKey || event.metaKey || event.shiftKey) return
+  if (web && !root.value?.contains(event.target as Node)) return
+  if (event.target instanceof Element && event.target.closest('input,textarea,select,[contenteditable=true],.strip-actions')) return
+  event.preventDefault()
+  if (!event.repeat) void api.command('toggle')
+}
+function resize(): void { place(position.value.x, position.value.y); blur() }
+function visibility(): void { if (document.hidden) blur() }
+onMounted(() => {
+  if (web) {
+    restore()
+    window.addEventListener('resize', resize)
+    void nextTick(() => root.value?.focus())
+  }
+  window.addEventListener('pointerdown', outside)
+  window.addEventListener('blur', blur)
+  // Consume Space before the page-level automatic start listener.
+  window.addEventListener('keydown', keys, true)
+  document.addEventListener('visibilitychange', visibility)
+})
+onBeforeUnmount(() => {
+  window.removeEventListener('resize', resize)
+  window.removeEventListener('pointerdown', outside)
+  window.removeEventListener('blur', blur)
+  window.removeEventListener('keydown', keys, true)
+  document.removeEventListener('visibilitychange', visibility)
+})
+</script>
+
+<template>
+  <section ref="root" class="focus-strip" :class="{ web, above }" tabindex="-1" aria-label="专注计时条"
+    :style="[palette, dimensions, web ? { left: position.x + 'px', top: position.y + 'px' } : {}]">
+    <div class="strip-bar">
+      <button type="button" class="strip-toggle" :class="timer.phase" :aria-label="toggleLabel(timer)"
+        :title="toggleLabel(timer) + '（Space）'" @click="api.command('toggle')">
+        <svg viewBox="0 0 28 28" fill="currentColor" aria-hidden="true">
+          <circle cx="14" cy="14" r="12" fill-opacity=".08" stroke="currentColor" stroke-opacity=".2" stroke-width="2"/>
+          <circle cx="14" cy="14" r="12" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"
+            pathLength="100" :stroke-dasharray="(timer.seconds / timer.total * 100) + ' 100'" transform="rotate(-90 14 14)"/>
+          <path v-if="timer.status === 'running'" d="M11.5 10.5v7m5-7v7" stroke="currentColor" stroke-width="2.6" stroke-linecap="round"/>
+          <path v-else d="M11 10.5q0-1.7 1.5-.9l6 3.5q1.5.9 0 1.8l-6 3.5q-1.5.8-1.5-.9z"/>
+        </svg>
+      </button>
+      <div class="strip-time" :title="timerLabel(timer)" @pointerdown="startDrag" @pointermove="drag" @lostpointercapture="stopDrag">
+        <span>{{ timer.status === 'paused' ? '暂停' : timer.status === 'waiting' ? '等待' : phaseLabel(timer) }}</span>
+        <strong>{{ formatTime(timer.seconds) }}</strong>
+      </div>
+      <button ref="trigger" type="button" aria-label="更多操作" :aria-expanded="opened" :class="{ problem: state.conflicts.length }" @click="menu(!opened)">
+        <el-icon><MoreFilled/></el-icon>
+      </button>
+    </div>
+    <div v-if="opened" class="strip-actions" role="group" aria-label="倒计时操作">
+      <button @click="api.command('reset')"><el-icon><RefreshLeft/></el-icon>重置当前回合<small :title="displayKey(prefs.keys.reset)">{{ displayKey(prefs.keys.reset) }}</small></button>
+      <button @click="api.command('skip')"><el-icon><DArrowRight/></el-icon>跳过当前回合</button>
+      <div class="strip-volume">
+        <button @click="change({ volume: prefs.volume ? 0 : 100 })"><el-icon><Bell v-if="prefs.volume"/><MuteNotification v-else/></el-icon>{{ prefs.volume ? '静音' : '取消静音' }}</button>
+        <input type="range" min="0" max="100" aria-label="音量" :value="prefs.volume" @change="change({ volume: Number(($event.target as HTMLInputElement).value) })"/>
+      </div>
+      <button v-if="!web" :aria-pressed="prefs.pinned" @click="change({ pinned: !prefs.pinned })"><el-icon><Top/></el-icon>窗口置顶<el-icon v-if="prefs.pinned" class="checked"><Check/></el-icon></button>
+      <button @click="leave('settings')"><el-icon><Setting/></el-icon>倒计时设置<small v-if="state.conflicts.length">快捷键冲突</small></button>
+      <button @click="leave('hide')"><el-icon><Hide/></el-icon>隐藏悬浮窗</button>
+      <div v-if="warning" role="alert">{{ warning }}</div>
+    </div>
+  </section>
+</template>
+
+<style scoped>
+.focus-strip {
+  --menu-offset: calc(var(--strip-height) + var(--menu-gap));
+  --edge: color-mix(in srgb, var(--color-foreground) 13%, transparent);
+  height: 100vh; display: flex; flex-direction: column; gap: var(--menu-gap);
+  color: var(--color-foreground); font-size: 12px; user-select: none; outline: none;
+}
+.focus-strip.above { flex-direction: column-reverse; }
+.focus-strip.web { position: fixed; z-index: 2000; height: var(--strip-height); }
+.strip-bar,.strip-actions { background: var(--color-background); box-shadow: inset 0 0 0 1px var(--edge); }
+.web .strip-bar,.web .strip-actions { box-shadow: inset 0 0 0 1px var(--edge), 0 3px 12px #101b3426; }
+.strip-bar {
+  height: var(--strip-height); flex: none; padding: 0 5px; border-radius: 22px;
+  display: flex; align-items: center;
+}
+.strip-time {
+  flex: 1; height: 100%; display: flex; align-items: center; justify-content: center;
+  gap: 7px; white-space: nowrap; -webkit-app-region: drag;
+}
+.web .strip-time { cursor: move; touch-action: none; -webkit-app-region: no-drag; }
+.strip-time span { opacity: .76; font-weight: 500; }
+.strip-time strong { font: 600 19px/1 'Segoe UI', system-ui, sans-serif; font-variant-numeric: tabular-nums; }
+.focus-strip button {
+  color: inherit; display: flex; align-items: center; border: 0; background: none;
+  padding: 0; font: inherit; cursor: pointer; -webkit-app-region: no-drag;
+}
+.focus-strip button:hover,.strip-bar button[aria-expanded=true] { background: color-mix(in srgb, currentColor 10%, transparent); }
+.focus-strip button:focus-visible { outline: 2px solid var(--color-accent); outline-offset: -2px; }
+.strip-bar button {
+  flex: none; width: 30px; height: 30px; justify-content: center; position: relative;
+  border-radius: 50%; font-size: 16px;
+}
+.strip-bar .strip-toggle { color: var(--color-focus-round); }
+.strip-bar .strip-toggle.rest { color: var(--color-short-round); }
+.strip-toggle svg { width: 26px; height: 26px; }
+.strip-bar button:active svg { transform: scale(.92); }
+.strip-bar .el-icon { opacity: .7; }
+.strip-bar button.problem::after { content: ''; position: absolute; right: 3px; top: 3px; width: 6px; height: 6px; background: var(--color-focus-round); border-radius: 50%; }
+.strip-actions { width: 100%; padding: 5px; border-radius: 12px; overflow: auto; }
+.web .strip-actions { position: absolute; right: 0; top: var(--menu-offset); max-height: calc(var(--app-viewport-height, 100vh) / 2 - var(--menu-offset)); }
+.web.above .strip-actions { top: auto; bottom: var(--menu-offset); }
+.strip-actions button { height: 32px; width: 100%; padding: 0 6px; gap: 6px; white-space: nowrap; border-radius: 7px; }
+.strip-actions .el-icon { font-size: 14px; flex-shrink: 0; }
+.strip-actions small,.checked { margin-left: auto; }
+.strip-actions small { font-size: 10px; opacity: .75; overflow: hidden; text-overflow: ellipsis; }
+.checked { color: var(--color-accent); }
+.strip-volume { display: flex; align-items: center; gap: 4px; margin: 4px 0; }
+.strip-volume button { width: auto; }
+.strip-volume input { min-width: 0; flex: 1; accent-color: var(--color-accent); margin: 0 6px 0 0; }
+</style>

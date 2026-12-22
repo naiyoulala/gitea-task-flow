@@ -1,6 +1,8 @@
 import { contextBridge, ipcRenderer } from 'electron'
 import type { TaskFlowApi } from '../shared/types'
 import type { IssueWindowTarget } from '../shared/issueWindow'
+import type { FocusApi, FocusSnapshot } from '../shared/focus/api'
+import type { Sound } from '../shared/focus/timer'
 const api: TaskFlowApi = {
   mcp: {
     status: () => ipcRenderer.invoke('taskflow:mcpStatus'),
@@ -62,9 +64,33 @@ const api: TaskFlowApi = {
   copyMcpReference: reference => ipcRenderer.invoke('taskflow:copyMcpReference', reference),
   setDirty: dirty => ipcRenderer.send('taskflow:dirty', dirty)
 }
+const focusRole = process.argv.find(arg => arg.startsWith('--taskflow-focus='))?.split('=')[1]
 if (process.argv.includes('--taskflow-dashboard-export')) {
   contextBridge.exposeInMainWorld('dashboardExport', {
     data: () => ipcRenderer.invoke('dashboard:data'),
     finish: (result: { image?: string; error?: string }) => ipcRenderer.send('dashboard:result', result)
   })
-} else contextBridge.exposeInMainWorld('taskflow', api)
+} else {
+  if (focusRole !== 'strip' && focusRole !== 'settings') contextBridge.exposeInMainWorld('taskflow', api)
+  if (focusRole === 'workspace' || focusRole === 'strip' || focusRole === 'settings') {
+    const focus: FocusApi = {
+      role: focusRole, platform: process.platform,
+      read: () => ipcRenderer.invoke('focus:read'),
+      command: action => ipcRenderer.invoke('focus:command', action),
+      save: changes => ipcRenderer.invoke('focus:save', changes),
+      menu: open => ipcRenderer.invoke('focus:menu', open),
+      recording: active => ipcRenderer.send('focus:recording', active),
+      onChange: listener => {
+        const receive = (_: Electron.IpcRendererEvent, snapshot: FocusSnapshot) => listener(snapshot)
+        ipcRenderer.on('focus:change', receive)
+        return () => { ipcRenderer.removeListener('focus:change', receive) }
+      },
+      onSound: listener => {
+        const play = (_: Electron.IpcRendererEvent, sound: Sound, volume: number) => listener(sound, volume)
+        ipcRenderer.on('focus:sound', play)
+        return () => { ipcRenderer.removeListener('focus:sound', play) }
+      }
+    }
+    contextBridge.exposeInMainWorld('focusTimer', focus)
+  }
+}
