@@ -80,6 +80,7 @@ if (process.argv.includes('--taskflow-dashboard-export')) {
       save: changes => ipcRenderer.invoke('focus:save', changes),
       menu: open => ipcRenderer.invoke('focus:menu', open),
       recording: active => ipcRenderer.send('focus:recording', active),
+      setMotion: focusRole === 'workspace' ? mode => ipcRenderer.send('focus:motion', mode) : undefined,
       onChange: listener => {
         const receive = (_: Electron.IpcRendererEvent, snapshot: FocusSnapshot) => listener(snapshot)
         ipcRenderer.on('focus:change', receive)

@@ -1,6 +1,6 @@
 import { ref, watch } from 'vue'
+import type { MotionPreference } from '../../shared/types'
 
-type MotionPreference = 'on' | 'off' | 'system'
 const storageKey = 'gitea-task-flow.motion'
 export const motionPreference = ref<MotionPreference>('system')
 

@@ -1,5 +1,5 @@
 import { defaultPreferences, keyFromEvent, readPreferences, shortcutActions } from '../../../shared/focus/preferences'
-import { FocusTimer, timerSound, type Sound } from '../../../shared/focus/timer'
+import { FocusTimer, timerSound, type Sound, type TimerEvent } from '../../../shared/focus/timer'
 import { focusWindowEvent, type FocusApi, type FocusSnapshot } from '../../../shared/focus/api'
 
 // Browser debugging is page-local. No focus data goes to the Web server.
@@ -16,10 +16,13 @@ export function webFocus(): FocusApi {
   const timer = new FocusTimer(prefs, (event, state) => {
     const sound = timerSound(event, state, prefs)
     if (sound) for (const play of sounds) play(sound, prefs.volume)
-    publish()
+    publish(event)
   })
   const snapshot = (): FocusSnapshot => ({ prefs, timer: timer.state, conflicts: [] })
-  function publish(): void { for (const listener of listeners) listener(snapshot()) }
+  function publish(event?: TimerEvent): void {
+    const update = { ...snapshot(), event }
+    for (const listener of listeners) listener(update)
+  }
   function activity(event: Event): void {
     if (!timer.listening || event.defaultPrevented || recording) return
     // The button's click already starts the timer, including keyboard activation.

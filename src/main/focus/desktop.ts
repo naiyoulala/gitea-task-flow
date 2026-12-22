@@ -1,5 +1,6 @@
 import { BrowserWindow, globalShortcut, ipcMain, Notification, powerMonitor } from 'electron'
 import type { FocusCommand, FocusSnapshot } from '../../shared/focus/api'
+import type { MotionPreference } from '../../shared/types'
 import { readPreferences, type FocusPreferences } from '../../shared/focus/preferences'
 import { FocusTimer, timerSound, type TimerEvent, type TimerState } from '../../shared/focus/timer'
 import { FocusShortcuts } from './shortcuts'
@@ -25,6 +26,7 @@ export class DesktopFocus {
   private poll?: NodeJS.Timeout
   private moving?: NodeJS.Timeout
   private recording = false
+  private motion: MotionPreference = 'system'
   private listenAfter = 0
 
   constructor(private readonly options: DesktopOptions) {
@@ -66,8 +68,8 @@ export class DesktopFocus {
     try { this.storage.save(this.prefs, this.windows.position) } catch { /* Keep the position for this session. */ }
   }
 
-  private snapshot(): FocusSnapshot {
-    return { timer: this.timer.state, prefs: this.prefs, conflicts: this.recording ? [] : this.shortcuts.conflicts(this.prefs.keys) }
+  private snapshot(event?: TimerEvent): FocusSnapshot {
+    return { timer: this.timer.state, event, motion: this.motion, prefs: this.prefs, conflicts: this.recording ? [] : this.shortcuts.conflicts(this.prefs.keys) }
   }
 
   private installBridge(): void {
@@ -77,6 +79,11 @@ export class DesktopFocus {
       if (sender && [this.options.main(), this.windows.strip, this.windows.settings].includes(sender)) return sender
     }
     ipcMain.handle('focus:read', event => allowed(event) && this.snapshot())
+    ipcMain.on('focus:motion', (event, mode) => {
+      if (allowed(event) !== this.options.main() || !['system', 'on', 'off'].includes(mode)) return
+      this.motion = mode
+      this.windows.strip?.webContents.send('focus:change', this.snapshot())
+    })
     ipcMain.handle('focus:command', (event, action: FocusCommand) => {
       const sender = allowed(event)
       if (!sender) return
@@ -132,7 +139,7 @@ export class DesktopFocus {
     if (event === 'finish' && state.phase === 'rest' && this.prefs.notifications && Notification.isSupported()) {
       this.notify(process.platform === 'win32' ? this.prefs.repeats : 1)
     }
-    this.update(event === 'tick')
+    this.update(event)
   }
 
   private notify(left: number): void {
@@ -144,8 +151,9 @@ export class DesktopFocus {
     if (left > 1) this.repeat = setTimeout(() => this.notify(left - 1), 1000)
   }
 
-  private update(tick = false): void {
-    const snapshot = this.snapshot()
+  private update(event?: TimerEvent): void {
+    const tick = event === 'tick'
+    const snapshot = this.snapshot(event)
     const { timer, prefs } = snapshot
     if (!tick) this.windows.adjust(prefs.pinned && !(prefs.unpinRest && timer.phase === 'rest'))
     for (const view of [this.options.main(), this.windows.strip, tick ? undefined : this.windows.settings]) {

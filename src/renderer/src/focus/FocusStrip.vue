@@ -1,9 +1,9 @@
 <script setup lang="ts">
-import { computed, nextTick, onBeforeUnmount, onMounted, ref } from 'vue'
-import { MoreFilled, RefreshLeft, DArrowRight, MuteNotification, Bell, Top, Setting, Hide, Check } from '@element-plus/icons-vue'
+import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
+import { MoreFilled, RefreshLeft, DArrowRight, MuteNotification, Bell, BellFilled, Top, Setting, Hide, Check } from '@element-plus/icons-vue'
 import { stripWidth, stripHeight, stripMenuGap, type FocusSnapshot } from '../../../shared/focus/api'
-import { displayKey, selectedTheme, type FocusPreferences } from '../../../shared/focus/preferences'
-import { formatTime, phaseLabel, timerLabel, toggleLabel } from '../../../shared/focus/timer'
+import { displayKey, reminderDuration, selectedTheme, type FocusPreferences } from '../../../shared/focus/preferences'
+import { formatTime, phaseLabel, timerLabel, toggleLabel, type Phase } from '../../../shared/focus/timer'
 import { webZoomFactor } from '../zoom'
 import { useTheme } from '../theme'
 
@@ -18,6 +18,26 @@ const dimensions = { width: stripWidth + 'px', '--strip-height': stripHeight + '
 const opened = ref(false), above = ref(false)
 const root = ref<HTMLElement>(), trigger = ref<HTMLButtonElement>()
 const warning = ref('')
+const reminder = ref<{ phase: Phase; period: string; cycles: number }>()
+let reminderTimeout: number | undefined
+function clearReminder(): void {
+  window.clearTimeout(reminderTimeout)
+  reminder.value = undefined
+}
+watch(() => props.state.event, event => {
+  if (event === 'finish' && !document.hidden) {
+    clearReminder()
+    // The timer has already entered the next phase. Its automatic start and
+    // subsequent ticks should keep the current reminder visible.
+    const duration = (prefs.value.reminderSeconds ?? reminderDuration.default) * 1000
+    // Fit whole shake cycles into the selected duration, ending at rest.
+    const cycles = Math.round(duration / 1600)
+    reminder.value = { phase: timer.value.phase === 'rest' ? 'work' : 'rest', period: duration / cycles + 'ms', cycles }
+    reminderTimeout = window.setTimeout(clearReminder, duration)
+  } else if (event === 'reset' || event === 'skip' || event === 'focus' || event === 'pause') {
+    clearReminder()
+  }
+})
 const position = ref({ x: 0, y: 0 })
 let dragging: { x: number; y: number } | undefined
 function place(x: number, y: number): void {
@@ -82,7 +102,9 @@ function keys(event: KeyboardEvent): void {
   if (!event.repeat) void api.command('toggle')
 }
 function resize(): void { place(position.value.x, position.value.y); blur() }
-function visibility(): void { if (document.hidden) blur() }
+function visibility(): void {
+  if (document.hidden) { clearReminder(); blur() }
+}
 onMounted(() => {
   if (web) {
     restore()
@@ -96,6 +118,7 @@ onMounted(() => {
   document.addEventListener('visibilitychange', visibility)
 })
 onBeforeUnmount(() => {
+  clearReminder()
   window.removeEventListener('resize', resize)
   window.removeEventListener('pointerdown', outside)
   window.removeEventListener('blur', blur)
@@ -107,7 +130,8 @@ onBeforeUnmount(() => {
 <template>
   <section ref="root" class="focus-strip" :class="{ web, above }" tabindex="-1" aria-label="专注计时条"
     :style="[palette, dimensions, web ? { left: position.x + 'px', top: position.y + 'px' } : {}]">
-    <div class="strip-bar">
+    <div class="strip-bar" :class="{ finished: reminder, 'rest-finished': reminder?.phase === 'rest' }"
+      :style="reminder && { '--period': reminder.period, '--cycles': reminder.cycles }">
       <button type="button" class="strip-toggle" :class="timer.phase" :aria-label="toggleLabel(timer)"
         :title="toggleLabel(timer) + '（Space）'" @click="api.command('toggle')">
         <svg viewBox="0 0 28 28" fill="currentColor" aria-hidden="true">
@@ -119,8 +143,14 @@ onBeforeUnmount(() => {
         </svg>
       </button>
       <div class="strip-time" :title="timerLabel(timer)" @pointerdown="startDrag" @pointermove="drag" @lostpointercapture="stopDrag">
-        <span>{{ timer.status === 'paused' ? '暂停' : timer.status === 'waiting' ? '等待' : phaseLabel(timer) }}</span>
-        <strong>{{ formatTime(timer.seconds) }}</strong>
+        <div v-if="reminder" :key="reminder.phase" class="strip-reminder">
+          <div role="status"><el-icon aria-hidden="true"><BellFilled/></el-icon>{{ reminder.phase === 'work' ? '专注结束' : '休息结束' }}</div>
+          <small>{{ timer.status === 'waiting' ? '等待操作' : phaseLabel(timer) }} {{ formatTime(timer.seconds) }}</small>
+        </div>
+        <template v-else>
+          <span>{{ timer.status === 'paused' ? '暂停' : timer.status === 'waiting' ? '等待' : phaseLabel(timer) }}</span>
+          <strong>{{ formatTime(timer.seconds) }}</strong>
+        </template>
       </div>
       <button ref="trigger" type="button" aria-label="更多操作" :aria-expanded="opened" :class="{ problem: state.conflicts.length }" @click="menu(!opened)">
         <el-icon><MoreFilled/></el-icon>
@@ -178,6 +208,38 @@ onBeforeUnmount(() => {
 .strip-toggle svg { width: 26px; height: 26px; }
 .strip-bar button:active svg { transform: scale(.92); }
 .strip-bar .el-icon { opacity: .7; }
+.strip-bar.finished {
+  --signal: #be2040;
+  --highlight: #df460b;
+  color: white;
+  background-color: var(--signal);
+  background-image: linear-gradient(110deg, var(--signal) 32%, var(--highlight) 47%, #ffffff40 50%, var(--highlight) 53%, var(--signal) 68%);
+  background-size: 300% 100%;
+  box-shadow: inset 0 0 0 1px #ffffff80;
+  animation: finish-pulse var(--period) ease-in-out var(--cycles);
+}
+.strip-bar.rest-finished { --signal: #005caa; --highlight: #00816e; }
+.strip-bar.finished .strip-toggle { color: inherit; }
+.strip-reminder { text-align: center; }
+.strip-reminder [role=status] { display: flex; align-items: center; justify-content: center; gap: 5px; font-size: 14px; font-weight: 700; line-height: 18px; }
+.strip-reminder .el-icon { font-size: 18px; opacity: 1; transform-origin: 50% 20%; animation: finish-bell var(--period) ease-in-out var(--cycles); }
+.strip-reminder small { display: block; font-size: 11px; line-height: 14px; font-variant-numeric: tabular-nums; }
+/* Pull in before each shake so the pill stays inside the transparent native window. */
+@keyframes finish-pulse {
+  0% { transform: none; background-position: 100% 0; }
+  8%,24% { transform: translateX(-11px) scale(.85) rotate(-2deg); }
+  16%,32% { transform: translateX(11px) scale(.85) rotate(2deg); }
+  40% { transform: translateX(-6px) scale(.91) rotate(-1deg); }
+  48% { transform: translateX(3px) scale(.95); }
+  56%,100% { transform: none; }
+  95%,100% { background-position: 0 0; }
+}
+@keyframes finish-bell {
+  0%,64%,100% { transform: rotate(0); }
+  8%,24%,40% { transform: rotate(36deg); }
+  16%,32%,48% { transform: rotate(-36deg); }
+  56% { transform: rotate(14deg); }
+}
 .strip-bar button.problem::after { content: ''; position: absolute; right: 3px; top: 3px; width: 6px; height: 6px; background: var(--color-focus-round); border-radius: 50%; }
 .strip-actions { width: 100%; padding: 5px; border-radius: 12px; overflow: auto; }
 .web .strip-actions { position: absolute; right: 0; top: var(--menu-offset); max-height: calc(var(--app-viewport-height, 100vh) / 2 - var(--menu-offset)); }

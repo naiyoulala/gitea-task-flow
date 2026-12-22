@@ -33,12 +33,14 @@ export function keyFromEvent(event: KeyboardEvent): string {
 export function displayKey(key: string): string { return key.replace('Control+', 'Ctrl+') }
 
 const minutes = z.number().int().min(1).max(90)
+export const reminderDuration = { min: 1, max: 60, default: 8 } as const
 const accelerator = z.string().max(64).refine(validShortcut)
 // Strip obsolete options when reading preferences saved by earlier versions.
 const preferences = z.object({
   work: minutes, rest: minutes, autoRest: z.boolean(), autoWork: z.boolean(),
   tickWork: z.boolean(), tickRest: z.boolean(), volume: z.number().int().min(0).max(100),
   notifications: z.boolean(), repeats: z.number().int().positive(),
+  reminderSeconds: z.number().int().min(reminderDuration.min).max(reminderDuration.max).default(reminderDuration.default),
   pinned: z.boolean(), unpinRest: z.boolean(), followSystem: z.boolean().default(false),
   theme: z.string().max(64), customThemes: z.array(themeSchema).max(100),
   keys: z.strictObject({ focus: accelerator, reset: accelerator, toggle: accelerator })
@@ -48,6 +50,7 @@ export function defaultPreferences(): FocusPreferences {
   return {
     work: 30, rest: 5, autoRest: true, autoWork: false,
     tickWork: false, tickRest: false, volume: 100, notifications: true, repeats: 1,
+    reminderSeconds: reminderDuration.default,
     pinned: false, unpinRest: false, followSystem: false,
     theme: 'Pomotroid', customThemes: [], keys: { ...defaultKeys }
   }

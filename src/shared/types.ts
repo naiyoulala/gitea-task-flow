@@ -1,3 +1,4 @@
+export type MotionPreference = 'on' | 'off' | 'system'
 export interface ConnectionInput { baseUrl: string; username: string; password: string; remember: boolean; repository?: string; selectedRepositories?: string[] }
 export interface PublicConfig { baseUrl: string; username: string; remember: boolean; hasPassword: boolean; repository: string; selectedRepositories?: string[]; clipboardMonitoring?: boolean }
 export interface User { id: number; login: string; full_name?: string; avatar_url?: string }

@@ -126,6 +126,23 @@ describe('独立专注倒计时', () => {
     }
   })
 
+  it('旧配置默认提醒 8 秒，自定义提醒时长不会重置计时', () => {
+    const { timer, prefs } = setup()
+    const { reminderSeconds, ...legacy } = prefs
+    expect(reminderSeconds).toBe(8)
+    expect(readPreferences({ ...legacy, work: 42 })).toEqual({ ...prefs, work: 42 })
+    for (const seconds of [1, 12, 60]) {
+      expect(readPreferences({ ...prefs, reminderSeconds: seconds }).reminderSeconds).toBe(seconds)
+    }
+    for (const seconds of [0, 61, 1.5, null, '8']) {
+      expect(() => readPreferences({ ...prefs, reminderSeconds: seconds })).toThrow()
+    }
+    timer.action('toggle', 0)
+    timer.advance(5000)
+    timer.configure({ ...prefs, reminderSeconds: 15 })
+    expect(timer.state).toMatchObject({ status: 'running', seconds: 1795 })
+  })
+
   it('只在修改当前时长时重置，音效按阶段开关并尊重静音', () => {
     const { timer, prefs } = setup()
     timer.action('toggle', 0)

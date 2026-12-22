@@ -3,7 +3,7 @@ import { computed, onBeforeUnmount, ref, toRaw } from 'vue'
 import { Check, Upload } from '@element-plus/icons-vue'
 import { useTheme } from '../theme'
 import type { FocusSnapshot } from '../../../shared/focus/api'
-import { builtInThemes, defaultKeys, displayKey, keyFromEvent, readPreferences, selectedTheme, shortcutActions, shortcutNames, themeSchema, validShortcut, type Shortcut } from '../../../shared/focus/preferences'
+import { builtInThemes, defaultKeys, defaultPreferences, displayKey, keyFromEvent, readPreferences, reminderDuration, selectedTheme, shortcutActions, shortcutNames, themeSchema, validShortcut, type Shortcut } from '../../../shared/focus/preferences'
 
 const props = defineProps<{ state: FocusSnapshot }>()
 const api = window.focusTimer
@@ -19,6 +19,10 @@ const recording = ref<Shortcut>()
 const saving = ref(false)
 const fileInput = ref<HTMLInputElement>()
 
+function restoreDurations(): void {
+  const { work, rest, reminderSeconds } = defaultPreferences()
+  Object.assign(draft.value, { work, rest, reminderSeconds })
+}
 function record(action?: Shortcut): void {
   recording.value = action
   api.recording(!!action)
@@ -82,10 +86,14 @@ onBeforeUnmount(() => { if (recording.value) record() })
   <div class="focus-prefs" :class="{ desktop: !web }">
     <el-tabs v-model="tab" @tab-change="failure = ''">
       <el-tab-pane label="计时与提醒" name="clock">
-        <div class="duration-head"><strong>每轮时长</strong><button type="button" @click="draft.work = 30; draft.rest = 5">恢复默认时长</button></div>
+        <div class="duration-head"><strong>时长设置</strong><button type="button" @click="restoreDurations">恢复默认时长</button></div>
         <div class="durations">
           <label>专注（分钟）<el-input-number v-model="draft.work" aria-label="专注时长" :min="1" :max="90" :precision="0"/></label>
           <label>休息（分钟）<el-input-number v-model="draft.rest" aria-label="休息时长" :min="1" :max="90" :precision="0"/></label>
+          <label>悬浮窗到时提醒（秒）
+            <el-input-number v-model="draft.reminderSeconds" aria-label="悬浮窗到时提醒时长"
+              :min="reminderDuration.min" :max="reminderDuration.max" :precision="0"/>
+          </label>
         </div>
         <p class="hint">修改当前回合的时长会重置本轮倒计时。</p>
         <div class="pref-line">专注结束后自动开始休息<el-switch v-model="draft.autoRest" aria-label="自动开始休息"/></div>
@@ -143,8 +151,8 @@ onBeforeUnmount(() => { if (recording.value) record() })
 .duration-head,.pref-line,.durations,.volume,.theme-sample,footer { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
 .duration-head { min-height: 32px; }
 .duration-head button,.restore { background: none; color: var(--tf-link); border: none; padding: 4px 0; font-size: 12px; cursor: pointer; }
-.durations { margin: 7px 0; }
-.durations label { flex: 1; font-size: 12px; color: var(--tf-secondary); }
+.durations { margin: 7px 0; flex-wrap: wrap; align-items: flex-end; }
+.durations label { flex: 1 1 134px; min-width: 0; font-size: 12px; color: var(--tf-secondary); }
 .durations .el-input-number { width: 100%; margin-top: 5px; }
 .pref-line { min-height: 37px; border-bottom: 1px solid var(--tf-divider); }
 .volume { width: 55%; gap: 14px; }

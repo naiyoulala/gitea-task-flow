@@ -1,15 +1,18 @@
 <script setup lang="ts">
-import { computed, onBeforeUnmount, onMounted, ref, shallowRef } from 'vue'
+import { computed, onBeforeUnmount, onMounted, ref, shallowRef, watch } from 'vue'
 import { Aim, VideoPause, WarningFilled } from '@element-plus/icons-vue'
 import { focusWindowEvent, type FocusSnapshot } from '../../../shared/focus/api'
 import { formatTime, phaseLabel, timerLabel, toggleLabel, type Sound } from '../../../shared/focus/timer'
 import { defaultPreferences, displayKey } from '../../../shared/focus/preferences'
+import { motionPreference } from '../motion'
 import FocusStrip from './FocusStrip.vue'
 import FocusSettings from './FocusSettings.vue'
 
 const api = window.focusTimer
 const web = api?.role === 'web'
 const header = web || api?.role === 'workspace'
+// The native strip has its own isolated storage partition.
+if (api?.role === 'workspace') watch(motionPreference, mode => api.setMotion?.(mode), { immediate: true })
 const state = shallowRef<FocusSnapshot>({
   timer: { phase: 'work', status: 'ready', seconds: 1800, total: 1800 }, prefs: defaultPreferences(), conflicts: []
 })
@@ -45,6 +48,7 @@ function play(sound: Sound, volume: number): void {
 let unsubscribe: (() => void) | undefined
 let silence: (() => void) | undefined
 function receive(value: FocusSnapshot): void {
+  if (api.role === 'strip' && value.motion) motionPreference.value = value.motion
   state.value = value
   ready.value = true
 }
