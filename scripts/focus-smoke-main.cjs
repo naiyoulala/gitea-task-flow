@@ -2,6 +2,10 @@
 // Simulate OS callbacks without claiming the user's shortcuts or sending notifications.
 const { app, Tray, globalShortcut, Notification, BrowserWindow, powerMonitor } = require('electron')
 if (!process.env.TASKFLOW_USER_DATA || !process.env.TASKFLOW_TEST_HIDE) throw new Error('Missing isolated test profile')
+if (process.platform === 'win32') {
+  // Capture the identity without registering a shortcut on the test machine.
+  app.setAppUserModelId = id => { globalThis.testAppId = id }
+}
 const keys = new Map()
 globalShortcut.register = (key, fn) => {
   if (keys.has(key) || key === 'Control+F9') return false

@@ -23,6 +23,11 @@ import icon from '../renderer/public/icon.png?asset'
 const profilePath = process.env.TASKFLOW_USER_DATA || app.getPath('userData')
 app.setName('Gitea工作管理')
 app.setPath('userData', profilePath)
+if (process.platform === 'win32') {
+  // Windows groups taskbar buttons by AppUserModelID. Keep electron.exe away from the NSIS shortcut.
+  const appId = 'local.gitea.taskflow'
+  app.setAppUserModelId(app.isPackaged ? appId : appId + '.dev')
+}
 let window: BrowserWindow | null = null
 let focus: DesktopFocus | undefined
 let quitting = false
@@ -210,7 +215,6 @@ function allowedInIssueWindow(target: IssueWindowTarget, name: string, args: unk
 }
 if (!app.requestSingleInstanceLock()) app.quit()
 else void app.whenReady().then(async () => {
-  if (process.platform === 'win32') app.setAppUserModelId('local.gitea.taskflow')
   await config.load()
   await mcp.start()
   ipcMain.handle('taskflow:takeClipboardIssues', event => {

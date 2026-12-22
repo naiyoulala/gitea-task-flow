@@ -159,6 +159,10 @@ async function desktopTest() {
     watch(main)
     const clock = button(main, '专注倒计时')
     await clock.waitFor()
+    if (process.platform === 'win32') {
+      const { build } = JSON.parse(await readFile(resolve('package.json'), 'utf8'))
+      assert.equal(await app.evaluate(() => globalThis.testAppId), build.appId + '.dev')
+    }
     await main.evaluate(() => {
       window.__focusAudio = []
       window.focusTimer.onSound(sound => window.__focusAudio.push(sound))
