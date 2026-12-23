@@ -105,6 +105,13 @@ onBeforeUnmount(() => { if (recording.value) record() })
         <div v-if="api.platform === 'win32'" class="pref-line">通知次数（间隔 1 秒）<el-input-number v-model="draft.repeats" :min="1" :precision="0" size="small" :disabled="!draft.notifications" aria-label="通知次数"/></div>
       </el-tab-pane>
       <el-tab-pane :label="web ? '计时条主题' : '窗口与主题'" name="style">
+        <div class="pref-line">悬浮窗大小
+          <el-radio-group v-model="draft.stripSize" aria-label="悬浮窗大小" size="small">
+            <el-radio-button value="large">大</el-radio-button>
+            <el-radio-button value="medium">中</el-radio-button>
+            <el-radio-button value="small">小</el-radio-button>
+          </el-radio-group>
+        </div>
         <template v-if="!web">
           <div class="pref-line">悬浮窗置顶<el-switch v-model="draft.pinned" aria-label="悬浮窗置顶"/></div>
           <div class="pref-line">休息时取消置顶<el-switch v-model="draft.unpinRest" aria-label="休息时取消置顶" :disabled="!draft.pinned"/></div>

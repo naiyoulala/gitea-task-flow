@@ -41,10 +41,28 @@ export function webFocus(): FocusApi {
     timer.action(action, Date.now())
   }
   let handle: number | undefined
+  function syncMonitoring(): void {
+    const active = prefs.enabled && listeners.size > 0
+    if (active === (handle !== undefined)) return
+    if (active) {
+      handle = window.setInterval(() => timer.advance(Date.now()), 250)
+      window.addEventListener('keydown', keydown)
+      window.addEventListener('pointermove', activity)
+      window.addEventListener('pointerdown', activity)
+    } else {
+      window.clearInterval(handle)
+      handle = undefined
+      recording = false
+      window.removeEventListener('keydown', keydown)
+      window.removeEventListener('pointermove', activity)
+      window.removeEventListener('pointerdown', activity)
+    }
+  }
   return {
     role: 'web', platform: 'web',
     read: async () => snapshot(),
     command: async action => {
+      if (!prefs.enabled) return
       if (action === 'show' || action === 'hide' || action === 'settings' || action === 'closeSettings') {
         window.dispatchEvent(new CustomEvent(focusWindowEvent, { detail: action }))
       } else timer.action(action, Date.now())
@@ -55,25 +73,17 @@ export function webFocus(): FocusApi {
       try { localStorage.setItem(storage, JSON.stringify(next)) } catch { return '无法保存，请检查浏览器存储权限。' }
       prefs = next
       timer.configure(prefs)
+      syncMonitoring()
       publish()
     },
     menu: async () => false,
     recording: value => { recording = value },
     onChange(listener) {
       listeners.add(listener)
-      if (listeners.size === 1) {
-        handle = window.setInterval(() => timer.advance(Date.now()), 250)
-        window.addEventListener('keydown', keydown)
-        window.addEventListener('pointermove', activity)
-        window.addEventListener('pointerdown', activity)
-      }
+      syncMonitoring()
       return () => {
         listeners.delete(listener)
-        if (listeners.size) return
-        window.clearInterval(handle)
-        window.removeEventListener('keydown', keydown)
-        window.removeEventListener('pointermove', activity)
-        window.removeEventListener('pointerdown', activity)
+        syncMonitoring()
       }
     },
     onSound(listener) {

@@ -20,6 +20,33 @@ function setup() {
 }
 
 describe('独立专注倒计时', () => {
+  it('旧配置默认开启，关闭后取消当前回合和自动开始，重新开启从待机开始', () => {
+    const { prefs, timer, events, sounds } = setup()
+    const { enabled, ...legacy } = prefs
+    expect(enabled).toBe(true)
+    expect(readPreferences(legacy)).toEqual(prefs)
+    expect(() => readPreferences({ ...legacy, enabled: 'false' })).toThrow()
+    const off = readPreferences({ ...legacy, enabled: false, work: 12, autoWork: true })
+    const on = { ...off, enabled: true }
+    for (const action of ['toggle', 'skip', 'focus'] as const) {
+      timer.configure(on)
+      timer.action(action, 0)
+      expect(timer.state.status).not.toBe('ready')
+      timer.configure(off)
+      events.length = 0
+      timer.action('toggle', 100)
+      timer.action('skip', 150)
+      timer.advance(3600000, true)
+      expect(events).toEqual([])
+      expect(sounds).toEqual([])
+      timer.configure(on)
+      timer.advance(3600001, true)
+      expect(timer.state).toEqual({ phase: 'work', status: 'ready', seconds: 720, total: 720 })
+    }
+    timer.action('toggle', 3600010)
+    expect(timer.state.status).toBe('running')
+  })
+
   it('保留亚秒精度，后台延迟按截止时间校准', () => {
     const { timer, events } = setup()
     expect(timer.state).toEqual({ phase: 'work', status: 'ready', seconds: 1800, total: 1800 })
@@ -124,6 +151,22 @@ describe('独立专注倒计时', () => {
       expect(selectedTheme(saved, dark).name).toBe(saved.theme)
       expect(selectedTheme({ ...saved, followSystem: true }, dark).name).toBe(dark ? 'Pomotroid' : 'GitHub')
     }
+  })
+
+  it('旧配置使用中号悬浮窗，切换大小不会重置当前计时', () => {
+    const { timer, prefs } = setup()
+    const { stripSize, ...legacy } = prefs
+    expect(stripSize).toBe('medium')
+    expect(readPreferences({ ...legacy, work: 42 })).toEqual({ ...prefs, work: 42 })
+    timer.action('toggle', 0)
+    timer.advance(5000)
+    for (const size of ['large', 'medium', 'small']) {
+      const next = readPreferences({ ...prefs, stripSize: size })
+      expect(next.stripSize).toBe(size)
+      timer.configure(next)
+      expect(timer.state).toMatchObject({ status: 'running', seconds: 1795 })
+    }
+    expect(() => readPreferences({ ...prefs, stripSize: 'invalid' })).toThrow()
   })
 
   it('旧配置默认提醒 8 秒，自定义提醒时长不会重置计时', () => {

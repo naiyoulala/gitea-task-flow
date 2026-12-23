@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { MoreFilled, RefreshLeft, DArrowRight, MuteNotification, Bell, BellFilled, Top, Setting, Hide, Check } from '@element-plus/icons-vue'
-import { stripWidth, stripHeight, stripMenuGap, type FocusSnapshot } from '../../../shared/focus/api'
+import { stripDimensions, stripWidth, stripHeight, stripMenuGap, type FocusSnapshot } from '../../../shared/focus/api'
 import { displayKey, reminderDuration, selectedTheme, type FocusPreferences } from '../../../shared/focus/preferences'
 import { formatTime, phaseLabel, timerLabel, toggleLabel, type Phase } from '../../../shared/focus/timer'
 import { webZoomFactor } from '../zoom'
@@ -14,7 +14,11 @@ const timer = computed(() => props.state.timer)
 const prefs = computed(() => props.state.prefs)
 const { systemDark } = useTheme()
 const palette = computed(() => selectedTheme(prefs.value, systemDark.value).colors)
-const dimensions = { width: stripWidth + 'px', '--strip-height': stripHeight + 'px', '--menu-gap': stripMenuGap + 'px' }
+const size = computed(() => stripDimensions(prefs.value.stripSize ?? 'medium'))
+const dimensions = computed(() => ({
+  width: stripWidth + 'px', '--strip-height': stripHeight + 'px', '--menu-gap': stripMenuGap + 'px',
+  '--strip-scale': size.value.scale
+}))
 const opened = ref(false), above = ref(false)
 const root = ref<HTMLElement>(), trigger = ref<HTMLButtonElement>()
 const warning = ref('')
@@ -43,13 +47,13 @@ let dragging: { x: number; y: number } | undefined
 function place(x: number, y: number): void {
   const zoom = webZoomFactor()
   position.value = {
-    x: Math.max(0, Math.min(x, window.innerWidth / zoom - stripWidth)),
-    y: Math.max(0, Math.min(y, window.innerHeight / zoom - stripHeight))
+    x: Math.max(0, Math.min(x, window.innerWidth / zoom - size.value.width)),
+    y: Math.max(0, Math.min(y, window.innerHeight / zoom - size.value.height))
   }
 }
 function restore(): void {
   const zoom = webZoomFactor()
-  let x = window.innerWidth / zoom - stripWidth - 16, y = 72
+  let x = window.innerWidth / zoom - size.value.width - 16, y = 72
   try {
     const saved = JSON.parse(localStorage.getItem('gitea-task-flow.focus-position') || '{}')
     if (Number.isFinite(saved.x) && Number.isFinite(saved.y)) { x = saved.x; y = saved.y }
@@ -74,7 +78,7 @@ let sequence = 0
 async function menu(open: boolean): Promise<void> {
   const id = ++sequence
   if (!open) { opened.value = false; warning.value = '' }
-  const flip = web ? position.value.y + stripHeight / 2 > window.innerHeight / webZoomFactor() / 2 : await api.menu(open)
+  const flip = web ? position.value.y + size.value.height / 2 > window.innerHeight / webZoomFactor() / 2 : await api.menu(open)
   if (sequence !== id) return
   above.value = flip
   opened.value = open
@@ -101,7 +105,11 @@ function keys(event: KeyboardEvent): void {
   event.preventDefault()
   if (!event.repeat) void api.command('toggle')
 }
-function resize(): void { place(position.value.x, position.value.y); blur() }
+function resize(): void {
+  if (web) place(position.value.x, position.value.y)
+  blur()
+}
+watch(() => size.value.scale, resize)
 function visibility(): void {
   if (document.hidden) { clearReminder(); blur() }
 }
@@ -129,7 +137,7 @@ onBeforeUnmount(() => {
 
 <template>
   <section ref="root" class="focus-strip" :class="{ web, above }" tabindex="-1" aria-label="专注计时条"
-    :style="[palette, dimensions, web ? { left: position.x + 'px', top: position.y + 'px' } : {}]">
+    :style="[palette, dimensions, web ? { left: position.x / size.scale + 'px', top: position.y / size.scale + 'px' } : {}]">
     <div class="strip-bar" :class="{ finished: reminder, 'rest-finished': reminder?.phase === 'rest' }"
       :style="reminder && { '--period': reminder.period, '--cycles': reminder.cycles }">
       <button type="button" class="strip-toggle" :class="timer.phase" :aria-label="toggleLabel(timer)"
@@ -175,22 +183,26 @@ onBeforeUnmount(() => {
 .focus-strip {
   --menu-offset: calc(var(--strip-height) + var(--menu-gap));
   --edge: color-mix(in srgb, var(--color-foreground) 13%, transparent);
-  height: 100vh; display: flex; flex-direction: column; gap: var(--menu-gap);
+  zoom: var(--strip-scale); height: calc(100vh / var(--strip-scale));
+  display: flex; flex-direction: column; gap: var(--menu-gap);
   color: var(--color-foreground); font-size: 12px; user-select: none; outline: none;
 }
 .focus-strip.above { flex-direction: column-reverse; }
 .focus-strip.web { position: fixed; z-index: 2000; height: var(--strip-height); }
 .strip-bar,.strip-actions { background: var(--color-background); box-shadow: inset 0 0 0 1px var(--edge); }
 .web .strip-bar,.web .strip-actions { box-shadow: inset 0 0 0 1px var(--edge), 0 3px 12px #101b3426; }
+/* The visible ring is 24px wide and the dots are 14px. Balance the outer
+   margins, then center the text between their inner edges. */
 .strip-bar {
-  height: var(--strip-height); flex: none; padding: 0 5px; border-radius: 22px;
+  height: var(--strip-height); flex: none; padding: 0 2.5px 0 7.5px; border-radius: 22px;
   display: flex; align-items: center;
 }
 .strip-time {
   flex: 1; height: 100%; display: flex; align-items: center; justify-content: center;
-  gap: 7px; white-space: nowrap; -webkit-app-region: drag;
+  padding-left: 5px; gap: 7px; white-space: nowrap; -webkit-app-region: drag;
 }
 .web .strip-time { cursor: move; touch-action: none; -webkit-app-region: no-drag; }
+.strip-time > span,.strip-time > strong { position: relative; top: -.05em; }
 .strip-time span { opacity: .76; font-weight: 500; }
 .strip-time strong { font: 600 19px/1 'Segoe UI', system-ui, sans-serif; font-variant-numeric: tabular-nums; }
 .focus-strip button {
@@ -242,7 +254,7 @@ onBeforeUnmount(() => {
 }
 .strip-bar button.problem::after { content: ''; position: absolute; right: 3px; top: 3px; width: 6px; height: 6px; background: var(--color-focus-round); border-radius: 50%; }
 .strip-actions { width: 100%; padding: 5px; border-radius: 12px; overflow: auto; }
-.web .strip-actions { position: absolute; right: 0; top: var(--menu-offset); max-height: calc(var(--app-viewport-height, 100vh) / 2 - var(--menu-offset)); }
+.web .strip-actions { position: absolute; right: 0; top: var(--menu-offset); max-height: calc(var(--app-viewport-height, 100vh) / var(--strip-scale) / 2 - var(--menu-offset)); }
 .web.above .strip-actions { top: auto; bottom: var(--menu-offset); }
 .strip-actions button { height: 32px; width: 100%; padding: 0 6px; gap: 6px; white-space: nowrap; border-radius: 7px; }
 .strip-actions .el-icon { font-size: 14px; flex-shrink: 0; }

@@ -8,6 +8,7 @@ import { useZoom } from '../zoom'
 import { motionPreference, setMotion } from '../motion'
 import { useWorkspace, unwrap, plain } from '../store'
 import McpSettings from './McpSettings.vue'
+import FocusSwitch from '../focus/FocusSwitch.vue'
 const about = ref(appInfo)
 const { percent: zoomPercent, changing: zoomChanging, zoomOptions, setZoom } = useZoom()
 async function changeZoom(value: number): Promise<void> {
@@ -19,8 +20,9 @@ const store = useWorkspace()
 const loading = ref(false), testResult = ref('')
 const clearingChanges = ref(false)
 const savingClipboard = ref(false)
+const savingFocus = ref(false)
 const clipboardMonitoring = computed(() => store.config?.clipboardMonitoring !== false)
-const settingsBusy = computed(() => clearingChanges.value || savingClipboard.value)
+const settingsBusy = computed(() => clearingChanges.value || savingClipboard.value || savingFocus.value)
 async function changeClipboardMonitoring(value: boolean | string | number): Promise<void> {
   if (typeof value !== 'boolean' || savingClipboard.value) return
   savingClipboard.value = true
@@ -114,6 +116,7 @@ async function run(save: boolean): Promise<boolean> {
         </el-form>
         <el-button v-if="locked" class="mt" type="danger" plain :icon="SwitchButton" :disabled="logoutDisabled || settingsBusy" @click="emit('logout')">退出登录</el-button>
         <el-alert v-if="testResult" :title="testResult" type="success" :closable="false" class="mt" />
+        <FocusSwitch v-if="modelValue && !locked" v-model:saving="savingFocus" class="mt"/>
         <McpSettings v-if="modelValue && !isWeb && !locked"/>
       </section>
       <aside v-if="locked" class="settings-sidebar">
@@ -129,6 +132,8 @@ async function run(save: boolean): Promise<boolean> {
             <el-option label="跟随系统" value="system"/>
           </el-select>
           <p>立即生效，自动保存，下次启动时恢复。</p>
+          <hr class="settings-divider"/>
+          <FocusSwitch v-if="modelValue" v-model:saving="savingFocus"/>
           <template v-if="!isWeb">
             <hr class="settings-divider"/>
             <label for="clipboard-monitoring">剪贴板监测</label>
@@ -160,6 +165,7 @@ async function run(save: boolean): Promise<boolean> {
 .settings-sidebar{min-width:0;padding-left:24px;border-left:1px solid var(--tf-divider)}
 .connection-panel{min-width:0}
 .display-settings{display:grid;grid-template-columns:minmax(0,1fr) 160px;align-items:center;gap:8px}
+.display-settings .focus-switch{grid-column:1 / -1;grid-template-columns:subgrid}
 .display-settings label{font-size:13px;color:var(--tf-text)}
 .display-settings p{grid-column:1 / -1;margin:0;font-size:12px;color:var(--tf-muted)}
 .settings-divider{grid-column:1 / -1;width:100%;margin:4px 0;border:0;border-top:1px solid var(--tf-divider)}

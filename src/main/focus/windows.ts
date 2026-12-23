@@ -1,13 +1,12 @@
 import { BrowserWindow, screen } from 'electron'
-import { stripWidth, stripHeight, stripMenuGap } from '../../shared/focus/api'
+import { stripDimensions, stripMenuGap } from '../../shared/focus/api'
+import type { FocusPreferences } from '../../shared/focus/preferences'
 import type { Point } from './storage'
 
-const popupHeight = stripHeight + stripMenuGap + 210
-
-export function fitStrip(position: Point, area: Electron.Rectangle): Point {
+function fitStrip(position: Point, area: Electron.Rectangle, size: Electron.Size): Point {
   return {
-    x: Math.max(area.x, Math.min(position.x, area.x + area.width - stripWidth)),
-    y: Math.max(area.y, Math.min(position.y, area.y + area.height - stripHeight))
+    x: Math.max(area.x, Math.min(position.x, area.x + area.width - size.width)),
+    y: Math.max(area.y, Math.min(position.y, area.y + area.height - size.height))
   }
 }
 
@@ -22,17 +21,21 @@ interface WindowOptions {
 export class FocusWindows {
   strip?: BrowserWindow
   settings?: BrowserWindow
-  private above = false
+  // Reuse the requested offset. Native bounds can round up at fractional display scales.
+  private menuOffset = 0
+  private size: FocusPreferences['stripSize'] = 'medium'
   private pinned = false
   private wanted = false
   private ready = new Set<BrowserWindow>()
 
   constructor(private readonly options: WindowOptions, public position?: Point) {}
 
-  private location(): Point {
+  private stripBounds(): Electron.Rectangle {
     const display = this.position ? screen.getDisplayNearestPoint(this.position) : screen.getPrimaryDisplay()
     const area = display.workArea
-    return fitStrip(this.position ?? { x: area.x + area.width - stripWidth - 24, y: area.y + 24 }, area)
+    const { width, height } = stripDimensions(this.size)
+    const point = this.position ?? { x: area.x + area.width - width - 24, y: area.y + 24 }
+    return { ...fitStrip(point, area, { width, height }), width, height }
   }
 
   private create(role: 'strip' | 'settings'): BrowserWindow {
@@ -40,7 +43,7 @@ export class FocusWindows {
     const view = new BrowserWindow({
       show: false, useContentSize: true, autoHideMenuBar: true, icon: this.options.icon,
       ...(small ? {
-        title: '专注计时条', width: stripWidth, height: stripHeight, ...this.location(),
+        title: '专注计时条', ...this.stripBounds(),
         frame: false, transparent: true, resizable: false, maximizable: false, fullscreenable: false,
         skipTaskbar: true, alwaysOnTop: this.pinned, hasShadow: false
       } : {
@@ -66,7 +69,7 @@ export class FocusWindows {
     view.on('closed', () => {
       this.ready.delete(view)
       this[role] = undefined
-      if (small) this.above = false
+      if (small) this.menuOffset = 0
       else this.options.onBlurSettings()
     })
     void this.options.load(view).then(() => {
@@ -90,8 +93,7 @@ export class FocusWindows {
     this.wanted = true
     const view = this.strip ?? this.create('strip')
     if (!view.isVisible() && !view.isMinimized()) {
-      const { x, y } = this.location()
-      view.setBounds({ x, y, width: stripWidth, height: stripHeight })
+      view.setBounds(this.stripBounds())
     }
     this.reveal(view)
   }
@@ -104,7 +106,7 @@ export class FocusWindows {
   private remember(): void {
     if (!this.strip || this.strip.isMinimized()) return
     const bounds = this.strip.getBounds()
-    const y = bounds.y + (this.above ? bounds.height - stripHeight : 0)
+    const y = bounds.y + this.menuOffset
     if (this.position?.x === bounds.x && this.position.y === y) return
     this.position = { x: bounds.x, y }
     this.options.onMove()
@@ -117,16 +119,26 @@ export class FocusWindows {
     if (!view || view.isMinimized()) return false
     const bounds = view.getBounds()
     const area = screen.getDisplayMatching(bounds).workArea
+    const dimensions = stripDimensions(this.size)
+    const { width, height: stripHeight, scale } = dimensions
+    const popupHeight = stripHeight + Math.ceil((stripMenuGap + 210) * scale)
     const height = open ? Math.min(popupHeight, area.height) : stripHeight
-    const anchor = fitStrip({ x: bounds.x, y: bounds.y + (this.above ? bounds.height - stripHeight : 0) }, area)
-    this.above = open && anchor.y + height > area.y + area.height && anchor.y - area.y > (area.height - stripHeight) / 2
-    const y = Math.max(area.y, Math.min(anchor.y - (this.above ? height - stripHeight : 0), area.y + area.height - height))
-    view.setBounds({ x: anchor.x, y, width: stripWidth, height })
-    return this.above
+    const anchor = fitStrip({ x: bounds.x, y: bounds.y + this.menuOffset }, area, dimensions)
+    const above = open && anchor.y + height > area.y + area.height && anchor.y - area.y > (area.height - stripHeight) / 2
+    this.menuOffset = above ? height - stripHeight : 0
+    const y = Math.max(area.y, Math.min(anchor.y - this.menuOffset, area.y + area.height - height))
+    view.setBounds({ x: anchor.x, y, width, height })
+    return above
   }
 
-  adjust(pinned: boolean): void {
+  adjust(pinned: boolean, size: FocusPreferences['stripSize']): void {
     this.pinned = pinned
+    if (this.size !== size) {
+      this.remember()
+      this.size = size
+      this.menuOffset = 0
+      this.strip?.setBounds(this.stripBounds())
+    }
     if (!this.strip) return
     if (this.strip.isAlwaysOnTop() !== pinned) this.strip.setAlwaysOnTop(pinned)
   }

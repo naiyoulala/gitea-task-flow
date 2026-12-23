@@ -6,6 +6,11 @@ export const stripWidth = 160
 export const stripHeight = 40
 export const stripMenuGap = 6
 
+export function stripDimensions(size: FocusPreferences['stripSize']) {
+  const scale = { small: 0.8, medium: 1, large: 1.3 }[size]
+  return { width: stripWidth * scale, height: stripHeight * scale, scale }
+}
+
 export type FocusRole = 'workspace' | 'strip' | 'settings' | 'web'
 export interface FocusSnapshot {
   timer: TimerState

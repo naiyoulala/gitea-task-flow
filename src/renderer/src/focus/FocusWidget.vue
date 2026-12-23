@@ -38,6 +38,7 @@ function webWindow(event: Event): void {
 
 const tracks: Partial<Record<Sound, HTMLAudioElement>> = {}
 function play(sound: Sound, volume: number): void {
+  if (!state.value.prefs.enabled) return
   const names = { work: 'alert-work', rest: 'alert-short-break', tick: 'tick' }
   const audio = tracks[sound] ??= new Audio('./focus/' + names[sound] + '.mp3')
   audio.volume = volume / 100
@@ -49,6 +50,11 @@ let unsubscribe: (() => void) | undefined
 let silence: (() => void) | undefined
 function receive(value: FocusSnapshot): void {
   if (api.role === 'strip' && value.motion) motionPreference.value = value.motion
+  if (!value.prefs.enabled) {
+    strip.value = false
+    settings.value = false
+    for (const audio of Object.values(tracks)) audio.pause()
+  }
   state.value = value
   ready.value = true
 }
@@ -69,7 +75,7 @@ onBeforeUnmount(() => {
 </script>
 
 <template>
-  <template v-if="header">
+  <template v-if="header && ready && state.prefs.enabled">
     <div class="focus-controls" :class="[timer.status, timer.phase]" @contextmenu.prevent="api.command('settings')">
       <button type="button" class="focus-clock" aria-label="专注倒计时" :title="title" :aria-description="title" @click="api.command('show')">
         <el-icon v-if="timer.status === 'paused'" aria-hidden="true"><VideoPause/></el-icon>

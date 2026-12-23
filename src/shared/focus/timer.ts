@@ -48,6 +48,13 @@ export class FocusTimer {
   configure(next: FocusPreferences): void {
     const changed = next[this.phase] !== this.prefs[this.phase]
     this.prefs = next
+    if (!next.enabled) {
+      this.phase = 'work'
+      this.status = 'ready'
+      this.remaining = this.duration
+      this.deadline = 0
+      return
+    }
     if (changed || (this.listening && !next.autoWork) || (this.status === 'delay' && !next.autoRest)) this.reset()
   }
 
@@ -74,6 +81,7 @@ export class FocusTimer {
   }
 
   action(command: TimerAction, now: number): void {
+    if (!this.prefs.enabled) return
     if (command === 'reset') return this.reset()
     if (command === 'focus') return this.enter('work', now, 'focus')
     if (command === 'skip') return this.enter(this.phase === 'work' ? 'rest' : 'work', now, 'skip')
@@ -85,6 +93,7 @@ export class FocusTimer {
   }
 
   advance(now: number, active = false): void {
+    if (!this.prefs.enabled) return
     if ((this.status === 'delay' && now >= this.deadline) || (this.listening && active)) return this.start(now)
     if (this.status !== 'running') return
     if (now >= this.deadline) return this.enter(this.phase === 'work' ? 'rest' : 'work', now, 'finish')

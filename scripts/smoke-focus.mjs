@@ -12,6 +12,26 @@ const profile = await mkdtemp(join(out, 'focus-test-'))
 const errors = []
 const button = (page, name) => page.getByRole('button', { name, exact: true })
 const toggle = (page, name) => page.locator('.el-switch').filter({ has: page.getByRole('switch', { name }) }).click()
+async function switchFocus(page, enabled) {
+  await button(page, '连接设置').click()
+  const control = page.getByRole('switch', { name: '专注倒计时', exact: true })
+  assert.equal(await control.isChecked(), !enabled)
+  await toggle(page, '专注倒计时')
+  await page.locator('.focus-controls').waitFor({ state: enabled ? 'visible' : 'detached' })
+  assert.equal(await control.isChecked(), enabled)
+  await page.keyboard.press('Escape')
+  await page.locator('.focus-switch').waitFor({ state: 'hidden' })
+}
+async function checkDisabled(page) {
+  await page.evaluate(async () => {
+    for (const action of ['toggle', 'show', 'settings']) await window.focusTimer.command(action)
+  })
+  const state = await page.evaluate(() => window.focusTimer.read())
+  assert.equal(state.prefs.enabled, false)
+  assert.deepEqual(state.conflicts, [])
+  assert.equal(state.timer.status, 'ready')
+  assert.equal(await page.locator('.focus-controls, .focus-strip, .focus-prefs').count(), 0)
+}
 const expectColor = (page, color) => page.waitForFunction(color =>
   getComputedStyle(document.querySelector('.strip-bar')).backgroundColor === color, color)
 async function checkStrip(page) {
@@ -19,6 +39,21 @@ async function checkStrip(page) {
   assert.deepEqual(await bar.evaluate(el => [el.offsetWidth, el.offsetHeight]), [160, 40])
   assert.equal(await bar.evaluate(el => el.scrollWidth <= el.clientWidth && el.scrollHeight <= el.clientHeight), true)
   assert.equal(await bar.locator('.strip-toggle svg').isVisible(), true)
+}
+async function checkSize(page, width, height) {
+  await page.waitForFunction(([width, height]) => {
+    const bar = document.querySelector('.strip-bar')?.getBoundingClientRect()
+    if (!bar || Math.round(bar.width) !== width || Math.round(bar.height) !== height) return false
+    if (bar.left < -1 || bar.top < -1 || bar.right > innerWidth + 1 || bar.bottom > innerHeight + 1) return false
+    // Windows can enforce a minimum native height above the small strip's 32 px.
+    return window.focusTimer.role === 'web' || (Math.abs(innerWidth - width) <= 1 && innerHeight <= Math.max(48, height) + 1)
+  }, [width, height])
+  await checkStrip(page)
+}
+async function chooseSize(page, current, next) {
+  const group = page.getByRole('radiogroup', { name: '悬浮窗大小' })
+  assert.equal(await group.getByRole('radio', { name: current }).isChecked(), true)
+  await group.getByText(next, { exact: true }).click()
 }
 async function checkReminderInput(page) {
   const input = page.getByRole('spinbutton', { name: '悬浮窗到时提醒时长' })
@@ -124,11 +159,13 @@ async function browserTest() {
     await reminderInput.fill('3')
     await toggle(page, '操作后自动开始专注')
     await page.getByRole('tab', { name: '计时条主题' }).click()
+    await chooseSize(page, '中', '小')
     assert.equal(await page.locator('.theme-grid button').count(), 17)
     await button(page, 'GitHub').click()
     await button(page, '保存').click()
     await page.locator('.web-focus-dialog').waitFor({ state: 'hidden' })
     await expectColor(page, 'rgb(255, 255, 255)')
+    await checkSize(page, 128, 32)
     await page.emulateMedia({ colorScheme: 'dark' })
     await expectColor(page, 'rgb(255, 255, 255)')
     await page.reload()
@@ -155,6 +192,7 @@ async function browserTest() {
     await expectTimer(page, 'work', 'running')
     await clock.click({ button: 'right' })
     await page.getByRole('tab', { name: '计时条主题' }).click()
+    await chooseSize(page, '小', '中')
     await toggle(page, '跟随系统主题')
     await page.locator('.theme-sample').filter({ hasText: '跟随系统 · Pomotroid' }).waitFor()
     await button(page, '保存').click()
@@ -170,6 +208,8 @@ async function browserTest() {
     await page.mouse.move(1049, 739, { steps: 4 })
     await page.mouse.up()
     assert.deepEqual(await page.locator('.strip-bar').boundingBox(), { x: 890, y: 700, width: 160, height: 40 })
+    await page.evaluate(() => window.focusTimer.save({ stripSize: 'large' }))
+    await checkSize(page, 208, 52)
     await button(page, '更多操作').click()
     await page.locator('.focus-strip.above .strip-actions').waitFor()
     await checkMenu(page)
@@ -196,6 +236,17 @@ async function browserTest() {
     await checkReminder(page, '休息结束', false)
     await page.keyboard.press('Control+F2')
     await page.locator('.strip-reminder').waitFor({ state: 'hidden' })
+    await button(page, '开始专注').click()
+    await switchFocus(page, false)
+    await page.keyboard.press('Control+F3')
+    await checkDisabled(page)
+    await page.reload()
+    await button(page, '连接设置').waitFor()
+    await checkDisabled(page)
+    await switchFocus(page, true)
+    assert.equal(await page.locator('.focus-strip').count(), 0)
+    await page.keyboard.press('Control+F3')
+    await expectTimer(page, 'work', 'running')
     console.log('Web controls, shortcuts, auto-start, themes, completion reminders and reduced motion passed.')
   } finally { await browser?.close(); await vite.close() }
 }
@@ -279,6 +330,7 @@ async function desktopTest() {
       await settings.getByRole('spinbutton', { name: '通知次数' }).fill('2')
     }
     await settings.getByRole('tab', { name: '窗口与主题' }).click()
+    await chooseSize(settings, '中', '大')
     assert.equal(await settings.getByText(/托盘/).count(), 0)
     await toggle(settings, '休息时取消置顶')
     await toggle(settings, '跟随系统主题')
@@ -302,6 +354,12 @@ async function desktopTest() {
     await button(settings, '保存').click()
     await closed
     await expectColor(strip, 'rgb(37, 48, 69)')
+    await checkSize(strip, 208, 52)
+    await button(strip, '更多操作').click()
+    await strip.locator('.focus-strip.above .strip-actions').waitFor()
+    await checkMenu(strip)
+    await strip.keyboard.press('Escape')
+    await checkSize(strip, 208, 52)
     await app.evaluate(() => { globalThis.idleFor = 0 })
     await press('Control+F1')
     await expectTimer(main, 'work', 'waiting')
@@ -332,7 +390,7 @@ async function desktopTest() {
     assert.equal(await pinned(), false)
     assert.equal(await app.evaluate(() => globalThis.toasts), process.platform === 'win32' ? 2 : 1)
     assert.deepEqual(await main.evaluate(() => window.__focusAudio), [])
-    await strip.evaluate(() => window.focusTimer.save({ volume: 65, reminderSeconds: 12 }))
+    await strip.evaluate(() => window.focusTimer.save({ volume: 65, reminderSeconds: 12, stripSize: 'small' }))
     await app.evaluate(({ powerMonitor }) => { globalThis.idleFor = 120; globalThis.elapsed += 310000; powerMonitor.emit('resume') })
     await expectTimer(main, 'work', 'waiting')
     await checkReminder(strip, '休息结束', true)
@@ -366,7 +424,17 @@ async function desktopTest() {
     assert.deepEqual(await app.evaluate(() => [globalThis.trayUsed, globalThis.overlayUsed]), [false, false])
     await clock.click()
     assert.equal(await shown(), true)
+    await checkSize(strip, 128, 32)
     assert.equal(await strip.locator('.strip-reminder').count(), 0)
+    const stripPosition = () => app.evaluate(({ BrowserWindow }) =>
+      BrowserWindow.getAllWindows().find(w => w.title === '专注计时条').getPosition())
+    const beforeMenu = await stripPosition()
+    await button(strip, '更多操作').click()
+    await strip.locator('.focus-strip.above .strip-actions').waitFor()
+    await checkMenu(strip)
+    await strip.keyboard.press('Escape')
+    await checkSize(strip, 128, 32)
+    assert.deepEqual(await stripPosition(), beforeMenu)
     await strip.evaluate(() => window.focusTimer.save({ followSystem: true }))
     await app.evaluate(({ nativeTheme }) => { nativeTheme.themeSource = 'light' })
     await expectColor(strip, 'rgb(255, 255, 255)')
@@ -409,6 +477,7 @@ async function desktopTest() {
     assert.equal(saved.prefs.keys.toggle, 'Control+Shift+K')
     assert.equal(saved.prefs.volume, 0)
     assert.equal(saved.prefs.reminderSeconds, 12)
+    assert.equal(saved.prefs.stripSize, 'small')
     assert.equal(saved.prefs.pinned, true)
     assert.equal(saved.prefs.theme, '测试主题')
     assert.equal(saved.timer.status, 'ready')
@@ -418,9 +487,47 @@ async function desktopTest() {
     await button(restarted, '专注倒计时').click()
     const mini = await reopened
     await mini.locator('.strip-bar').waitFor()
+    await checkSize(mini, 128, 32)
     const position = await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows().find(w => w.title === '专注计时条').getBounds())
     assert(Math.abs(position.x - stored.position.x) < 2 && Math.abs(position.y - stored.position.y) < 2)
-    console.log('Desktop header, strip, system theme, isolated bridge, shortcuts, idle/resume, no tray or badge, close and restart passed.')
+    await press('Control+Shift+K')
+    await expectTimer(restarted, 'work', 'running')
+    const openSettings = app.waitForEvent('window')
+    await button(restarted, '专注倒计时').click({ button: 'right' })
+    const prefsWindow = await openSettings
+    await prefsWindow.locator('.focus-prefs').waitFor()
+    const windowsClosed = Promise.all([mini.waitForEvent('close'), prefsWindow.waitForEvent('close')])
+    await switchFocus(restarted, false)
+    await windowsClosed
+    await checkDisabled(restarted)
+    assert.equal(await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows().length), 1)
+    assert.equal(await app.evaluate(() => globalThis.registered.size), 0)
+    await app.evaluate(({ powerMonitor }) => { globalThis.elapsed += 1900000; powerMonitor.emit('resume') })
+    assert.equal(await app.evaluate(() => globalThis.toasts), 0)
+    await app.close()
+    app = await launch()
+    const disabled = await app.firstWindow()
+    await button(disabled, '连接设置').waitFor()
+    await checkDisabled(disabled)
+    assert.equal(await app.evaluate(() => globalThis.registered.size), 0)
+    await switchFocus(disabled, true)
+    assert.equal(await app.evaluate(() => globalThis.registered.size), 3)
+    assert.deepEqual((await disabled.evaluate(() => window.focusTimer.read())).prefs, saved.prefs)
+    await press('Control+Shift+K')
+    await expectTimer(disabled, 'work', 'running')
+    await app.evaluate(({ powerMonitor, Notification }) => {
+      Notification.prototype.show = function () { globalThis.toasts++; globalThis.lastToast = this }
+      globalThis.elapsed += 1900000
+      powerMonitor.emit('resume')
+    })
+    await expectTimer(disabled, 'rest', 'delay')
+    await disabled.evaluate(() => window.focusTimer.save({ enabled: false }))
+    await wait(1100)
+    assert.equal(await app.evaluate(() => globalThis.toasts), 1)
+    await app.evaluate(() => globalThis.lastToast.emit('click'))
+    await checkDisabled(disabled)
+    assert.equal(await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows().length), 1)
+    console.log('Desktop controls, system theme, shortcuts, idle/resume, feature switch, notifications and restart passed.')
   } finally { await app.close() }
 }
 
